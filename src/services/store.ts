@@ -261,6 +261,24 @@ class ZawqStore {
     return [...this.products];
   }
 
+  public syncProducts(newProducts: Product[]) {
+    const existingIds = new Set(this.products.map((p) => p.id));
+    const merged = [...this.products];
+    newProducts.forEach((p) => {
+      if (!existingIds.has(p.id)) {
+        merged.push(p);
+        existingIds.add(p.id);
+      } else {
+        const idx = merged.findIndex((m) => m.id === p.id);
+        if (idx !== -1) {
+          merged[idx] = { ...merged[idx], ...p };
+        }
+      }
+    });
+    this.products = merged;
+    this.saveState();
+  }
+
   public addProduct(product: Partial<Product>): Product {
     const newProd: Product = {
       id: product.id || `prod-${Date.now()}`,

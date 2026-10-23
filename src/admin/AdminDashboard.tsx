@@ -38,6 +38,7 @@ import confetti from 'canvas-confetti';
 import { zawqStore, AdminOrder, AdminReview } from '../services/store';
 import { Product } from '../types';
 import { AddProductModal } from './AddProductModal';
+import { FirebaseSyncModal } from './FirebaseSyncModal';
 
 type AdminTab =
   | 'overview'
@@ -64,6 +65,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
   const [brandFilter, setBrandFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [isAddProductOpen, setIsAddProductOpen] = useState(false);
+  const [isFirebaseSyncOpen, setIsFirebaseSyncOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Brand Report Modal state
@@ -481,13 +483,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                 </p>
               </div>
 
-              <button
-                onClick={() => setIsAddProductOpen(true)}
-                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Product</span>
-              </button>
+              <div className="flex items-center gap-2.5">
+                <button
+                  onClick={() => setIsFirebaseSyncOpen(true)}
+                  className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-amber-100/80 hover:from-amber-100 hover:to-amber-200 border border-amber-300 text-amber-950 font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer transition-all hover:scale-[1.02]"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
+                  <span>⚡ Sync 109 Products (JSON & Firestore)</span>
+                </button>
+
+                <button
+                  onClick={() => setIsAddProductOpen(true)}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Product</span>
+                </button>
+              </div>
             </div>
 
             {/* Filters Row matching screenshot */}
@@ -1204,6 +1216,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
         onClose={() => setIsAddProductOpen(false)}
         onProductAdded={(newProd) => {
           showToast(`Added ${newProd.name} to Firestore Catalog! ✨`);
+        }}
+      />
+
+      {/* FIREBASE SYNC & UPLOAD MODAL */}
+      <FirebaseSyncModal
+        isOpen={isFirebaseSyncOpen}
+        onClose={() => setIsFirebaseSyncOpen(false)}
+        onSuccess={(count) => {
+          setProducts(zawqStore.getProducts());
+          showToast(`Successfully synced ${count} products to catalog! ✨`);
         }}
       />
 
