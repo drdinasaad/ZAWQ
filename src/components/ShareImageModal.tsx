@@ -41,20 +41,130 @@ export const ShareImageModal: React.FC<ShareImageModalProps> = ({
   const displayMaybes = maybes.length > 0 ? maybes : products.slice(4, 5);
   const displaySkips = skips.length > 0 ? skips : products.slice(5, 6);
 
+  // Canvas fallback renderer in case of cross-origin or canvas security restrictions
+  const generateCanvasFallback = (
+    items: { favs: Product[]; recs: Product[]; mbs: Product[]; skps: Product[] },
+    title: string
+  ): string => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 800;
+      canvas.height = 1000;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+
+      // Background gradient
+      const gradient = ctx.createLinearGradient(0, 0, 0, 1000);
+      gradient.addColorStop(0, '#070C1D');
+      gradient.addColorStop(0.5, '#0A1128');
+      gradient.addColorStop(1, '#050814');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 800, 1000);
+
+      // Gold framing
+      ctx.strokeStyle = '#D4AF37';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(24, 24, 752, 952);
+
+      ctx.strokeStyle = 'rgba(212, 175, 55, 0.3)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(32, 32, 736, 936);
+
+      // Header
+      ctx.fillStyle = '#D4AF37';
+      ctx.font = 'bold 36px serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Zawq. ذوق', 400, 90);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.fillText(title || 'My Top Picks', 400, 130);
+
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '14px sans-serif';
+      ctx.fillText('Verified Beauty Taste Shelf & 4-Tier Library', 400, 160);
+
+      // Tiers
+      const tiers = [
+        { name: 'FAVORITE', color: '#F59E0B', items: items.favs },
+        { name: 'RECOMMEND', color: '#3B82F6', items: items.recs },
+        { name: 'MAYBE', color: '#A855F7', items: items.mbs },
+        { name: 'SKIP', color: '#F43F5E', items: items.skps },
+      ];
+
+      let y = 190;
+      tiers.forEach((tier) => {
+        ctx.fillStyle = 'rgba(19, 31, 63, 0.85)';
+        ctx.fillRect(50, y, 700, 160);
+        ctx.strokeStyle = tier.color;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(50, y, 700, 160);
+
+        ctx.fillStyle = tier.color;
+        ctx.font = 'bold 16px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(tier.name, 70, y + 32);
+
+        const prods = tier.items.slice(0, 3);
+        prods.forEach((p, idx) => {
+          const px = 70 + idx * 220;
+          const py = y + 50;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+          ctx.fillRect(px, py, 200, 90);
+          ctx.fillStyle = '#F8FAFC';
+          ctx.font = 'bold 13px sans-serif';
+          ctx.fillText(p.brand.substring(0, 18), px + 12, py + 30);
+          ctx.fillStyle = '#CBD5E1';
+          ctx.font = '12px sans-serif';
+          ctx.fillText(p.name.substring(0, 22), px + 12, py + 52);
+          ctx.fillStyle = '#D4AF37';
+          ctx.font = '11px sans-serif';
+          ctx.fillText(p.category, px + 12, py + 72);
+        });
+
+        y += 180;
+      });
+
+      // Footer
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('zawq.eg • اكتشفي، جربي، وقيمي بأمان', 400, 940);
+
+      return canvas.toDataURL('image/png');
+    } catch {
+      return '';
+    }
+  };
+
   // Auto capture with html-to-image when opening modal
   useEffect(() => {
     if (isOpen && cardRef.current) {
       setIsGenerating(true);
-      // Brief timeout to let fonts and images settle
       const timer = setTimeout(() => {
         if (!cardRef.current) return;
-        toPng(cardRef.current, { cacheBust: true, quality: 0.95 })
+        toPng(cardRef.current, {
+          cacheBust: false,
+          quality: 0.95,
+          skipFonts: true,
+          fontEmbedCSS: '',
+        })
           .then((dataUrl) => {
             setPreviewDataUrl(dataUrl);
             setIsGenerating(false);
           })
           .catch((err) => {
-            console.warn('Failed to capture template with html-to-image:', err);
+            console.warn('html-to-image fallback to canvas generator:', err);
+            const fallback = generateCanvasFallback(
+              {
+                favs: displayFavorites,
+                recs: displayRecommends,
+                mbs: displayMaybes,
+                skps: displaySkips,
+              },
+              shelfTitle || 'My Top Picks'
+            );
+            setPreviewDataUrl(fallback);
             setIsGenerating(false);
           });
       }, 350);
@@ -77,7 +187,35 @@ export const ShareImageModal: React.FC<ShareImageModalProps> = ({
     try {
       let dataUrl = previewDataUrl;
       if (!dataUrl && cardRef.current) {
-        dataUrl = await toPng(cardRef.current, { cacheBust: true, quality: 0.95 });
+        try {
+          dataUrl = await toPng(cardRef.current, {
+            cacheBust: false,
+            quality: 0.95,
+            skipFonts: true,
+            fontEmbedCSS: '',
+          });
+        } catch {
+          dataUrl = generateCanvasFallback(
+            {
+              favs: displayFavorites,
+              recs: displayRecommends,
+              mbs: displayMaybes,
+              skps: displaySkips,
+            },
+            shelfTitle || 'My Top Picks'
+          );
+        }
+      }
+      if (!dataUrl) {
+        dataUrl = generateCanvasFallback(
+          {
+            favs: displayFavorites,
+            recs: displayRecommends,
+            mbs: displayMaybes,
+            skps: displaySkips,
+          },
+          shelfTitle || 'My Top Picks'
+        );
       }
       if (dataUrl) {
         const link = document.createElement('a');
