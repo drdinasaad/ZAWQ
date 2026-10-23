@@ -1,0 +1,274 @@
+import React, { useState } from 'react';
+import { X, FlaskConical, CheckCircle2, Tag } from 'lucide-react';
+import confetti from 'canvas-confetti';
+import { Product, UserProfile } from '../types';
+
+interface OrderSampleModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  productsToSample: Product[];
+  userProfile: UserProfile;
+  language: 'en' | 'ar';
+  theme: 'dark' | 'light';
+}
+
+export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
+  isOpen,
+  onClose,
+  productsToSample,
+  userProfile,
+  language,
+  theme,
+}) => {
+  const isDark = theme === 'dark';
+  const [selectedVoucher, setSelectedVoucher] = useState<string>('');
+  const [governorate, setGovernorate] = useState('Cairo / New Cairo');
+  const [customerName, setCustomerName] = useState(userProfile.name || 'Sarah Ahmed');
+  const [phone, setPhone] = useState('01012345678');
+  const [address, setAddress] = useState('Building 14, Street 9, Maadi');
+  const [isOrdered, setIsOrdered] = useState(false);
+
+  if (!isOpen || productsToSample.length === 0) return null;
+
+  const basePrice = productsToSample.reduce((acc, p) => acc + p.samplePriceEgp, 0);
+  const deliveryFee = 35;
+  const voucherDiscount = selectedVoucher
+    ? userProfile.redeemedVouchers.find((v) => v.code === selectedVoucher)?.discountEgp || 0
+    : 0;
+
+  const finalTotal = Math.max(0, basePrice + deliveryFee - voucherDiscount);
+
+  const handlePlaceOrder = (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsOrdered(true);
+    confetti({
+      particleCount: 100,
+      spread: 70,
+      origin: { y: 0.6 },
+      colors: ['#D4AF37', '#10B981', '#F59E0B'],
+    });
+  };
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`relative w-full max-w-lg rounded-3xl border shadow-2xl p-6 sm:p-8 max-h-[90vh] overflow-y-auto ${
+          isDark
+            ? 'bg-[#1C2541] border-[#D4AF37]/30 text-[#F5F5F0]'
+            : 'bg-white border-[#E5E5DF] text-[#0A1128] shadow-[0_12px_45px_rgba(10,17,40,0.12)]'
+        }`}
+      >
+        <button
+          onClick={onClose}
+          className="absolute top-5 right-5 p-1.5 rounded-lg text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
+
+        {!isOrdered ? (
+          <div>
+            <div className="flex items-center gap-3 mb-5">
+              <div className="w-12 h-12 rounded-2xl bg-[#D4AF37]/20 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37]">
+                <FlaskConical className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-xl font-bold font-serif-brand font-arabic">
+                  {language === 'ar' ? 'طلب عينات تجربة (2ml - 5ml)' : 'Order Discovery Samples'}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {language === 'ar'
+                    ? 'جربي المنتج أولاً قبل شراء الحجم الكامل واحمِي ميزانيتكِ'
+                    : 'De-risk your skincare routine with affordable mini-doses'}
+                </p>
+              </div>
+            </div>
+
+            {/* Selected Samples List */}
+            <div className="space-y-2 mb-6">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                {language === 'ar' ? 'المنتجات في بوكس العينات' : 'Included Samples'}
+              </span>
+              {productsToSample.map((p) => (
+                <div
+                  key={p.id}
+                  className={`flex items-center justify-between p-3 rounded-xl border ${
+                    isDark ? 'bg-[#10192d] border-slate-800' : 'bg-[#F5F5F0] border-[#E5E5DF]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={p.imageUrl}
+                      alt={p.name}
+                      className="w-10 h-10 rounded-lg object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div>
+                      <p className="text-xs font-bold line-clamp-1">{p.name}</p>
+                      <p className="text-[11px] text-slate-400">
+                        {p.brand} · <span className="text-[#D4AF37] font-semibold">{p.sampleSize}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-mono font-bold tabular-nums">
+                    {p.samplePriceEgp} EGP
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Form */}
+            <form onSubmit={handlePlaceOrder} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">
+                    {language === 'ar' ? 'الاسم بالكامل' : 'Full Name'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    className={`w-full text-xs p-2.5 rounded-xl border focus:border-[#D4AF37] focus:outline-none ${
+                      isDark ? 'bg-[#10192d] text-slate-200 border-slate-700' : 'bg-[#F5F5F0] text-[#0A1128] border-[#E5E5DF]'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">
+                    {language === 'ar' ? 'رقم الهاتف (واتساب)' : 'Phone Number (Egypt)'}
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className={`w-full text-xs p-2.5 rounded-xl border focus:border-[#D4AF37] focus:outline-none font-mono ${
+                      isDark ? 'bg-[#10192d] text-slate-200 border-slate-700' : 'bg-[#F5F5F0] text-[#0A1128] border-[#E5E5DF]'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">
+                  {language === 'ar' ? 'المحافظة / المنطقة' : 'Governorate / Zone'}
+                </label>
+                <select
+                  value={governorate}
+                  onChange={(e) => setGovernorate(e.target.value)}
+                  className={`w-full text-xs p-2.5 rounded-xl border focus:border-[#D4AF37] focus:outline-none ${
+                    isDark ? 'bg-[#10192d] text-slate-200 border-slate-700' : 'bg-[#F5F5F0] text-[#0A1128] border-[#E5E5DF]'
+                  }`}
+                >
+                  <option>Cairo / New Cairo</option>
+                  <option>Cairo / Maadi</option>
+                  <option>Cairo / Nasr City & Heliopolis</option>
+                  <option>Giza / Sheikh Zayed & October</option>
+                  <option>Alexandria</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">
+                  {language === 'ar' ? 'العنوان بالتفصيل' : 'Street & Apartment'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  className={`w-full text-xs p-2.5 rounded-xl border focus:border-[#D4AF37] focus:outline-none ${
+                    isDark ? 'bg-[#10192d] text-slate-200 border-slate-700' : 'bg-[#F5F5F0] text-[#0A1128] border-[#E5E5DF]'
+                  }`}
+                />
+              </div>
+
+              {/* Eco Points Voucher Discount Dropdown */}
+              {userProfile.redeemedVouchers.length > 0 && (
+                <div>
+                  <label className="block text-xs font-semibold text-[#D4AF37] mb-1 flex items-center gap-1">
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>{language === 'ar' ? 'تطبيق خصم نقاط Eco Points' : 'Apply Eco Points Voucher'}</span>
+                  </label>
+                  <select
+                    value={selectedVoucher}
+                    onChange={(e) => setSelectedVoucher(e.target.value)}
+                    className={`w-full text-xs p-2.5 rounded-xl border focus:border-[#D4AF37] focus:outline-none font-medium ${
+                      isDark ? 'bg-[#10192d] text-[#D4AF37] border-[#D4AF37]/40' : 'bg-[#F5F5F0] text-[#0A1128] border-[#D4AF37]/40'
+                    }`}
+                  >
+                    <option value="">No voucher selected</option>
+                    {userProfile.redeemedVouchers.map((v) => (
+                      <option key={v.code} value={v.code}>
+                        {v.code} (-{v.discountEgp} EGP)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Pricing breakdown */}
+              <div
+                className={`p-3.5 rounded-xl border space-y-1.5 text-xs ${
+                  isDark ? 'bg-[#0A1128] border-slate-800' : 'bg-[#F5F5F0] border-[#E5E5DF]'
+                }`}
+              >
+                <div className="flex justify-between text-slate-400">
+                  <span>Samples Subtotal:</span>
+                  <span className="font-mono">{basePrice} EGP</span>
+                </div>
+                <div className="flex justify-between text-slate-400">
+                  <span>Fast Courier Delivery:</span>
+                  <span className="font-mono">+{deliveryFee} EGP</span>
+                </div>
+                {voucherDiscount > 0 && (
+                  <div className="flex justify-between text-emerald-500 font-semibold">
+                    <span>Eco Points Discount:</span>
+                    <span className="font-mono">-{voucherDiscount} EGP</span>
+                  </div>
+                )}
+                <div className={`pt-2 border-t flex justify-between font-bold text-sm ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
+                  <span>Total (Cash on Delivery / Fawry):</span>
+                  <span className="text-[#D4AF37] font-mono tabular-nums">{finalTotal} EGP</span>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-sm shadow-md hover:brightness-105 active:scale-98 transition-all cursor-pointer font-arabic"
+              >
+                {language === 'ar' ? `تأكيد طلب العينات (${finalTotal} ج.م دَفْع عند الاستلام)` : `Confirm Sample Order (${finalTotal} EGP - COD)`}
+              </button>
+            </form>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center py-8 text-center animate-in zoom-in-95">
+            <div className="w-16 h-16 rounded-full bg-emerald-500/20 border-2 border-emerald-500 flex items-center justify-center mb-4 text-emerald-500">
+              <CheckCircle2 className="w-8 h-8" />
+            </div>
+
+            <h3 className="text-xl font-bold font-serif-brand mb-1 font-arabic">
+              {language === 'ar' ? 'تم تأكيد طلب العينات بنجاح! 📦' : 'Sample Order Confirmed! 📦'}
+            </h3>
+            <p className="text-xs text-slate-400 mb-6 max-w-sm font-arabic">
+              {language === 'ar'
+                ? `سيصلكِ بوكس العينات المعقم خلال 24-48 ساعة إلى ${address} عبر مندوب ذوق السريع.`
+                : `Your sterile 2ml/5ml discovery box will arrive in 24–48 hours at ${address}.`}
+            </p>
+
+            <button
+              onClick={onClose}
+              className="py-3 px-8 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-xs uppercase tracking-wider shadow hover:brightness-105"
+            >
+              {language === 'ar' ? 'العودة للتصفح' : 'Back to Browsing'}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

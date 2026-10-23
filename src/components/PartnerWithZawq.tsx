@@ -1,0 +1,633 @@
+import React, { useState } from 'react';
+import { ArrowRight, Users, Heart, BarChart3, Package, Megaphone, TrendingUp, Link as LinkIcon, Gift, Crown, Sprout, X, CheckCircle, Mail, Phone, Building } from 'lucide-react';
+import confetti from 'canvas-confetti';
+
+interface PartnerWithZawqProps {
+  language: 'en' | 'ar';
+  theme: 'dark' | 'light';
+  onNavigateHome: () => void;
+}
+
+export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
+  language,
+  theme,
+  onNavigateHome,
+}) => {
+  const isDark = theme === 'dark';
+  const [isContactModalOpen, setIsContactModalOpen] = useState(false);
+  const [selectedModel, setSelectedModel] = useState<string>('Sampling-as-a-Service');
+  const [formSubmitted, setFormSubmitted] = useState(false);
+
+  // Form states
+  const [brandName, setBrandName] = useState('');
+  const [contactName, setContactName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const handleOpenContact = (model = 'Sampling-as-a-Service') => {
+    setSelectedModel(model);
+    setFormSubmitted(false);
+    setIsContactModalOpen(true);
+  };
+
+  const handleSubmitForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    confetti({
+      particleCount: 80,
+      spread: 70,
+      origin: { y: 0.6 },
+      colors: ['#D4AF37', '#F3E5AB', '#FFFFFF'],
+    });
+    setFormSubmitted(true);
+    setTimeout(() => {
+      setIsContactModalOpen(false);
+      setFormSubmitted(false);
+      setBrandName('');
+      setContactName('');
+      setEmail('');
+      setPhone('');
+      setNotes('');
+    }, 2800);
+  };
+
+  return (
+    <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 animate-in fade-in duration-300 space-y-16">
+      {/* SECTION 1: HERO matching partner_with_zawq_0d81d52e.png */}
+      <section
+        className={`relative rounded-3xl overflow-hidden border p-8 sm:p-12 lg:p-16 ${
+          isDark
+            ? 'bg-[#0E162E] border-slate-700/80'
+            : 'bg-white border-[#E5E5DF] shadow-[0_4px_30px_rgba(10,17,40,0.06)]'
+        }`}
+      >
+        {/* Ambient background glows */}
+        <div className="absolute top-0 right-0 w-96 h-96 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute bottom-0 left-1/3 w-80 h-80 bg-rose-500/5 rounded-full blur-3xl pointer-events-none" />
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
+          {/* Left Text Column */}
+          <div className="lg:col-span-7 space-y-5">
+            <span className="text-xs sm:text-sm font-semibold tracking-wider uppercase text-[#D4AF37] font-mono">
+              For Brands
+            </span>
+
+            <h1
+              className={`text-3xl sm:text-4xl lg:text-5xl font-bold font-serif-brand leading-tight ${
+                isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+              }`}
+            >
+              Partner with Zawq
+            </h1>
+
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#D4AF37] font-arabic">
+              تعاون مع ذوق
+            </h2>
+
+            <p
+              className={`text-sm sm:text-base max-w-lg leading-relaxed ${
+                isDark ? 'text-slate-300' : 'text-slate-600'
+              }`}
+            >
+              We connect your brand with engaged beauty enthusiasts in Egypt through authentic
+              sampling, viral tier lists, and ESG-backed recycling loops.
+            </p>
+
+            <div className="pt-2">
+              <button
+                onClick={() => handleOpenContact('General Partnership')}
+                className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 font-bold text-sm shadow-xl shadow-[#D4AF37]/25 hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer"
+              >
+                <span>Contact Us for Partnership</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Right Hero Image Card "YOUR BRAND HERE" */}
+          <div className="lg:col-span-5 relative">
+            <div className="relative rounded-2xl overflow-hidden border border-slate-700/80 shadow-2xl bg-slate-900 group">
+              <img
+                src="/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg"
+                alt="Brand Partnership"
+                className="w-full h-80 object-cover filter brightness-90 group-hover:scale-105 transition-transform duration-700"
+                referrerPolicy="no-referrer"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
+
+              {/* Luxury Frame Overlay: YOUR BRAND HERE */}
+              <div className="absolute inset-0 flex items-center justify-center p-6 text-center">
+                <div className="border-2 border-[#D4AF37]/80 rounded-xl p-6 backdrop-blur-md bg-black/40 shadow-2xl max-w-xs transform group-hover:-translate-y-1 transition-transform">
+                  <div className="flex justify-center mb-2">
+                    <Crown className="w-6 h-6 text-[#D4AF37]" />
+                  </div>
+                  <h3 className="font-serif-brand text-xl sm:text-2xl font-bold tracking-widest text-[#F5F5F0] uppercase">
+                    Your Brand Here
+                  </h3>
+                  <p className="text-xs text-[#D4AF37] font-arabic mt-1 font-medium">
+                    مكان علامتكِ التجارية هنا
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 2: WHY ZAWQ? matching partner_with_zawq_0d81d52e.png */}
+      <section className="space-y-6 text-center">
+        <div>
+          <h2
+            className={`text-2xl sm:text-3xl font-bold font-serif-brand ${
+              isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+            }`}
+          >
+            Why Zawq?
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-400 mt-1">
+            Real people. Genuine interest. Measurable impact.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
+          {/* Card 1: Reach */}
+          <div
+            className={`rounded-2xl border p-8 flex flex-col items-center text-center transition-all ${
+              isDark
+                ? 'bg-[#1C2541]/90 border-slate-700/80 hover:border-[#D4AF37]/60'
+                : 'bg-white border-[#E5E5DF] hover:border-[#D4AF37]/60 shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
+            }`}
+          >
+            <div className="w-16 h-16 rounded-full border border-[#D4AF37] flex items-center justify-center text-[#D4AF37] mb-5 shadow-lg shadow-[#D4AF37]/10 bg-[#D4AF37]/10">
+              <Users className="w-7 h-7" />
+            </div>
+            <h3
+              className={`text-lg font-bold font-serif-brand mb-2 ${
+                isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+              }`}
+            >
+              Reach
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+              Access a highly engaged community of beauty lovers across Egypt looking for their holy
+              grail routine.
+            </p>
+          </div>
+
+          {/* Card 2: Engagement */}
+          <div
+            className={`rounded-2xl border p-8 flex flex-col items-center text-center transition-all ${
+              isDark
+                ? 'bg-[#1C2541]/90 border-slate-700/80 hover:border-[#D4AF37]/60'
+                : 'bg-white border-[#E5E5DF] hover:border-[#D4AF37]/60 shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
+            }`}
+          >
+            <div className="w-16 h-16 rounded-full border border-[#D4AF37] flex items-center justify-center text-[#D4AF37] mb-5 shadow-lg shadow-[#D4AF37]/10 bg-[#D4AF37]/10">
+              <Heart className="w-7 h-7" />
+            </div>
+            <h3
+              className={`text-lg font-bold font-serif-brand mb-2 ${
+                isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+              }`}
+            >
+              Engagement
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+              Authentic reviews, honest feedback, and real conversations instead of paid and
+              untrusted influencer ads.
+            </p>
+          </div>
+
+          {/* Card 3: Data */}
+          <div
+            className={`rounded-2xl border p-8 flex flex-col items-center text-center transition-all ${
+              isDark
+                ? 'bg-[#1C2541]/90 border-slate-700/80 hover:border-[#D4AF37]/60'
+                : 'bg-white border-[#E5E5DF] hover:border-[#D4AF37]/60 shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
+            }`}
+          >
+            <div className="w-16 h-16 rounded-full border border-[#D4AF37] flex items-center justify-center text-[#D4AF37] mb-5 shadow-lg shadow-[#D4AF37]/10 bg-[#D4AF37]/10">
+              <BarChart3 className="w-7 h-7" />
+            </div>
+            <h3
+              className={`text-lg font-bold font-serif-brand mb-2 ${
+                isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+              }`}
+            >
+              Data
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+              Track performance, understand consumer tier rankings, fragrance note preferences, and
+              make smarter inventory decisions.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 3: HOW IT WORKS matching partner_with_zawq_0d81d52e.png */}
+      <section className="space-y-6">
+        <div className="text-center">
+          <h2
+            className={`text-2xl sm:text-3xl font-bold font-serif-brand ${
+              isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+            }`}
+          >
+            How it Works
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-400 mt-1">
+            A simple process, real results.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative">
+          {/* Step 1 */}
+          <div
+            className={`rounded-2xl border p-6 relative flex flex-col items-center text-center ${
+              isDark
+                ? 'bg-[#1C2541]/80 border-slate-700/80'
+                : 'bg-white border-[#E5E5DF] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
+            }`}
+          >
+            <div className="absolute top-4 left-4 w-7 h-7 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-xs flex items-center justify-center font-mono">
+              1
+            </div>
+            <div className="w-14 h-14 rounded-2xl bg-[#0A1128] border border-slate-700 flex items-center justify-center text-[#D4AF37] mb-4 mt-2">
+              <Package className="w-6 h-6" />
+            </div>
+            <h4
+              className={`text-base font-bold font-serif-brand mb-1.5 ${
+                isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+              }`}
+            >
+              Supply Samples
+            </h4>
+            <p className="text-xs text-slate-400">
+              You provide us with your products (2ml–5ml samples or minis).
+            </p>
+          </div>
+
+          {/* Step 2 */}
+          <div
+            className={`rounded-2xl border p-6 relative flex flex-col items-center text-center ${
+              isDark
+                ? 'bg-[#1C2541]/80 border-slate-700/80'
+                : 'bg-white border-[#E5E5DF] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
+            }`}
+          >
+            <div className="absolute top-4 left-4 w-7 h-7 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-xs flex items-center justify-center font-mono">
+              2
+            </div>
+            <div className="w-14 h-14 rounded-2xl bg-[#0A1128] border border-slate-700 flex items-center justify-center text-[#D4AF37] mb-4 mt-2">
+              <Megaphone className="w-6 h-6" />
+            </div>
+            <h4
+              className={`text-base font-bold font-serif-brand mb-1.5 ${
+                isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+              }`}
+            >
+              We Distribute & Promote
+            </h4>
+            <p className="text-xs text-slate-400">
+              We share with our community through AI discovery boxes and create viral buzz.
+            </p>
+          </div>
+
+          {/* Step 3 */}
+          <div
+            className={`rounded-2xl border p-6 relative flex flex-col items-center text-center ${
+              isDark
+                ? 'bg-[#1C2541]/80 border-slate-700/80'
+                : 'bg-white border-[#E5E5DF] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
+            }`}
+          >
+            <div className="absolute top-4 left-4 w-7 h-7 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-xs flex items-center justify-center font-mono">
+              3
+            </div>
+            <div className="w-14 h-14 rounded-2xl bg-[#0A1128] border border-slate-700 flex items-center justify-center text-[#D4AF37] mb-4 mt-2">
+              <TrendingUp className="w-6 h-6" />
+            </div>
+            <h4
+              className={`text-base font-bold font-serif-brand mb-1.5 ${
+                isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+              }`}
+            >
+              You Get Sales & Reviews
+            </h4>
+            <p className="text-xs text-slate-400">
+              You see real engagement, authentic UGC tier lists, feedback and full-size sales.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 4: PARTNERSHIP MODELS matching partner_with_zawq_0d81d52e.png */}
+      <section className="space-y-6">
+        <div>
+          <h2
+            className={`text-2xl sm:text-3xl font-bold font-serif-brand ${
+              isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+            }`}
+          >
+            Partnership Models
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-400 mt-1">
+            Flexible options for every brand.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {/* Model 1: Affiliate */}
+          <div
+            className={`rounded-3xl border p-7 flex flex-col justify-between transition-all ${
+              isDark
+                ? 'bg-[#1C2541]/90 border-slate-700/90 hover:border-[#D4AF37]'
+                : 'bg-white border-[#E5E5DF] hover:border-[#D4AF37] shadow-[0_4px_25px_rgba(10,17,40,0.05)]'
+            }`}
+          >
+            <div className="space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-[#0A1128] border border-slate-700 flex items-center justify-center text-[#D4AF37]">
+                <LinkIcon className="w-5 h-5" />
+              </div>
+              <h3
+                className={`text-lg font-bold font-serif-brand ${
+                  isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+                }`}
+              >
+                Affiliate
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                Let our community discover your products. You earn from direct full-size sales
+                through our platform.
+              </p>
+            </div>
+            <div className="pt-6">
+              <button
+                onClick={() => handleOpenContact('Affiliate')}
+                className="w-full py-2.5 rounded-xl border border-[#D4AF37]/50 hover:border-[#D4AF37] text-xs font-semibold text-[#D4AF37] hover:bg-[#D4AF37]/10 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Learn More</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Model 2: Sampling-as-a-Service */}
+          <div
+            className={`rounded-3xl border p-7 flex flex-col justify-between relative transition-all ${
+              isDark
+                ? 'bg-[#1C2541]/90 border-[#D4AF37]/60 shadow-xl shadow-[#D4AF37]/5 hover:border-[#D4AF37]'
+                : 'bg-white border-[#D4AF37]/60 shadow-[0_4px_25px_rgba(212,175,55,0.12)]'
+            }`}
+          >
+            <div className="absolute -top-3 right-6 px-3 py-0.5 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-[10px] uppercase tracking-wider">
+              Most Popular
+            </div>
+            <div className="space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-[#0A1128] border border-[#D4AF37]/50 flex items-center justify-center text-[#D4AF37]">
+                <Gift className="w-5 h-5" />
+              </div>
+              <h3
+                className={`text-lg font-bold font-serif-brand ${
+                  isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+                }`}
+              >
+                Sampling-as-a-Service
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                We handle everything from curation, packaging 2ml-5ml boxes, AI matching, to
+                delivery and review collection.
+              </p>
+            </div>
+            <div className="pt-6">
+              <button
+                onClick={() => handleOpenContact('Sampling-as-a-Service')}
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 text-xs font-bold hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-[#D4AF37]/20"
+              >
+                <span>Learn More</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Model 3: Sponsorship */}
+          <div
+            className={`rounded-3xl border p-7 flex flex-col justify-between transition-all ${
+              isDark
+                ? 'bg-[#1C2541]/90 border-slate-700/90 hover:border-[#D4AF37]'
+                : 'bg-white border-[#E5E5DF] hover:border-[#D4AF37] shadow-[0_4px_25px_rgba(10,17,40,0.05)]'
+            }`}
+          >
+            <div className="space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-[#0A1128] border border-slate-700 flex items-center justify-center text-[#D4AF37]">
+                <Crown className="w-5 h-5" />
+              </div>
+              <h3
+                className={`text-lg font-bold font-serif-brand ${
+                  isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+                }`}
+              >
+                Sponsorship
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                Partner on dedicated brand takeovers, customized viral shelf challenges, and
+                exclusive seasonal campaigns.
+              </p>
+            </div>
+            <div className="pt-6">
+              <button
+                onClick={() => handleOpenContact('Sponsorship')}
+                className="w-full py-2.5 rounded-xl border border-[#D4AF37]/50 hover:border-[#D4AF37] text-xs font-semibold text-[#D4AF37] hover:bg-[#D4AF37]/10 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Learn More</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 5: IMPACT & EGYPT VISION 2030 matching partner_with_zawq_0d81d52e.png */}
+      <section
+        className={`rounded-3xl border p-8 sm:p-10 relative overflow-hidden flex flex-col sm:flex-row items-center justify-between gap-6 ${
+          isDark
+            ? 'bg-gradient-to-r from-[#0C142B] to-[#121B38] border-[#D4AF37]/30'
+            : 'bg-white border-[#D4AF37]/30 shadow-[0_4px_25px_rgba(212,175,55,0.08)]'
+        }`}
+      >
+        <div className="flex items-center gap-5">
+          <div className="w-16 h-16 rounded-full border border-[#D4AF37] flex items-center justify-center text-[#D4AF37] shrink-0 bg-[#D4AF37]/10">
+            <Sprout className="w-8 h-8" />
+          </div>
+          <div>
+            <span className="text-xs uppercase tracking-wider text-[#D4AF37] font-semibold">
+              Impact
+            </span>
+            <h3
+              className={`text-xl sm:text-2xl font-bold font-serif-brand mt-0.5 ${
+                isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+              }`}
+            >
+              Supporting Women & Egypt Vision 2030
+            </h3>
+            <p className="text-xs text-slate-400 mt-1 max-w-md">
+              Promoting smart beauty sampling and zero-waste packaging with verified reverse-vending
+              recycling rewards.
+            </p>
+          </div>
+        </div>
+
+        {/* Vision 2030 Emblem */}
+        <div className="text-center sm:text-right border-t sm:border-t-0 sm:border-l border-slate-700/60 pt-4 sm:pt-0 sm:pl-8 shrink-0">
+          <div className="font-serif-brand text-2xl font-bold text-[#D4AF37] tracking-wider">
+            VISION
+          </div>
+          <div className="text-3xl font-bold text-white tracking-widest font-mono">2030</div>
+          <div className="text-[10px] text-slate-400 font-arabic">رؤية مصر للبيئة المستدامة</div>
+        </div>
+      </section>
+
+      {/* BOTTOM CTA */}
+      <div className="text-center pt-2">
+        <button
+          onClick={() => handleOpenContact('General Partnership')}
+          className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 font-bold text-sm shadow-xl shadow-[#D4AF37]/20 hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer"
+        >
+          <span>Contact Us for Partnership</span>
+          <ArrowRight className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* PARTNERSHIP INQUIRY MODAL */}
+      {isContactModalOpen && (
+        <div
+          onClick={() => setIsContactModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`relative w-full max-w-lg rounded-3xl p-6 sm:p-8 shadow-2xl border ${
+              isDark
+                ? 'bg-[#0E162E] border-slate-700 text-[#F5F5F0]'
+                : 'bg-white border-[#E5E5DF] text-[#0A1128]'
+            } animate-in zoom-in-95 duration-200`}
+          >
+            <button
+              onClick={() => setIsContactModalOpen(false)}
+              className="absolute top-4 right-4 p-2 text-slate-400 hover:text-white rounded-full transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {formSubmitted ? (
+              <div className="text-center py-8 space-y-4">
+                <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto border border-emerald-500/40">
+                  <CheckCircle className="w-8 h-8" />
+                </div>
+                <h3 className="text-2xl font-bold font-serif-brand">Thank You!</h3>
+                <p className="text-sm text-slate-400 max-w-sm mx-auto">
+                  Our Brand Partnerships Director in Cairo will contact you within 24 hours with our
+                  brand deck & sampling rates.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitForm} className="space-y-4">
+                <div>
+                  <span className="text-xs text-[#D4AF37] font-semibold uppercase tracking-wider">
+                    Partner With Zawq
+                  </span>
+                  <h3 className="text-xl sm:text-2xl font-bold font-serif-brand mt-1">
+                    Request Partnership Deck
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Selected Model: <strong className="text-[#D4AF37]">{selectedModel}</strong>
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Brand Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={brandName}
+                      onChange={(e) => setBrandName(e.target.value)}
+                      placeholder="e.g. Lattafa / La Roche-Posay"
+                      className={`w-full py-2.5 px-3 rounded-xl text-sm border focus:outline-none focus:border-[#D4AF37] ${
+                        isDark ? 'bg-[#141E3D] border-slate-700 text-white' : 'bg-[#F5F5F0] border-[#E5E5DF] text-black'
+                      }`}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Contact Person *</label>
+                    <input
+                      type="text"
+                      required
+                      value={contactName}
+                      onChange={(e) => setContactName(e.target.value)}
+                      placeholder="e.g. Omar Mansour"
+                      className={`w-full py-2.5 px-3 rounded-xl text-sm border focus:outline-none focus:border-[#D4AF37] ${
+                        isDark ? 'bg-[#141E3D] border-slate-700 text-white' : 'bg-[#F5F5F0] border-[#E5E5DF] text-black'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Work Email *</label>
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="partnerships@brand.com"
+                      className={`w-full py-2.5 px-3 rounded-xl text-sm border focus:outline-none focus:border-[#D4AF37] ${
+                        isDark ? 'bg-[#141E3D] border-slate-700 text-white' : 'bg-[#F5F5F0] border-[#E5E5DF] text-black'
+                      }`}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Phone / WhatsApp</label>
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+20 100 123 4567"
+                      className={`w-full py-2.5 px-3 rounded-xl text-sm border focus:outline-none focus:border-[#D4AF37] ${
+                        isDark ? 'bg-[#141E3D] border-slate-700 text-white' : 'bg-[#F5F5F0] border-[#E5E5DF] text-black'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold mb-1">
+                    Tell us about your products or sampling goals
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="We want to distribute 1,000 samples of our new hyaluronic acid serum to Gen-Z in Egypt..."
+                    className={`w-full py-2.5 px-3 rounded-xl text-sm border focus:outline-none focus:border-[#D4AF37] ${
+                      isDark ? 'bg-[#141E3D] border-slate-700 text-white' : 'bg-[#F5F5F0] border-[#E5E5DF] text-black'
+                    }`}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-sm hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer shadow-lg shadow-[#D4AF37]/20"
+                >
+                  Submit Partnership Request ✨
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

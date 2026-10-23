@@ -1,0 +1,383 @@
+import { Product } from '../types';
+import { INITIAL_PRODUCTS } from '../data/products';
+
+export interface AdminOrder {
+  id: string;
+  orderNumber: string;
+  userName: string;
+  userEmail: string;
+  productName: string;
+  size: string;
+  totalEgp: number;
+  status: 'Pending' | 'Shipped' | 'Delivered' | 'Returned';
+  trackingNumber: string;
+  date: string;
+  itemsCount: number;
+}
+
+export interface AdminReview {
+  id: string;
+  userName: string;
+  productName: string;
+  rating: number;
+  reviewText: string;
+  status: 'Approved' | 'Pending' | 'Rejected';
+  date: string;
+  likes: number;
+}
+
+export interface CustomShelf {
+  id: string;
+  name: string;
+  description: string;
+  coverImage: string;
+  productIds: string[];
+  createdAt: string;
+}
+
+const STORAGE_PRODUCTS_KEY = 'zawq_catalog_products';
+const STORAGE_ORDERS_KEY = 'zawq_admin_orders';
+const STORAGE_REVIEWS_KEY = 'zawq_admin_reviews';
+const STORAGE_SHELVES_KEY = 'zawq_custom_shelves';
+
+const INITIAL_ORDERS: AdminOrder[] = [
+  {
+    id: 'ord-101',
+    orderNumber: '#2101001',
+    userName: 'Sara Al-Fassi',
+    userEmail: 'sara.fassi@gmail.com',
+    productName: 'The Ordinary Niacinamide 10% (Sample Box)',
+    size: '15ml',
+    totalEgp: 150,
+    status: 'Shipped',
+    trackingNumber: 'EG-94876541',
+    date: 'May 10, 2026',
+    itemsCount: 3,
+  },
+  {
+    id: 'ord-102',
+    orderNumber: '#2101002',
+    userName: 'Nour Al-Natsheh',
+    userEmail: 'nour.natsheh@outlook.com',
+    productName: 'La Roche-Posay Effaclar Gel',
+    size: '5ml',
+    totalEgp: 95,
+    status: 'Shipped',
+    trackingNumber: 'EG-45876342',
+    date: 'May 10, 2026',
+    itemsCount: 1,
+  },
+  {
+    id: 'ord-103',
+    orderNumber: '#2101003',
+    userName: 'Habiba Al-Aswany',
+    userEmail: 'habiba.aswany@gmail.com',
+    productName: 'Beauty of Joseon Relief Sun',
+    size: '10ml',
+    totalEgp: 120,
+    status: 'Pending',
+    trackingNumber: 'EG-90113436',
+    date: 'May 09, 2026',
+    itemsCount: 2,
+  },
+  {
+    id: 'ord-104',
+    orderNumber: '#2101004',
+    userName: 'Layla Al-Khatib',
+    userEmail: 'layla.k@yahoo.com',
+    productName: 'COSRX Snail Mucin 96 Essence',
+    size: '5ml',
+    totalEgp: 110,
+    status: 'Pending',
+    trackingNumber: 'EG-24123456',
+    date: 'May 09, 2026',
+    itemsCount: 1,
+  },
+  {
+    id: 'ord-105',
+    orderNumber: '#2101005',
+    userName: 'Fatma Al-Sayed',
+    userEmail: 'fatma.sayed@gmail.com',
+    productName: 'Custom Glow Routine Sample Box',
+    size: '15ml',
+    totalEgp: 150,
+    status: 'Delivered',
+    trackingNumber: 'EG-34234567',
+    date: 'May 08, 2026',
+    itemsCount: 3,
+  },
+  {
+    id: 'ord-106',
+    orderNumber: '#2101006',
+    userName: 'Mariam Ibrahim',
+    userEmail: 'mariam.ibrahim@gmail.com',
+    productName: 'SkinCeuticals C E Ferulic 2ml',
+    size: '2ml',
+    totalEgp: 220,
+    status: 'Delivered',
+    trackingNumber: 'EG-56751422',
+    date: 'May 07, 2026',
+    itemsCount: 1,
+  },
+];
+
+const INITIAL_REVIEWS: AdminReview[] = [
+  {
+    id: 'rev-201',
+    userName: 'Dina Ahmed',
+    productName: 'The Ordinary Niacinamide 10%',
+    rating: 5,
+    reviewText: 'Great product! Really helped control oil around my T-zone in Cairo heat without drying.',
+    status: 'Approved',
+    date: 'May 10, 2026',
+    likes: 24,
+  },
+  {
+    id: 'rev-202',
+    userName: 'Salma Nasser',
+    productName: 'La Roche-Posay Effaclar Serum',
+    rating: 5,
+    reviewText: 'Cleansed my pores within two weeks. Glad I tried the 2ml sample first before buying 950 EGP bottle!',
+    status: 'Approved',
+    date: 'May 09, 2026',
+    likes: 19,
+  },
+  {
+    id: 'rev-203',
+    userName: 'Hana Othman',
+    productName: 'Beauty of Joseon Glow Serum',
+    rating: 4,
+    reviewText: 'Gives nice dewy finish. Perfect under makeup, very lightweight propolis formula.',
+    status: 'Pending',
+    date: 'May 09, 2026',
+    likes: 7,
+  },
+  {
+    id: 'rev-204',
+    userName: 'Amina Khaled',
+    productName: 'COSRX Snail Mucin',
+    rating: 5,
+    reviewText: 'Hydration holy grail! My skin barrier feels restored after sunburn in North Coast.',
+    status: 'Pending',
+    date: 'May 08, 2026',
+    likes: 12,
+  },
+  {
+    id: 'rev-205',
+    userName: 'Yasmine Badran',
+    productName: 'SkinCeuticals C E Ferulic',
+    rating: 5,
+    reviewText: 'Amazing brightening result. A bit pricey but the 2ml sample convinced me it works.',
+    status: 'Approved',
+    date: 'May 07, 2026',
+    likes: 31,
+  },
+];
+
+const INITIAL_SHELVES: CustomShelf[] = [
+  {
+    id: 'shelf-summer',
+    name: 'Summer Routine (روتين الصيف)',
+    description: 'Lightweight, sebum-controlling essentials for hot Egyptian summers.',
+    coverImage: '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
+    productIds: ['lrp-effaclar', 'ordinary-niacinamide', 'boj-glow-serum'],
+    createdAt: 'May 2026',
+  },
+  {
+    id: 'shelf-brightening',
+    name: 'Brightening & Dark Spots (تفتيح ونضارة)',
+    description: 'Serums loaded with Vitamin C, Niacinamide, and gentle exfoliants.',
+    coverImage: '/src/assets/images/product_glow_serum_dropper_1792766349258.jpg',
+    productIds: ['skinceuticals-ce', 'ordinary-niacinamide'],
+    createdAt: 'May 2026',
+  },
+  {
+    id: 'shelf-barrier',
+    name: 'Barrier Repair & Hydration (ترميم وتغذية)',
+    description: 'Soothing formulas with snail mucin, ceramides, and hyaluronic acid.',
+    coverImage: '/src/assets/images/moisturizer_cream_jar_1792766388410.jpg',
+    productIds: ['cosrx-snail', 'lrp-hyalu-b5'],
+    createdAt: 'May 2026',
+  },
+];
+
+class ZawqStore {
+  private products: Product[] = [];
+  private orders: AdminOrder[] = [];
+  private reviews: AdminReview[] = [];
+  private shelves: CustomShelf[] = [];
+  private listeners: Set<() => void> = new Set();
+
+  constructor() {
+    this.loadState();
+  }
+
+  private loadState() {
+    try {
+      const storedProds = localStorage.getItem(STORAGE_PRODUCTS_KEY);
+      this.products = storedProds ? JSON.parse(storedProds) : INITIAL_PRODUCTS;
+
+      const storedOrders = localStorage.getItem(STORAGE_ORDERS_KEY);
+      this.orders = storedOrders ? JSON.parse(storedOrders) : INITIAL_ORDERS;
+
+      const storedReviews = localStorage.getItem(STORAGE_REVIEWS_KEY);
+      this.reviews = storedReviews ? JSON.parse(storedReviews) : INITIAL_REVIEWS;
+
+      const storedShelves = localStorage.getItem(STORAGE_SHELVES_KEY);
+      this.shelves = storedShelves ? JSON.parse(storedShelves) : INITIAL_SHELVES;
+    } catch {
+      this.products = INITIAL_PRODUCTS;
+      this.orders = INITIAL_ORDERS;
+      this.reviews = INITIAL_REVIEWS;
+      this.shelves = INITIAL_SHELVES;
+    }
+  }
+
+  private saveState() {
+    try {
+      localStorage.setItem(STORAGE_PRODUCTS_KEY, JSON.stringify(this.products));
+      localStorage.setItem(STORAGE_ORDERS_KEY, JSON.stringify(this.orders));
+      localStorage.setItem(STORAGE_REVIEWS_KEY, JSON.stringify(this.reviews));
+      localStorage.setItem(STORAGE_SHELVES_KEY, JSON.stringify(this.shelves));
+    } catch (e) {
+      console.warn('Failed to persist to localStorage', e);
+    }
+    this.notify();
+  }
+
+  public subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  private notify() {
+    this.listeners.forEach((fn) => fn());
+  }
+
+  // --- Products ---
+  public getProducts(): Product[] {
+    return [...this.products];
+  }
+
+  public addProduct(product: Partial<Product>): Product {
+    const newProd: Product = {
+      id: product.id || `prod-${Date.now()}`,
+      name: product.name || 'New Product',
+      nameAr: product.nameAr || product.name || 'منتج جديد',
+      brand: product.brand || 'Zawq Brand',
+      category: product.category || 'Skincare',
+      skinTypes: product.skinTypes || ['All'],
+      size: product.size || '30ml',
+      sampleSize: product.sampleSize || '2ml',
+      priceEgp: product.priceEgp || 350,
+      samplePriceEgp: product.samplePriceEgp || 50,
+      rating: product.rating || 5.0,
+      reviewsCount: product.reviewsCount || 1,
+      imageUrl: product.imageUrl || '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
+      isVegan: product.isVegan ?? true,
+      isCrueltyFree: product.isCrueltyFree ?? true,
+      inStock: product.inStock ?? true,
+      storesCount: product.storesCount || 2,
+      description: product.description || 'Premium skincare formula discovered and sampled on Zawq.',
+      benefits: product.benefits || [{ title: 'Hydrating', subtitle: 'Deep hydration', icon: 'droplet' }],
+      ingredients: product.ingredients || ['Aqua', 'Active Complex'],
+    };
+    this.products = [newProd, ...this.products];
+    this.saveState();
+    return newProd;
+  }
+
+  public deleteProduct(id: string) {
+    this.products = this.products.filter((p) => p.id !== id);
+    this.saveState();
+  }
+
+  public updateProduct(id: string, updates: Partial<Product>) {
+    this.products = this.products.map((p) => (p.id === id ? { ...p, ...updates } : p));
+    this.saveState();
+  }
+
+  // --- Orders ---
+  public getOrders(): AdminOrder[] {
+    return [...this.orders];
+  }
+
+  public addOrder(order: Omit<AdminOrder, 'id'>) {
+    const newOrder: AdminOrder = {
+      ...order,
+      id: `ord-${Date.now()}`,
+    };
+    this.orders = [newOrder, ...this.orders];
+    this.saveState();
+    return newOrder;
+  }
+
+  public updateOrderStatus(id: string, status: AdminOrder['status']) {
+    this.orders = this.orders.map((o) => (o.id === id ? { ...o, status } : o));
+    this.saveState();
+  }
+
+  // --- Reviews ---
+  public getReviews(): AdminReview[] {
+    return [...this.reviews];
+  }
+
+  public approveReview(id: string) {
+    this.reviews = this.reviews.map((r) => (r.id === id ? { ...r, status: 'Approved' } : r));
+    this.saveState();
+  }
+
+  public deleteReview(id: string) {
+    this.reviews = this.reviews.filter((r) => r.id !== id);
+    this.saveState();
+  }
+
+  // --- Custom Shelves (Information Architecture & Custom Organization) ---
+  public getShelves(): CustomShelf[] {
+    return [...this.shelves];
+  }
+
+  public createShelf(name: string, description: string, coverImage?: string): CustomShelf {
+    const newShelf: CustomShelf = {
+      id: `shelf-${Date.now()}`,
+      name,
+      description: description || 'Personal curated shelf in my Zawq beauty library.',
+      coverImage: coverImage || '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
+      productIds: [],
+      createdAt: 'Just now',
+    };
+    this.shelves = [newShelf, ...this.shelves];
+    this.saveState();
+    return newShelf;
+  }
+
+  public addProductToShelf(shelfId: string, productId: string) {
+    this.shelves = this.shelves.map((s) => {
+      if (s.id === shelfId) {
+        if (s.productIds.includes(productId)) return s;
+        return { ...s, productIds: [...s.productIds, productId] };
+      }
+      return s;
+    });
+    this.saveState();
+  }
+
+  public removeProductFromShelf(shelfId: string, productId: string) {
+    this.shelves = this.shelves.map((s) => {
+      if (s.id === shelfId) {
+        return { ...s, productIds: s.productIds.filter((id) => id !== productId) };
+      }
+      return s;
+    });
+    this.saveState();
+  }
+
+  public deleteShelf(shelfId: string) {
+    this.shelves = this.shelves.filter((s) => s.id !== shelfId);
+    this.saveState();
+  }
+}
+
+export const zawqStore = new ZawqStore();
