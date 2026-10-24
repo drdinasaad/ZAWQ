@@ -30,6 +30,7 @@ import { AdminDashboard } from './admin/AdminDashboard';
 import { AdminLogin } from './admin/AdminLogin';
 import { zawqStore, CustomShelf } from './services/store';
 import { Toast } from './components/Toast';
+import { subscribeToProductsFromFirestore, testFirestoreConnection } from './services/firebase';
 
 export default function App() {
   // Admin Route State (Separate, Protected /admin route)
@@ -112,18 +113,46 @@ export default function App() {
     searchQuery: '',
   });
 
-  // Data & Ranks from central reactive store
+  // Data & Ranks from central reactive store & Firestore
   const [products, setProducts] = useState<Product[]>(() => zawqStore.getProducts());
   const [shelves, setShelves] = useState<CustomShelf[]>(() => zawqStore.getShelves());
   const [shelfProduct, setShelfProduct] = useState<Product | null>(null);
   const [userRanks, setUserRanks] = useState<Record<string, ProductStatus>>(INITIAL_USER_RANKS);
+  const [isFirestoreConnected, setIsFirestoreConnected] = useState(false);
+  const [isSyncingFromFirestore, setIsSyncingFromFirestore] = useState(true);
 
   useEffect(() => {
-    const unsub = zawqStore.subscribe(() => {
+    // 1. Connection check
+    testFirestoreConnection().then((connected) => {
+      setIsFirestoreConnected(connected);
+    });
+
+    // 2. Reactive store listener for local changes
+    const unsubStore = zawqStore.subscribe(() => {
       setProducts(zawqStore.getProducts());
       setShelves(zawqStore.getShelves());
     });
-    return unsub;
+
+    // 3. Real-time Firestore 'products' listener
+    const unsubFirestore = subscribeToProductsFromFirestore(
+      (firestoreProducts) => {
+        setIsSyncingFromFirestore(false);
+        if (firestoreProducts && firestoreProducts.length > 0) {
+          zawqStore.syncProducts(firestoreProducts);
+          setProducts(zawqStore.getProducts());
+          setIsFirestoreConnected(true);
+        }
+      },
+      (error) => {
+        console.warn('Firestore real-time subscription note:', error);
+        setIsSyncingFromFirestore(false);
+      }
+    );
+
+    return () => {
+      unsubStore();
+      unsubFirestore();
+    };
   }, []);
 
   // User Profile & Eco Points
@@ -424,7 +453,7 @@ export default function App() {
               <div className="flex items-center justify-between mb-4">
                 <div>
                   <h3
-                    className={`text-xl sm:text-2xl font-bold font-serif-brand flex items-center gap-2 ${
+                    className={`text-xl sm:text-2xl font-bold font-serif-brand flex flex-wrap items-center gap-2 ${
                       isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
                     }`}
                   >
@@ -432,11 +461,17 @@ export default function App() {
                     <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/30 font-sans font-medium">
                       {filteredProducts.length} items
                     </span>
+                    {isFirestoreConnected && (
+                      <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-sans font-medium flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        <span>{language === 'ar' ? 'محدث من فايربيز' : 'Firestore Live'}</span>
+                      </span>
+                    )}
                   </h3>
                   <p className="text-xs text-slate-400">
                     {language === 'ar'
-                      ? 'أكثر السيرومات تقييماً وطلباً للعينات في مصر'
-                      : 'De-risk your skincare routine: test 2ml samples or rank full sizes'}
+                      ? 'مستحضرات وعينات موثقة مباشرة من قاعدة بيانات فايربيز'
+                      : 'Real-time verified sample boxes and full sizes from Firestore database'}
                   </p>
                 </div>
 

@@ -214,17 +214,24 @@ class ZawqStore {
 
   private loadState() {
     try {
-      const storedProds = localStorage.getItem(STORAGE_PRODUCTS_KEY);
-      this.products = storedProds ? JSON.parse(storedProds) : INITIAL_PRODUCTS;
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const storedProds = localStorage.getItem(STORAGE_PRODUCTS_KEY);
+        this.products = storedProds ? JSON.parse(storedProds) : INITIAL_PRODUCTS;
 
-      const storedOrders = localStorage.getItem(STORAGE_ORDERS_KEY);
-      this.orders = storedOrders ? JSON.parse(storedOrders) : INITIAL_ORDERS;
+        const storedOrders = localStorage.getItem(STORAGE_ORDERS_KEY);
+        this.orders = storedOrders ? JSON.parse(storedOrders) : INITIAL_ORDERS;
 
-      const storedReviews = localStorage.getItem(STORAGE_REVIEWS_KEY);
-      this.reviews = storedReviews ? JSON.parse(storedReviews) : INITIAL_REVIEWS;
+        const storedReviews = localStorage.getItem(STORAGE_REVIEWS_KEY);
+        this.reviews = storedReviews ? JSON.parse(storedReviews) : INITIAL_REVIEWS;
 
-      const storedShelves = localStorage.getItem(STORAGE_SHELVES_KEY);
-      this.shelves = storedShelves ? JSON.parse(storedShelves) : INITIAL_SHELVES;
+        const storedShelves = localStorage.getItem(STORAGE_SHELVES_KEY);
+        this.shelves = storedShelves ? JSON.parse(storedShelves) : INITIAL_SHELVES;
+      } else {
+        this.products = INITIAL_PRODUCTS;
+        this.orders = INITIAL_ORDERS;
+        this.reviews = INITIAL_REVIEWS;
+        this.shelves = INITIAL_SHELVES;
+      }
     } catch {
       this.products = INITIAL_PRODUCTS;
       this.orders = INITIAL_ORDERS;
@@ -235,10 +242,12 @@ class ZawqStore {
 
   private saveState() {
     try {
-      localStorage.setItem(STORAGE_PRODUCTS_KEY, JSON.stringify(this.products));
-      localStorage.setItem(STORAGE_ORDERS_KEY, JSON.stringify(this.orders));
-      localStorage.setItem(STORAGE_REVIEWS_KEY, JSON.stringify(this.reviews));
-      localStorage.setItem(STORAGE_SHELVES_KEY, JSON.stringify(this.shelves));
+      if (typeof window !== 'undefined' && window.localStorage) {
+        localStorage.setItem(STORAGE_PRODUCTS_KEY, JSON.stringify(this.products));
+        localStorage.setItem(STORAGE_ORDERS_KEY, JSON.stringify(this.orders));
+        localStorage.setItem(STORAGE_REVIEWS_KEY, JSON.stringify(this.reviews));
+        localStorage.setItem(STORAGE_SHELVES_KEY, JSON.stringify(this.shelves));
+      }
     } catch (e) {
       console.warn('Failed to persist to localStorage', e);
     }

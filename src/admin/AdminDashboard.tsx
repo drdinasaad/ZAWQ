@@ -39,6 +39,7 @@ import { zawqStore, AdminOrder, AdminReview } from '../services/store';
 import { Product } from '../types';
 import { AddProductModal } from './AddProductModal';
 import { FirebaseSyncModal } from './FirebaseSyncModal';
+import { subscribeToProductsFromFirestore } from '../services/firebase';
 
 type AdminTab =
   | 'overview'
@@ -77,12 +78,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
   const itemsPerPage = 7;
 
   useEffect(() => {
-    const unsub = zawqStore.subscribe(() => {
+    const unsubStore = zawqStore.subscribe(() => {
       setProducts(zawqStore.getProducts());
       setOrders(zawqStore.getOrders());
       setReviews(zawqStore.getReviews());
     });
-    return unsub;
+
+    const unsubFirestore = subscribeToProductsFromFirestore((firestoreProducts) => {
+      if (firestoreProducts && firestoreProducts.length > 0) {
+        zawqStore.syncProducts(firestoreProducts);
+        setProducts(zawqStore.getProducts());
+      }
+    });
+
+    return () => {
+      unsubStore();
+      unsubFirestore();
+    };
   }, []);
 
   const showToast = (msg: string) => {

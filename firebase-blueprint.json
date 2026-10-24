@@ -1,0 +1,40 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Beauty, skincare, and fragrance product record with tester sample sizes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "nameAr": { "type": "string" },
+        "brand": { "type": "string" },
+        "category": { "type": "string" },
+        "size": { "type": "string" },
+        "sampleSize": { "type": "string" },
+        "priceEgp": { "type": "number" },
+        "samplePriceEgp": { "type": "number" },
+        "rating": { "type": "number" },
+        "reviewsCount": { "type": "number" },
+        "imageUrl": { "type": "string" },
+        "isVegan": { "type": "boolean" },
+        "isCrueltyFree": { "type": "boolean" },
+        "inStock": { "type": "boolean" },
+        "storesCount": { "type": "number" },
+        "description": { "type": "string" },
+        "brand_name": { "type": "string" },
+        "product_name": { "type": "string" },
+        "full_price_egp": { "type": "number" },
+        "sample_price_egp": { "type": "number" },
+        "image_url": { "type": "string" }
+      },
+      "required": ["id", "name", "brand", "category"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": "Product",
+      "description": "Public catalog of beauty and skincare products and tester sizes"
+    }
+  }
+}
