@@ -31,6 +31,7 @@ import { AdminLogin } from './admin/AdminLogin';
 import { zawqStore, CustomShelf } from './services/store';
 import { Toast } from './components/Toast';
 import { subscribeToProductsFromFirestore, testFirestoreConnection } from './services/firebase';
+import { CommunityFeed } from './components/CommunityFeed';
 
 export default function App() {
   // Admin Route State (Separate, Protected /admin route)
@@ -608,6 +609,39 @@ export default function App() {
             theme={theme}
           />
         )}
+
+        {/* TAB 8: COMMUNITY SOCIAL FEED & BEAUTY CLUBS */}
+        {currentTab === 'community' && (
+          <CommunityFeed
+            products={products}
+            userRanks={userRanks}
+            onToggleWishlist={(pId) => {
+              const current = userRanks[pId];
+              const newStatus = current === 'wishlist' ? 'unranked' : 'wishlist';
+              handleUpdateRank(pId, newStatus);
+              setToast({
+                message:
+                  newStatus === 'wishlist'
+                    ? language === 'ar'
+                      ? 'تمت الإضافة لقائمة الرغبات! 🌟'
+                      : 'Added to Wishlist! 🌟'
+                    : language === 'ar'
+                    ? 'تمت الإزالة من قائمة الرغبات'
+                    : 'Removed from Wishlist',
+                submessage:
+                  newStatus === 'wishlist'
+                    ? language === 'ar'
+                      ? 'تم حفظ المنتج في مكتبتكِ الخاصة'
+                      : 'Saved in your personal library wishlist'
+                    : '',
+              });
+            }}
+            onOpenProductDetail={(p) => setDetailProduct(p)}
+            onOrderSample={handleOrderSingleSample}
+            language={language}
+            theme={theme}
+          />
+        )}
       </main>
 
       {/* QUICK ACTION MENU MODAL */}
@@ -657,6 +691,13 @@ export default function App() {
             message: language === 'ar' ? 'تم تحميل المنتجات بنجاح!' : `Loaded ${source} products!`,
             submessage: 'Rank board updated with new viral items.',
           });
+        }}
+        onBrowseLibrary={(lib) => {
+          setToast({
+            message: language === 'ar' ? `تم فتح مكتبة "${lib.nameAr}"` : `Opened "${lib.nameEn}"`,
+            submessage: `${lib.itemCount} items ready to explore in Community!`,
+          });
+          setCurrentTab('community');
         }}
         language={language}
         theme={theme}

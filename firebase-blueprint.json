@@ -29,12 +29,45 @@
         "image_url": { "type": "string" }
       },
       "required": ["id", "name", "brand", "category"]
+    },
+    "FeedPost": {
+      "title": "FeedPost",
+      "description": "Community social review and skin transformation experience card",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userName": { "type": "string" },
+        "userAvatar": { "type": "string" },
+        "userCity": { "type": "string" },
+        "userTag": { "type": "string" },
+        "isVerified": { "type": "boolean" },
+        "timestamp": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "productBrand": { "type": "string" },
+        "productImage": { "type": "string" },
+        "beforeImage": { "type": "string" },
+        "afterImage": { "type": "string" },
+        "benefitTag": { "type": "string" },
+        "rating": { "type": "number" },
+        "samplePriceEgp": { "type": "number" },
+        "tier": { "type": "string" },
+        "reviewTextEn": { "type": "string" },
+        "reviewTextAr": { "type": "string" },
+        "likesCount": { "type": "number" },
+        "comments": { "type": "array" }
+      },
+      "required": ["id", "userName", "productId", "likesCount"]
     }
   },
   "firestore": {
     "/products/{productId}": {
       "schema": "Product",
       "description": "Public catalog of beauty and skincare products and tester sizes"
+    },
+    "/feed_posts/{postId}": {
+      "schema": "FeedPost",
+      "description": "Community feed experience posts with real-time likes and comments"
     }
   }
 }

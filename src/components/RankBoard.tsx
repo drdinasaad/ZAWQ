@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowUp, ArrowRight, ArrowDown, RotateCcw, Heart, ThumbsUp, X, Bookmark, Plus, Share2, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, ArrowUp, ArrowRight, ArrowDown, RotateCcw, Heart, ThumbsUp, X, Bookmark, Plus, Share2, CheckCircle2, ChevronLeft, ChevronRight, Circle } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus, RankTier } from '../types';
 
@@ -638,125 +638,155 @@ export const RankBoard: React.FC<RankBoardProps> = ({
         </div>
       )}
 
-      {/* MODE 2: QUICK SWIPE */}
+      {/* MODE 2: QUICK SWIPE - MATCHING 6_d35dd700.png EXACTLY */}
       {mode === 'swipe' && (
-        <div className="relative flex flex-col items-center justify-center py-4">
-          <div className="relative w-full max-w-sm sm:max-w-md aspect-[3/4] flex items-center justify-center">
-            {/* Compass actions */}
-            <div className="absolute -top-7 left-1/2 -translate-x-1/2 z-20">
-              <button
-                onClick={() => handleSwipeAction('recommend')}
-                className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-500 text-xs font-bold transition-all hover:scale-105 active:scale-95 shadow-lg shadow-amber-500/20 cursor-pointer font-arabic"
-              >
-                <ArrowUp className="w-4 h-4" />
-                <span>{language === 'ar' ? 'أوصي به' : 'Recommend'}</span>
-              </button>
-            </div>
-
-            <div className="absolute -left-6 sm:-left-12 top-1/2 -translate-y-1/2 z-20">
-              <button
-                onClick={() => handleSwipeAction('skip')}
-                className="flex flex-col items-center gap-1 p-3 rounded-full bg-red-950/60 hover:bg-red-900/60 border border-red-500/50 text-red-400 transition-all hover:scale-110 active:scale-95 shadow-lg cursor-pointer"
-                title="Skip"
-              >
-                <X className="w-5 h-5 stroke-[2.5]" />
-                <span className="text-[10px] font-bold font-arabic">{language === 'ar' ? 'تخطي' : 'Skip'}</span>
-              </button>
-            </div>
-
-            <div className="absolute -right-6 sm:-right-12 top-1/2 -translate-y-1/2 z-20">
-              <button
-                onClick={() => handleSwipeAction('favorite')}
-                className="flex flex-col items-center gap-1 p-3 rounded-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/60 text-rose-500 transition-all hover:scale-110 active:scale-95 shadow-lg cursor-pointer"
-                title="Favorite"
-              >
-                <Heart className="w-5 h-5 fill-rose-500 text-rose-500" />
-                <span className="text-[10px] font-bold font-arabic">{language === 'ar' ? 'مفضل' : 'Favorite'}</span>
-              </button>
-            </div>
-
-            <div className="absolute -bottom-7 left-1/2 -translate-x-1/2 z-20">
-              <button
-                onClick={() => handleSwipeAction('maybe')}
-                className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full border text-xs font-bold transition-all hover:scale-105 active:scale-95 shadow-lg cursor-pointer font-arabic ${
-                  isDark ? 'bg-slate-800 border-slate-600 text-slate-200' : 'bg-white border-[#E5E5DF] text-[#0A1128]'
-                }`}
-              >
-                <ArrowDown className="w-4 h-4" />
-                <span>{language === 'ar' ? 'ممكن' : 'Maybe'}</span>
-              </button>
-            </div>
-
-            {/* Active Card */}
-            {currentProduct ? (
-              <div
-                onClick={() => onOpenProductDetail(currentProduct)}
-                className={`relative w-full h-full rounded-3xl border-2 shadow-2xl overflow-hidden flex flex-col justify-between p-5 cursor-pointer group transition-all ${
-                  isDark
-                    ? 'bg-[#1C2541] border-[#D4AF37]/40 hover:border-[#D4AF37]'
-                    : 'bg-white border-[#E5E5DF] hover:border-[#D4AF37] shadow-[0_10px_30px_rgba(10,17,40,0.08)]'
-                }`}
-              >
-                <div className="relative w-full h-2/3 rounded-2xl bg-gradient-to-b from-slate-900 to-[#0A1128] overflow-hidden flex items-center justify-center border border-slate-800">
-                  <img
-                    src={currentProduct.imageUrl}
-                    alt={currentProduct.name}
-                    className="w-full h-full object-cover filter brightness-95 group-hover:scale-105 transition-transform duration-500"
-                    referrerPolicy="no-referrer"
-                  />
-                  <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-slate-950/80 border border-[#D4AF37]/40 text-[#D4AF37] text-xs font-bold flex items-center gap-1 shadow-md">
-                    <span>★</span>
-                    <span className="font-mono tabular-nums">{currentProduct.rating.toFixed(1)}</span>
-                    <span className="text-[10px] text-slate-400">({currentProduct.reviewsCount})</span>
-                  </div>
-                </div>
-
-                <div className="mt-4 flex flex-col justify-between">
-                  <div>
-                    <p className="text-xs font-bold tracking-wider text-slate-400 uppercase">
-                      {currentProduct.brand}
-                    </p>
-                    <h3
-                      className={`text-base sm:text-lg font-bold font-arabic line-clamp-1 ${
-                        isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
-                      }`}
-                    >
-                      {language === 'ar' && currentProduct.nameAr ? currentProduct.nameAr : currentProduct.name}
-                    </h3>
-                  </div>
-
-                  <div className="mt-2 flex items-center justify-between text-xs text-slate-400">
-                    <span className="font-mono tabular-nums text-[#D4AF37] font-bold">
-                      {currentProduct.priceEgp} EGP · {currentProduct.size}
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      Tap card for full details
-                    </span>
-                  </div>
-                </div>
+        <div className="flex flex-col items-center justify-center min-h-[calc(100vh-220px)] px-2 sm:px-4 py-2 select-none relative">
+          {/* Top Segmented Progress Bar (Matching 6_d35dd700.png) */}
+          <div className="w-full max-w-[340px] sm:max-w-[440px] flex items-center justify-between mb-4 sm:mb-6 px-3">
+            <div className="flex items-center gap-2 flex-1 mr-4">
+              {/* Segmented gold pill indicator on left */}
+              <div className="w-6 h-2 rounded-full border border-[#D4AF37] bg-[#D4AF37]/40 shrink-0" />
+              {/* Progress track */}
+              <div className="flex-1 h-1.5 bg-slate-800/80 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] transition-all duration-300 rounded-full"
+                  style={{
+                    width: `${Math.min(100, Math.max(8, (((currentSwipeIndex % Math.max(1, products.length)) + 1) / products.length) * 100))}%`,
+                  }}
+                />
               </div>
-            ) : (
-              <div
-                className={`w-full h-full rounded-3xl border flex flex-col items-center justify-center p-6 text-center ${
-                  isDark ? 'bg-[#1C2541] border-slate-800' : 'bg-white border-[#E5E5DF]'
-                }`}
-              >
-                <CheckCircle2 className="w-12 h-12 text-[#D4AF37] mb-3" />
-                <h4 className="text-base font-bold mb-1">
-                  {language === 'ar' ? 'تم تقييم جميع المنتجات!' : 'All products ranked!'}
-                </h4>
-                <p className="text-xs text-slate-400 mb-4">
-                  {language === 'ar' ? 'يمكنك حفظ اللوحة أو استكشاف المزيد' : 'Save your board to library or add more.'}
-                </p>
-              </div>
-            )}
+            </div>
+            {/* Number counter like 5/20 */}
+            <span className="text-xs font-mono font-bold text-slate-300 tracking-wider shrink-0">
+              {(currentSwipeIndex % Math.max(1, products.length)) + 1}/{products.length}
+            </span>
           </div>
 
-          <div className="mt-12 flex items-center gap-4">
+          {/* Central Horizontal Arena: Left Wing (Skip) | Card Frame | Right Wing (Favorite) */}
+          <div className="relative flex items-center justify-center my-auto w-full max-w-xl">
+            {/* LEFT WING: SKIP (Matching 6_d35dd700.png: Red glowing arc + arrow '<' + circle 'X' + 'Skip' text) */}
+            <div className="absolute left-0 sm:left-4 md:left-8 top-1/2 -translate-y-1/2 z-20 flex items-center gap-1.5 sm:gap-2">
+              <div className="relative flex flex-col items-center">
+                {/* Red Circular Glow Arc / Aura */}
+                <div className="absolute -inset-2.5 sm:-inset-3.5 rounded-full border border-red-500/30 bg-gradient-to-r from-red-600/15 to-transparent pointer-events-none" />
+                <button
+                  onClick={() => handleSwipeAction('skip')}
+                  className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full border border-red-500/70 bg-[#1A0A10]/90 hover:bg-red-950 text-rose-400 flex items-center justify-center shadow-xl shadow-red-950/60 transition-all hover:scale-110 active:scale-95 cursor-pointer"
+                  title="Skip"
+                >
+                  <X className="w-5 h-5 stroke-[2.5]" />
+                </button>
+                <span className="text-[11px] font-bold text-rose-300 font-arabic mt-1.5 tracking-wide">
+                  {language === 'ar' ? 'تخطي' : 'Skip'}
+                </span>
+              </div>
+
+              {/* Directional arrow '<' pointing toward skip */}
+              <ChevronLeft className="w-5 h-5 text-[#D4AF37]/80 hidden xs:block" />
+            </div>
+
+            {/* RIGHT WING: FAVORITE (Matching 6_d35dd700.png: arrow '>' + Gold glowing arc + circle heart + 'Favorite' text) */}
+            <div className="absolute right-0 sm:right-4 md:right-8 top-1/2 -translate-y-1/2 z-20 flex items-center gap-1.5 sm:gap-2">
+              {/* Directional arrow '>' pointing toward favorite */}
+              <ChevronRight className="w-5 h-5 text-[#D4AF37]/80 hidden xs:block" />
+
+              <div className="relative flex flex-col items-center">
+                {/* Gold Circular Glow Arc / Aura */}
+                <div className="absolute -inset-2.5 sm:-inset-3.5 rounded-full border border-amber-500/30 bg-gradient-to-l from-amber-500/15 to-transparent pointer-events-none" />
+                <button
+                  onClick={() => handleSwipeAction('favorite')}
+                  className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-[#D4AF37] bg-[#1A1408]/90 hover:bg-amber-950 text-[#D4AF37] flex items-center justify-center shadow-xl shadow-amber-950/60 transition-all hover:scale-110 active:scale-95 cursor-pointer"
+                  title="Favorite"
+                >
+                  <Heart className="w-5 h-5 text-[#D4AF37] stroke-[2]" />
+                </button>
+                <span className="text-[11px] font-bold text-[#D4AF37] font-arabic mt-1.5 tracking-wide">
+                  {language === 'ar' ? 'مفضل' : 'Favorite'}
+                </span>
+              </div>
+            </div>
+
+            {/* CENTER CARD (Matching 6_d35dd700.png compact cohesive card with centered text and 8-12px gap) */}
+            <div className="relative w-[240px] xs:w-[255px] sm:w-[270px] h-[330px] sm:h-[345px] flex items-center justify-center mx-auto">
+              {/* TOP: RECOMMEND PILL (Matching 6_d35dd700.png) */}
+              <div className="absolute -top-6 left-1/2 -translate-x-1/2 z-20">
+                <button
+                  onClick={() => handleSwipeAction('recommend')}
+                  className="px-5 py-1.5 rounded-2xl bg-[#142344]/95 hover:bg-[#1a2d56] border border-slate-600/70 text-slate-200 text-xs font-semibold shadow-xl flex flex-col items-center justify-center cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
+                >
+                  <ArrowUp className="w-3.5 h-3.5 text-slate-300 mb-0.5" />
+                  <span>{language === 'ar' ? 'أوصي به' : 'Recommend'}</span>
+                </button>
+              </div>
+
+              {/* BOTTOM: MAYBE PILL (Matching 6_d35dd700.png) */}
+              <div className="absolute -bottom-5 left-1/2 -translate-x-1/2 z-20">
+                <button
+                  onClick={() => handleSwipeAction('maybe')}
+                  className="px-5 py-1.5 rounded-full bg-[#142344]/95 hover:bg-[#1a2d56] border border-slate-600/70 text-slate-200 text-xs font-semibold shadow-xl flex items-center gap-2 cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
+                >
+                  <Circle className="w-3.5 h-3.5 text-slate-300" />
+                  <span>{language === 'ar' ? 'ممكن' : 'Maybe'}</span>
+                </button>
+              </div>
+
+              {/* Translucent Glass Outer Container */}
+              <div className="w-full h-full rounded-[24px] border border-slate-700/60 bg-[#0B132B]/80 backdrop-blur-md shadow-2xl p-2 sm:p-2.5 flex flex-col justify-center">
+                {currentProduct ? (
+                  <div
+                    onClick={() => onOpenProductDetail(currentProduct)}
+                    className="w-full h-full rounded-2xl border border-[#D4AF37]/50 bg-[#070D1E] overflow-hidden flex flex-col items-center justify-center p-2 sm:p-2.5 cursor-pointer group transition-all"
+                  >
+                    {/* Cinematic Product Photo Area */}
+                    <div className="relative w-full h-[195px] sm:h-[210px] bg-gradient-to-b from-[#0e172e] via-[#091024] to-[#050917] rounded-xl overflow-hidden flex items-center justify-center p-2 mb-2">
+                      <img
+                        src={currentProduct.imageUrl}
+                        alt={currentProduct.name}
+                        className="w-full h-full object-contain filter brightness-95 group-hover:scale-105 transition-transform duration-500"
+                        referrerPolicy="no-referrer"
+                      />
+                      {/* Rating Badge on top right */}
+                      <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-slate-950/85 border border-[#D4AF37]/50 text-[#D4AF37] text-[11px] font-bold flex items-center gap-1 shadow-md">
+                        <span>★</span>
+                        <span className="font-mono tabular-nums">{currentProduct.rating.toFixed(1)}</span>
+                        <span className="text-[9px] text-slate-400">({currentProduct.reviewsCount})</span>
+                      </div>
+                    </div>
+
+                    {/* Lower Info Text Area: Cohesive, tightly connected with 8px-12px gap directly under the image, centered */}
+                    <div className="w-full text-center px-1 flex flex-col items-center justify-center space-y-0.5 leading-snug">
+                      <h4 className="text-xs sm:text-sm font-bold text-white tracking-wide truncate max-w-full">
+                        {currentProduct.brand}
+                      </h4>
+                      <p className="text-xs text-slate-200 truncate max-w-full font-medium font-arabic">
+                        {language === 'ar' && currentProduct.nameAr ? currentProduct.nameAr : currentProduct.name}
+                      </p>
+                      <p className="text-[10px] text-slate-400 truncate max-w-full">
+                        {currentProduct.category} · {currentProduct.priceEgp} EGP
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="w-full h-full rounded-2xl border border-slate-800 bg-[#070D1E] flex flex-col items-center justify-center p-4 text-center">
+                    <CheckCircle2 className="w-9 h-9 text-[#D4AF37] mb-2" />
+                    <h4 className="text-sm font-bold text-white mb-1">
+                      {language === 'ar' ? 'تم تقييم جميع المنتجات!' : 'All products ranked!'}
+                    </h4>
+                    <p className="text-xs text-slate-400 mb-2 font-arabic">
+                      {language === 'ar' ? 'احفظي اللوحة في مكتبتك' : 'Save your board to library.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Undo / Save Controls */}
+          <div className="mt-8 flex items-center gap-3">
             <button
               onClick={handleUndo}
               disabled={history.length === 0}
-              className={`flex items-center gap-2 px-5 py-2.5 rounded-full border text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-full border text-xs font-semibold transition-all cursor-pointer ${
                 history.length > 0
                   ? isDark
                     ? 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
@@ -770,7 +800,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
 
             <button
               onClick={handleSaveToLibrary}
-              className="flex items-center gap-2 px-8 py-3 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-sm shadow-xl shadow-[#D4AF37]/25 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic"
+              className="flex items-center gap-2 px-6 py-2.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs sm:text-sm shadow-xl shadow-[#D4AF37]/25 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic"
             >
               <Bookmark className="w-4 h-4 fill-slate-950" />
               <span>{language === 'ar' ? 'حفظ في مكتبتي' : 'Save to Library'}</span>

@@ -1,5 +1,36 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Sparkles, Send, Mic, MoreVertical, Search, ShoppingBag, Box, Plus, Check, ShoppingCart, Video, Camera, CheckCircle2, XCircle, RotateCcw, Sprout, ArrowRight, ShieldCheck, Play, HelpCircle, Heart, Info, ThumbsUp } from 'lucide-react';
+import {
+  ArrowLeft,
+  Sparkles,
+  Send,
+  Mic,
+  MoreVertical,
+  Search,
+  ShoppingBag,
+  Box,
+  Plus,
+  Check,
+  ShoppingCart,
+  Video,
+  Camera,
+  CheckCircle2,
+  XCircle,
+  RotateCcw,
+  Sprout,
+  ArrowRight,
+  ShieldCheck,
+  Play,
+  HelpCircle,
+  Heart,
+  Info,
+  ThumbsUp,
+  Stethoscope,
+  Pill,
+  Droplets,
+  Activity,
+  Layers,
+  Sparkle,
+} from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product } from '../types';
 
@@ -15,25 +46,100 @@ interface AIAgentScreenProps {
 
 type AgentSubView = 'concierge' | 'thinking' | 'recycling';
 
-interface ChatMessage {
-  id: string;
-  sender: 'concierge' | 'user';
-  text: string;
-  chips?: string[];
-  recommendations?: CuratedRoutineItem[];
-  timestamp: string;
+export type SkinConcernType = 'acne' | 'pigmentation' | 'hairloss' | 'dryness';
+
+interface ActiveIngredientInfo {
+  nameEn: string;
+  nameAr: string;
+  category: string;
+  benefitEn: string;
+  benefitAr: string;
+  mechanismEn: string;
+  mechanismAr: string;
+  idealForEn: string;
+  idealForAr: string;
+  cautionEn: string;
+  cautionAr: string;
 }
 
 interface CuratedRoutineItem {
   id: string;
+  productId?: string;
   name: string;
   brand: string;
   size: string;
   priceEgp: number;
+  samplePriceEgp: number;
   image: string;
+  activeIngredient: string;
   whyChosen: string;
   whyChosenAr: string;
 }
+
+interface ChatMessage {
+  id: string;
+  sender: 'expert' | 'user';
+  text: string;
+  chips?: string[];
+  activeIngredientCard?: ActiveIngredientInfo;
+  recommendations?: CuratedRoutineItem[];
+  timestamp: string;
+}
+
+const INGREDIENTS_BY_CONCERN: Record<SkinConcernType, ActiveIngredientInfo> = {
+  acne: {
+    nameEn: 'Salicylic Acid 2% (BHA) + Zinc PCA',
+    nameAr: 'حمض الساليسيليك 2% (BHA) + زنك بي سي إيه',
+    category: 'Beta Hydroxy Acid & Sebum Regulator',
+    benefitEn: 'Penetrates deep inside oily pores to dissolve stubborn sebum, reduce inflammation, and prevent bacterial breakouts without stripping moisture.',
+    benefitAr: 'حمض ذائب في الدهون يتغلغل بعمق داخل المسام لإذابة الزهم المتراكم وتنظيف الرؤوس السوداء ومنع البكتيريا المسببة للحبوب بدون تجفيف البشرة.',
+    mechanismEn: 'Keratolytic lipid-soluble exfoliation that unglues dead skin cells inside pore walls and lowers inflammatory markers.',
+    mechanismAr: 'تقشير كيراتيني ذائب في الدهون يفكك التصاق خلايا الجلد الميتة داخل بطانة المسام ويقلل الإفراز الدهني المفرط.',
+    idealForEn: 'Oily, acne-prone, blackhead-troubled Egyptian skin in hot weather',
+    idealForAr: 'البشرة الدهنية والمعرضة للحبوب والرؤوس السوداء في حرارة الصيف المصري',
+    cautionEn: 'Use 2-3 times weekly at night. Always wear broad-spectrum SPF in the morning.',
+    cautionAr: 'يُفضل استخدامه 2-3 مرات أسبوعياً ليلاً مع الالتزام التام بواقي الشمس صباحاً.',
+  },
+  pigmentation: {
+    nameEn: 'Alpha Arbutin 2% + Glycolic Acid (AHA) & Vit C',
+    nameAr: 'ألفا أربوتين 2% + حمض الجليكوليك وفيتامين سي',
+    category: 'Tyrosinase Inhibitor & Cellular Turnover Accelerator',
+    benefitEn: 'Directly suppresses melanin overproduction, fading stubborn post-acne marks, sun spots, and melasma for a radiant, uniform complexion.',
+    benefitAr: 'يثبط إنزيم التيروزيناز المسؤول عن تصبغ الميلانين، فيفتح آثار الحبوب القديمة والبقع الشمسية والكلف لتوحيد لون البشرة بفاعلية آمنة.',
+    mechanismEn: 'Blocks tyrosinase enzyme cascade and accelerates cellular renewal of pigmented stratum corneum layers.',
+    mechanismAr: 'يوقف نشاط إنزيم التيروزيناز مع تجديد خلايا الطبقة القرنية السطحية المتصبغة بسرعة وأمان.',
+    idealForEn: 'Post-inflammatory hyperpigmentation (PIH), dullness, uneven skin tone',
+    idealForAr: 'تصبغات ما بعد الحبوب، البقع الداكنة، وبهتان البشرة وعدم تجانس اللون',
+    cautionEn: 'Must be combined with daily SPF 50+. Avoid mixing with strong retinoids on the same evening.',
+    cautionAr: 'ضرورة استخدام واقي شمس SPF 50+ يومياً وتجنب الخلط مع الريتينول القوي في نفس المساء.',
+  },
+  hairloss: {
+    nameEn: 'Pure Rosemary Extract + Multi-Peptides & Caffeine',
+    nameAr: 'مستخلص الروزماري النقي + مركب الببتيدات والكافيين',
+    category: 'Microcirculation & Follicle Densifier',
+    benefitEn: 'Stimulates micro-capillary blood flow to the hair follicles, blocks local DHT conversion, and anchors the hair root for visible density.',
+    benefitAr: 'ينشط الدورة الدموية الشعرية في فروة الرأس، ويقلل تحول هرمون DHT المسبب لضعف البصيلات، ليقوي جذور الشعر ويقلل التساقط ويزيد الكثافة.',
+    mechanismEn: 'Increases vascular endothelial growth factor (VEGF), extending the hair growth (anagen) phase.',
+    mechanismAr: 'يرفع تدفق الدم الحامل للأكسجين والمغذيات للبصيلة ويمدد مرحلة نمو الشعرة (Anagen phase).',
+    idealForEn: 'Diffuse shedding, thinning crown, weak roots, and postpartum hair loss',
+    idealForAr: 'التساقط الموسمي، فراغات مقدمة الرأس، وضعف الجذور وتساقط ما بعد الإجهاد',
+    cautionEn: 'Massage onto clean scalp for 3 minutes. Consistent use for 6-8 weeks yields clinical density.',
+    cautionAr: 'يُدلك بلطف على فروة الرأس لمدة 3 دقائق يومياً، والالتزام 6-8 أسابيع يعطي نتائج واضحة.',
+  },
+  dryness: {
+    nameEn: 'Essential Ceramides (1, 3, 6-II) + Multi-Hyaluronic Acid',
+    nameAr: 'السيراميدات الثلاثية الأساسية + حمض الهيالورونيك متعدد الجزيئات',
+    category: 'Skin Barrier Lipid Cement & Moisture Reservoir',
+    benefitEn: 'Reconstructs the lipid matrix of the damaged skin barrier, locking in water and instantly halting transepidermal water loss (TEWL).',
+    benefitAr: 'يعيد بناء الإسمنت الدهني لحاجز البشرة الواقي، ويحبس الرطوبة داخل الطبقات العميقة لمنع الجفاف والتحسس والتقشر تماماً.',
+    mechanismEn: 'Biomimetic lamellar lipid integration mimicking natural skin stratum corneum structure.',
+    mechanismAr: 'تكامل دهني بيولوجي مطابق لطبقات الجلد الطبيعية يمنع تسرب الرطوبة ويصلح التهتك الميكانيكي.',
+    idealForEn: 'Dehydrated, barrier-compromised, flaking, or overly sensitive skin',
+    idealForAr: 'البشرة شديدة الجفاف، متضررة الحاجز، المتقشرة أو المتهيجة من المقشرات القوية',
+    cautionEn: 'Apply on slightly damp skin to maximize hyaluronic moisture retention.',
+    cautionAr: 'يُفضل وضعه على بشرة مبللة قليلاً بعد الغسول لامتصاص الهيالورونيك أقصى قدر من الماء.',
+  },
+};
 
 export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
   products,
@@ -47,140 +153,310 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
   const isDark = theme === 'dark';
   const [activeSubView, setActiveSubView] = useState<AgentSubView>('concierge');
   const [inputMessage, setInputMessage] = useState('');
-  const [thinkingStep, setThinkingStep] = useState<number>(3);
   const [isScanningVideo, setIsScanningVideo] = useState(false);
   const [recyclingVerified, setRecyclingVerified] = useState<boolean | null>(null);
   const [isAddedToCart, setIsAddedToCart] = useState(false);
 
-  // User consultation state for clarification
-  const [consultationStep, setConsultationStep] = useState<'greet' | 'skinType' | 'concern' | 'result'>('greet');
+  // Diagnostic state
+  const [selectedConcern, setSelectedConcern] = useState<SkinConcernType | null>(null);
   const [selectedSkinType, setSelectedSkinType] = useState<string>('');
-  const [selectedConcern, setSelectedConcern] = useState<string>('');
+  const [lastRecommendedProducts, setLastRecommendedProducts] = useState<Product[]>([]);
 
-  // Curated items with "Why I chose this for you"
-  const curatedRoutine: CuratedRoutineItem[] = [
-    {
-      id: 'ord-niacinamide',
-      name: 'Niacinamide 10% + Zinc 1%',
-      brand: 'The Ordinary',
-      size: '5ml Sample',
-      priceEgp: 50,
-      image: '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
-      whyChosen: 'Because it controls excess T-zone oil without drying your cheeks, perfect for Egyptian summer heat.',
-      whyChosenAr: 'اخترتهولك عشان بينظم إفراز دهون الـ T-Zone بدون جفاف الخدود، ممتاز جداً في حر وصيف مصر.',
-    },
-    {
-      id: 'cosrx-snail',
-      name: 'Advanced Snail 96 Mucin Power Essence',
-      brand: 'COSRX',
-      size: '5ml Sample',
-      priceEgp: 50,
-      image: '/src/assets/images/moisturizer_cream_jar_1792766388410.jpg',
-      whyChosen: 'Because it repairs the skin moisture barrier and calms redness from sun exposure.',
-      whyChosenAr: 'لأنه بيرمم حاجز البشرة المتضرر وبيهدي الاحمرار وحروق الشمس فورياً بقوام خفيف.',
-    },
-    {
-      id: 'lrp-effaclar',
-      name: 'Effaclar Ultra Concentrated Serum',
-      brand: 'La Roche-Posay',
-      size: '5ml Sample',
-      priceEgp: 50,
-      image: '/src/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
-      whyChosen: 'Because its gentle LHA + Salicylic acid clarifies clogged pores without stripping healthy oils.',
-      whyChosenAr: 'لأن تركيبة الـ LHA وحمض الساليسيليك بتنظف المسام من العمق بدون ما تجرد البشرة من زيوتها الطبيعية.',
-    },
-  ];
+  // Function to dynamically find real matching products from database for a concern
+  const findMatchingProducts = (concern: SkinConcernType): CuratedRoutineItem[] => {
+    let matched: Product[] = [];
 
-  // Conversation history
+    if (concern === 'acne') {
+      matched = products.filter((p) => {
+        const text = `${p.name} ${p.category} ${p.brand} ${p.description || ''}`.toLowerCase();
+        return (
+          text.includes('salicylic') ||
+          text.includes('effaclar') ||
+          text.includes('acne') ||
+          text.includes('niacinamide') ||
+          text.includes('bha') ||
+          text.includes('zinc') ||
+          text.includes('sebium') ||
+          text.includes('cleanser')
+        );
+      });
+    } else if (concern === 'pigmentation') {
+      matched = products.filter((p) => {
+        const text = `${p.name} ${p.category} ${p.brand} ${p.description || ''}`.toLowerCase();
+        return (
+          text.includes('arbutin') ||
+          text.includes('glycolic') ||
+          text.includes('vitamin c') ||
+          text.includes('bright') ||
+          text.includes('peeling') ||
+          text.includes('serum') ||
+          text.includes('aha')
+        );
+      });
+    } else if (concern === 'hairloss') {
+      matched = products.filter((p) => {
+        const text = `${p.name} ${p.category} ${p.brand} ${p.description || ''}`.toLowerCase();
+        return (
+          p.category === 'Haircare' ||
+          text.includes('hair') ||
+          text.includes('rosemary') ||
+          text.includes('peptide') ||
+          text.includes('shampoo') ||
+          text.includes('scalp') ||
+          text.includes('olaplex')
+        );
+      });
+    } else if (concern === 'dryness') {
+      matched = products.filter((p) => {
+        const text = `${p.name} ${p.category} ${p.brand} ${p.description || ''}`.toLowerCase();
+        return (
+          text.includes('cerave') ||
+          text.includes('hyaluronic') ||
+          text.includes('snail') ||
+          text.includes('moistur') ||
+          text.includes('cream') ||
+          text.includes('lipikar') ||
+          text.includes('barrier') ||
+          text.includes('hydrat')
+        );
+      });
+    }
+
+    // Fallback if matched count is low: take popular top rated from catalog
+    if (matched.length < 3) {
+      const remaining = products.filter((p) => !matched.find((m) => m.id === p.id));
+      matched = [...matched, ...remaining].slice(0, 3);
+    } else {
+      matched = matched.slice(0, 3);
+    }
+
+    // Store for quick discovery box action
+    setLastRecommendedProducts(matched);
+
+    // Format with clinical rationale "Why I chose this for you"
+    return matched.map((prod) => {
+      let whyEn = '';
+      let whyAr = '';
+
+      if (concern === 'acne') {
+        whyEn = `Clinically chosen because its concentrated Salicylic/Niacinamide controls sebum and unclogs micro-comedones without drying sensitive cheeks.`;
+        whyAr = `اخترتهولك صيدلانياً لأن تركيبته الغنية بالساليسيليك والزنك بتنظف المسام من العمق وبتمنع الحبوب بدون جفاف أو قشور.`;
+      } else if (concern === 'pigmentation') {
+        whyEn = `Chosen because of its pure Tyrosinase inhibitors that fade persistent brown acne scars and Egyptian sun spots safely.`;
+        whyAr = `اخترتهولك صيدلانياً لأنه بيوقف إنزيم التصبغ فبيفتح آثار الحبوب القديمة والبقع الشمسية ويوحد لون البشرة بسرعة.`;
+      } else if (concern === 'hairloss') {
+        whyEn = `Contains active peptides and circulation boosters that strengthen the hair follicle anchor, reducing seasonal and stress shedding.`;
+        whyAr = `اخترتهولك صيدلانياً لأن الببتيدات ومستخلصات الفروة بتغذي البصيلة من الجذور وتوقف التساقط وتزيد كثافة الشعر.`;
+      } else {
+        whyEn = `Contains clinical-grade Ceramides and Hyaluronic molecules that repair cracked barrier lipids, delivering lasting barrier hydration.`;
+        whyAr = `اخترتهولك صيدلانياً لأنه بيحتوي على سيراميدات حيوية بترمم حاجز البشرة التالف فورياً وتمنع فقدان الرطوبة.`;
+      }
+
+      return {
+        id: `routine-${prod.id}`,
+        productId: prod.id,
+        name: prod.name,
+        brand: prod.brand,
+        size: '2ml Discovery Sample',
+        priceEgp: prod.priceEgp,
+        samplePriceEgp: prod.samplePriceEgp || 45,
+        image: prod.imageUrl,
+        activeIngredient: INGREDIENTS_BY_CONCERN[concern].nameAr,
+        whyChosen: whyEn,
+        whyChosenAr: whyAr,
+      };
+    });
+  };
+
+  // Initial welcome message from Pharmacist AI "خبيرة زوق"
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([
     {
-      id: 'msg-1',
-      sender: 'concierge',
+      id: 'msg-welcome',
+      sender: 'expert',
       text:
         language === 'ar'
-          ? 'أهلاً بيكي يا قمر في كونسيرج ذوق! 🌸 أنا مستشاركِ الجمالي الشخصي. عشان أرشحلك روتين عينات 2ml دقيق يوفر فلوسك وما يسببلكيش أي تحسس، قوليلي إيه هو نوع بشرتكِ الأساسي؟'
-          : "Hello, welcome to Zawq Concierge! 🌸 I am your Personal Beauty Advisor. Before recommending samples, let me ask: What is your primary skin type so I can tailor the routine safely?",
-      chips: ['Oily / دهنية', 'Dry / جافة', 'Combination / مختلطة', 'Sensitive / حساسة'],
+          ? `أهلاً بيكي يا فندم! 🌸 أنا د. نورهان - "خبيرة زوق" (Zawq Beauty Expert)، استشارية الصيدلة والعناية السريرية بالبشرة والشعر.\n\nهدفي أوصلك للعلاج الطبي الصحيح بدون ما تضيعي آلاف الجنيهات في عبوات كاملة قد لا تناسبكِ.\n\nقوليلي، إيه المشكلة الأساسية اللي مسببالك إزعاج حالياً؟`
+          : `Welcome! 🌸 I am Dr. Nourhan - "Zawq Beauty Expert", clinical pharmacist and skincare advisor.\n\nMy role is to diagnose your primary skin/hair concern, recommend the exact active ingredient, and match you with safe 2ml discovery samples before committing to expensive full bottles.\n\nWhat is your main concern right now?`,
+      chips: [
+        language === 'ar' ? 'حب الشباب والمسام (Acne)' : 'Acne & Pores',
+        language === 'ar' ? 'التصبغات والبقع (Pigmentation)' : 'Pigmentation & Spots',
+        language === 'ar' ? 'تساقط الشعر (Hair Loss)' : 'Hair Loss & Thinning',
+        language === 'ar' ? 'الجفاف وترميم الحاجز (Dryness)' : 'Dryness & Barrier',
+      ],
       timestamp: 'Just now',
     },
   ]);
 
-  const handleChipClick = (chip: string) => {
-    // 1. Add user message
+  const handleDiagnoseConcern = (concern: SkinConcernType) => {
+    setSelectedConcern(concern);
+    const ingInfo = INGREDIENTS_BY_CONCERN[concern];
+
+    // User message
+    const concernLabel =
+      concern === 'acne'
+        ? language === 'ar'
+          ? 'عندي مشكلة حب الشباب والمسام الواسعة'
+          : 'I have Acne and enlarged pores'
+        : concern === 'pigmentation'
+        ? language === 'ar'
+          ? 'عندي تصبغات وبقع داكنة وآثار حبوب'
+          : 'I have Pigmentation and dark spots'
+        : concern === 'hairloss'
+        ? language === 'ar'
+          ? 'عندي تساقط شعر وضعف في البصيلات'
+          : 'I have Hair loss and thinning'
+        : language === 'ar'
+        ? 'عندي جفاف شديد وتلف في حاجز البشرة'
+        : 'I have Severe dryness & damaged barrier';
+
     const userMsg: ChatMessage = {
       id: `user-${Date.now()}`,
       sender: 'user',
-      text: chip,
+      text: concernLabel,
       timestamp: 'Just now',
     };
 
     setChatHistory((prev) => [...prev, userMsg]);
 
-    if (!selectedSkinType) {
-      setSelectedSkinType(chip);
-      setConsultationStep('concern');
+    // Step 1: Pharmacist explains and highlights the ACTIVE INGREDIENT first
+    setTimeout(() => {
+      const activeIngredientMsg: ChatMessage = {
+        id: `expert-ingredient-${Date.now()}`,
+        sender: 'expert',
+        text:
+          language === 'ar'
+            ? `تشخيص ممتاز يا فندم! 🩺 صيدلانياً، الحل الجذري مش بكثرة الكريمات التجارية، بل باستهداف **المادة الفعالة المعتمدة طبياً** لمشكلتكِ.\n\nالمادة الفعالة الأساسية التي أوصي بها لكِ هي: **${ingInfo.nameAr}**.\n\nشاهدي شرح آلية عمل المادة وتأثيرها على خلايا الجلد بالأسفل:`
+            : `Accurate clinical diagnosis! 🩺 The real medical solution starts with identifying the proven **Active Ingredient** that directly targets your cellular concern.\n\nThe active ingredient I prescribe for you is: **${ingInfo.nameEn}**.\n\nReview the clinical mechanism below:`,
+        activeIngredientCard: ingInfo,
+        timestamp: 'Just now',
+      };
+
+      setChatHistory((prev) => [...prev, activeIngredientMsg]);
+
+      // Step 2: Show matching products from the authentic database containing this ingredient
       setTimeout(() => {
-        const reply: ChatMessage = {
-          id: `reply-${Date.now()}`,
-          sender: 'concierge',
+        const recommendations = findMatchingProducts(concern);
+        const productsMsg: ChatMessage = {
+          id: `expert-prods-${Date.now()}`,
+          sender: 'expert',
           text:
             language === 'ar'
-              ? `تمام يا جميلة! اخترتي (${chip}). إيه المشكلة الأساسية اللي حابة تركز عليها في الروتين؟`
-              : `Wonderful choice (${chip})! What is your main concern or priority you want to focus on?`,
+              ? `دلوقتي، بحثتلك في قاعدة بيانات "زوق" عن أفضل المنتجات الأصلية المتوفرة في مصر التي تحتوي على تركيز معتمد من **${ingInfo.nameAr}**.\n\nتقدري تطلبي عينات تجربة 2ml تبدأ من 35-50 جنيه فقط لتجربتها على بشرتكِ بأمان قبل شراء العبوة الكاملة:`
+              : `Now, I have matched the top authenticated formulas in our Egyptian database containing verified concentrations of **${ingInfo.nameEn}**.\n\nYou can order 2ml discovery samples starting from just 35-50 EGP to patch-test safely before buying full bottles:`,
+          recommendations,
           chips: [
-            language === 'ar' ? 'علاج الحبوب والمسام' : 'Acne & Pores',
-            language === 'ar' ? 'تفتيح ونضارة' : 'Glow & Brightening',
-            language === 'ar' ? 'ترطيب وترميم الحاجز' : 'Barrier & Hydration',
-            language === 'ar' ? 'مقاومة التجاعيد' : 'Anti-Aging',
+            language === 'ar'
+              ? 'أضيفي بوكس العينات الثلاثي للحقيبة (135 ج.م)'
+              : 'Add 3-Sample Box to Cart (135 EGP)',
+            language === 'ar' ? 'تشخيص مشكلة تانية' : 'Diagnose Another Concern',
+            language === 'ar' ? 'كيف أحصل على نقاط تدوير (+50)؟' : 'How to get Eco Points (+50)?',
           ],
           timestamp: 'Just now',
         };
-        setChatHistory((prev) => [...prev, reply]);
-      }, 700);
-    } else if (!selectedConcern) {
-      setSelectedConcern(chip);
-      setConsultationStep('result');
-      setTimeout(() => {
-        const reply: ChatMessage = {
-          id: `reply-${Date.now()}`,
-          sender: 'concierge',
-          text:
-            language === 'ar'
-              ? `ممتاز جداً! صممتلك بوكس استكشاف ذوق المخصص (3 عينات 5ml لكل منتج) بقيمة 150 جنيه فقط بدل ما تدفعي 2,400 جنيه في العبوات الكبيرة! شوفي التوصيات مع سبب اختيار كل منتج ليكي:`
-              : `Perfection! I have curated your custom Zawq Discovery Box (3 x 5ml samples) for just 150 EGP instead of 2,400 EGP for full sizes! Here is why I chose each formula for you:`,
-          recommendations: curatedRoutine,
-          chips: [
-            language === 'ar' ? 'أضف البوكس للحقيبة (150 ج.م)' : 'Add Box to Cart (150 EGP)',
-            language === 'ar' ? 'طريقة إعادة التدوير لكسب النقاط' : 'How to Recycle & Earn Points',
-            language === 'ar' ? 'ترشيح عطر مناسب' : 'Recommend a Perfume',
-          ],
-          timestamp: 'Just now',
-        };
-        setChatHistory((prev) => [...prev, reply]);
-      }, 900);
-    } else {
-      if (chip.includes('Cart') || chip.includes('البوكس')) {
-        handleAddToCart();
-      } else if (chip.includes('Recycle') || chip.includes('التدوير')) {
-        setActiveSubView('recycling');
-      } else {
-        // general response
-        setTimeout(() => {
-          setChatHistory((prev) => [
-            ...prev,
-            {
-              id: `reply-${Date.now()}`,
-              sender: 'concierge',
-              text:
-                language === 'ar'
-                  ? 'طلبكِ أوامر! كونسيرج ذوق دايماً معاكي لاختيار أنسب العطور والمنتجات الخالية من القسوة.'
-                  : 'You got it! Zawq Concierge is always ready to refine your scent & skincare selections.',
-              timestamp: 'Just now',
-            },
-          ]);
-        }, 500);
-      }
+
+        setChatHistory((prev) => [...prev, productsMsg]);
+      }, 1000);
+    }, 700);
+  };
+
+  const handleChipClick = (chip: string) => {
+    // Map chip to concern if applicable
+    if (chip.includes('Acne') || chip.includes('المسام') || chip.includes('حب الشباب')) {
+      handleDiagnoseConcern('acne');
+      return;
     }
+    if (chip.includes('Pigmentation') || chip.includes('التصبغات') || chip.includes('البقع')) {
+      handleDiagnoseConcern('pigmentation');
+      return;
+    }
+    if (chip.includes('Hair') || chip.includes('الشعر') || chip.includes('تساقط')) {
+      handleDiagnoseConcern('hairloss');
+      return;
+    }
+    if (chip.includes('Dryness') || chip.includes('الجفاف') || chip.includes('الحاجز')) {
+      handleDiagnoseConcern('dryness');
+      return;
+    }
+    if (chip.includes('Cart') || chip.includes('البوكس') || chip.includes('135')) {
+      handleAddToCart();
+      return;
+    }
+    if (chip.includes('Eco') || chip.includes('تدوير')) {
+      setActiveSubView('recycling');
+      return;
+    }
+    if (chip.includes('Another') || chip.includes('تانية')) {
+      setSelectedConcern(null);
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          id: `restart-${Date.now()}`,
+          sender: 'expert',
+          text:
+            language === 'ar'
+              ? 'أنا معاكي! إيه المشكلة التانية اللي حابة تستشيري خبيرة زوق فيها؟'
+              : 'Certainly! Which other concern would you like Dr. Nourhan to diagnose?',
+          chips: [
+            language === 'ar' ? 'حب الشباب والمسام (Acne)' : 'Acne & Pores',
+            language === 'ar' ? 'التصبغات والبقع (Pigmentation)' : 'Pigmentation & Spots',
+            language === 'ar' ? 'تساقط الشعر (Hair Loss)' : 'Hair Loss & Thinning',
+            language === 'ar' ? 'الجفاف وترميم الحاجز (Dryness)' : 'Dryness & Barrier',
+          ],
+          timestamp: 'Just now',
+        },
+      ]);
+      return;
+    }
+
+    // Default chat reply
+    handleSendCustomText(chip);
+  };
+
+  const handleSendCustomText = (textToSend: string) => {
+    if (!textToSend.trim()) return;
+
+    setChatHistory((prev) => [
+      ...prev,
+      {
+        id: `user-${Date.now()}`,
+        sender: 'user',
+        text: textToSend,
+        timestamp: 'Just now',
+      },
+    ]);
+
+    const lower = textToSend.toLowerCase();
+
+    setTimeout(() => {
+      if (lower.includes('حبوب') || lower.includes('مسام') || lower.includes('acne') || lower.includes('oily')) {
+        handleDiagnoseConcern('acne');
+      } else if (lower.includes('تصبغ') || lower.includes('بقع') || lower.includes('كلف') || lower.includes('pigment')) {
+        handleDiagnoseConcern('pigmentation');
+      } else if (lower.includes('شعر') || lower.includes('صلع') || lower.includes('تساقط') || lower.includes('hair')) {
+        handleDiagnoseConcern('hairloss');
+      } else if (lower.includes('جفاف') || lower.includes('حاجز') || lower.includes('تقشر') || lower.includes('dry')) {
+        handleDiagnoseConcern('dryness');
+      } else {
+        setChatHistory((prev) => [
+          ...prev,
+          {
+            id: `reply-${Date.now()}`,
+            sender: 'expert',
+            text:
+              language === 'ar'
+                ? `فهمت استفسارك بخصوص "${textToSend}". كصيدلانية، أنصحكِ دائماً بالتركيز على المشكلة الأبرز لبشرتكِ أولاً لتحديد المادة الفعالة المناسبة وتجنب تضارب الأحماض.\n\nاختاري الحالة الأقرب لوصف مشكلتكِ لتقديم بروتوكول العينات المناسب:`
+                : `I noted your question about "${textToSend}". As a pharmacist, I advise focusing on the primary active ingredient first to avoid conflicting actives.\n\nPlease select the primary concern closest to what you are experiencing:`,
+            chips: [
+              language === 'ar' ? 'حب الشباب والمسام' : 'Acne & Pores',
+              language === 'ar' ? 'التصبغات والبقع' : 'Pigmentation',
+              language === 'ar' ? 'تساقط الشعر' : 'Hair Loss',
+              language === 'ar' ? 'الجفاف وترميم الحاجز' : 'Dryness & Barrier',
+            ],
+            timestamp: 'Just now',
+          },
+        ]);
+      }
+    }, 700);
   };
 
   const handleSendMessage = (e: React.FormEvent) => {
@@ -188,38 +464,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
     if (!inputMessage.trim()) return;
     const msg = inputMessage;
     setInputMessage('');
-
-    setChatHistory((prev) => [
-      ...prev,
-      {
-        id: `user-${Date.now()}`,
-        sender: 'user',
-        text: msg,
-        timestamp: 'Just now',
-      },
-    ]);
-
-    if (msg.toLowerCase().includes('recycle') || msg.toLowerCase().includes('تدوير')) {
-      setActiveSubView('recycling');
-      return;
-    }
-
-    // Interactive thinking simulation
-    setTimeout(() => {
-      setChatHistory((prev) => [
-        ...prev,
-        {
-          id: `reply-${Date.now()}`,
-          sender: 'concierge',
-          text:
-            language === 'ar'
-              ? `فهمت قصدك تماماً بخصوص "${msg}". كونسيرج ذوق بيحلل المكونات وقاعدة بيانات 1,200 عينة متوفرة في مصر...`
-              : `I completely understand regarding "${msg}". Zawq Concierge is cross-matching ingredients across 1,200 active Egyptian beauty samples...`,
-          chips: ['Oily / دهنية', 'Combination / مختلطة', 'Dry / جافة'],
-          timestamp: 'Just now',
-        },
-      ]);
-    }, 700);
+    handleSendCustomText(msg);
   };
 
   const handleAddToCart = () => {
@@ -231,7 +476,8 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
       colors: ['#D4AF37', '#F3E5AB', '#FFFFFF'],
     });
 
-    const boxProds = products.slice(0, 3);
+    const boxProds =
+      lastRecommendedProducts.length > 0 ? lastRecommendedProducts : products.slice(0, 3);
     onOrderSampleBox(boxProds);
   };
 
@@ -255,80 +501,217 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
   return (
     <div className="w-full max-w-4xl mx-auto px-3 sm:px-6 py-4 animate-in fade-in duration-300">
       {/* Top Experience Sub-navigation Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-6 bg-[#0E162E] border border-slate-800 rounded-2xl p-2 text-xs font-semibold">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 mb-6 border rounded-2xl p-2.5 text-xs font-semibold ${
+          isDark ? 'bg-[#0E162E] border-slate-800' : 'bg-white border-[#E5E5DF] shadow-xs'
+        }`}
+      >
         <button
           onClick={onBack}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl transition-colors cursor-pointer ${
+            isDark ? 'text-slate-300 hover:text-white hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
+          }`}
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>{language === 'ar' ? 'الرجوع للمتجر' : 'Exit Concierge'}</span>
+          <span>{language === 'ar' ? 'الرجوع للمتجر' : 'Back to Store'}</span>
         </button>
 
         {/* 3 Screen Switcher */}
-        <div className="flex items-center gap-1 bg-[#090E21] p-1 rounded-xl border border-slate-800">
+        <div
+          className={`flex items-center gap-1 p-1 rounded-xl border ${
+            isDark ? 'bg-[#090E21] border-slate-800' : 'bg-slate-100 border-slate-200'
+          }`}
+        >
           <button
             onClick={() => setActiveSubView('concierge')}
-            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
               activeSubView === 'concierge'
-                ? 'bg-[#D4AF37] text-slate-950 font-bold'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
+                : 'text-slate-400 hover:text-slate-700 dark:hover:text-white'
             }`}
           >
-            {language === 'ar' ? '1. كونسيرج ذوق' : '1. Zawq Concierge'}
+            <Stethoscope className="w-3.5 h-3.5" />
+            <span>{language === 'ar' ? '1. خبيرة زوق (العيادة)' : '1. Zawq Beauty Expert'}</span>
           </button>
           <button
             onClick={() => setActiveSubView('thinking')}
-            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
               activeSubView === 'thinking'
-                ? 'bg-[#D4AF37] text-slate-950 font-bold'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
+                : 'text-slate-400 hover:text-slate-700 dark:hover:text-white'
             }`}
           >
-            {language === 'ar' ? '2. تفكير المستشار والبوكس' : '2. Routine Box'}
+            <Box className="w-3.5 h-3.5" />
+            <span>{language === 'ar' ? '2. بوكس العينات (135 ج.م)' : '2. Discovery Box'}</span>
           </button>
           <button
             onClick={() => setActiveSubView('recycling')}
-            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
               activeSubView === 'recycling'
-                ? 'bg-[#D4AF37] text-slate-950 font-bold'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
+                : 'text-slate-400 hover:text-slate-700 dark:hover:text-white'
             }`}
           >
-            {language === 'ar' ? '3. التحقق من التدوير' : '3. Recycling (+50 pts)'}
+            <Sprout className="w-3.5 h-3.5" />
+            <span>{language === 'ar' ? '3. إعادة التدوير (+50)' : '3. Recycle (+50 pts)'}</span>
           </button>
         </div>
 
         {/* User Eco Points badge */}
-        <div className="flex items-center gap-1.5 px-3 py-1 bg-emerald-950/60 border border-emerald-500/40 rounded-full text-emerald-400">
+        <div className="flex items-center gap-1.5 px-3 py-1 bg-emerald-950/60 border border-emerald-500/40 rounded-full text-emerald-400 font-mono">
           <Sprout className="w-3.5 h-3.5" />
           <span>{userEcoPoints} Eco Points</span>
         </div>
       </div>
 
-      {/* SUB-VIEW 1: ZAWQ CONCIERGE (PERSONAL BEAUTY ADVISOR) */}
+      {/* ========================================================
+          SUB-VIEW 1: PHARMACIST AI "خبيرة زوق" (ZAWQ BEAUTY EXPERT)
+         ======================================================== */}
       {activeSubView === 'concierge' && (
-        <div className="max-w-xl mx-auto rounded-[38px] border border-slate-700/80 bg-[#070D1E] shadow-2xl p-5 sm:p-6 relative overflow-hidden flex flex-col justify-between min-h-[680px]">
+        <div
+          className={`max-w-2xl mx-auto rounded-[32px] border shadow-2xl p-4 sm:p-6 relative overflow-hidden flex flex-col justify-between min-h-[720px] ${
+            isDark ? 'border-slate-800 bg-[#070D1E]' : 'border-[#E5E5DF] bg-white'
+          }`}
+        >
           {/* Header */}
-          <div className="flex items-center justify-between text-xs text-slate-400 pb-3 border-b border-slate-800/80">
-            <button onClick={onBack} className="p-1 hover:text-white cursor-pointer">
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <div className="flex items-center gap-2">
-              <span className="font-serif-brand font-bold text-lg text-[#D4AF37]">Zawq Concierge</span>
-              <span className="text-[10px] text-slate-300 font-arabic font-semibold">
-                مستشاركِ الجمالي الشخصي
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/30 text-[#D4AF37] text-[9px] font-bold">
-                PRO
-              </span>
+          <div
+            className={`flex items-center justify-between text-xs pb-3 border-b ${
+              isDark ? 'border-slate-800 text-slate-400' : 'border-[#E5E5DF] text-slate-600'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div className="relative">
+                <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] p-0.5 flex items-center justify-center shadow-md">
+                  <div className="w-full h-full rounded-full bg-slate-950 flex items-center justify-center text-[#D4AF37]">
+                    <Stethoscope className="w-5 h-5" />
+                  </div>
+                </div>
+                <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-slate-950" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3
+                    className={`font-serif-brand font-bold text-base sm:text-lg ${
+                      isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+                    }`}
+                  >
+                    <span>{language === 'ar' ? 'خبيرة زوق' : 'Zawq Beauty Expert'}</span>
+                    <span className="text-[#D4AF37] text-xs font-sans ml-1.5 font-bold">
+                      (Pharmacist AI)
+                    </span>
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/30 text-[#D4AF37] text-[10px] font-bold">
+                    CLINICAL
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 font-arabic">
+                  {language === 'ar'
+                    ? 'د. نورهان • صيدلانية واستشارية عناية بالبشرة والشعر'
+                    : 'Dr. Nourhan • Skincare Pharmacist & Discovery Consultant'}
+                </p>
+              </div>
             </div>
-            <button className="p-1 hover:text-white cursor-pointer">
-              <MoreVertical className="w-4 h-4" />
-            </button>
+
+            <div className="flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping inline-block" />
+              <span>{language === 'ar' ? 'متصلة الآن' : 'Online'}</span>
+            </div>
+          </div>
+
+          {/* Quick Problem Selector Carousel / Pills */}
+          <div className="py-2.5 border-b border-slate-800/40">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">
+              {language === 'ar' ? 'حددي استشارتكِ الصيدلانية:' : 'Quick Clinical Diagnosis:'}
+            </span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              <button
+                onClick={() => handleDiagnoseConcern('acne')}
+                className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
+                  selectedConcern === 'acne'
+                    ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#D4AF37]'
+                    : isDark
+                    ? 'bg-[#0E1736] hover:bg-[#14214d] border-slate-700/80 text-slate-200'
+                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                }`}
+              >
+                <div className="w-6 h-6 rounded-lg bg-rose-500/10 text-rose-400 flex items-center justify-center shrink-0">
+                  <Activity className="w-3.5 h-3.5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold truncate">
+                    {language === 'ar' ? 'حب الشباب والمسام' : 'Acne & Pores'}
+                  </p>
+                  <p className="text-[9px] text-slate-400">Salicylic Acid</p>
+                </div>
+              </button>
+
+              <button
+                onClick={() => handleDiagnoseConcern('pigmentation')}
+                className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
+                  selectedConcern === 'pigmentation'
+                    ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#D4AF37]'
+                    : isDark
+                    ? 'bg-[#0E1736] hover:bg-[#14214d] border-slate-700/80 text-slate-200'
+                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                }`}
+              >
+                <div className="w-6 h-6 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0">
+                  <Sparkle className="w-3.5 h-3.5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold truncate">
+                    {language === 'ar' ? 'التصبغات والبقع' : 'Pigmentation'}
+                  </p>
+                  <p className="text-[9px] text-slate-400">Alpha Arbutin</p>
+                </div>
+              </button>
+
+              <button
+                onClick={() => handleDiagnoseConcern('hairloss')}
+                className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
+                  selectedConcern === 'hairloss'
+                    ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#D4AF37]'
+                    : isDark
+                    ? 'bg-[#0E1736] hover:bg-[#14214d] border-slate-700/80 text-slate-200'
+                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                }`}
+              >
+                <div className="w-6 h-6 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
+                  <Sprout className="w-3.5 h-3.5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold truncate">
+                    {language === 'ar' ? 'تساقط الشعر' : 'Hair Loss'}
+                  </p>
+                  <p className="text-[9px] text-slate-400">Rosemary + Peptides</p>
+                </div>
+              </button>
+
+              <button
+                onClick={() => handleDiagnoseConcern('dryness')}
+                className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
+                  selectedConcern === 'dryness'
+                    ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#D4AF37]'
+                    : isDark
+                    ? 'bg-[#0E1736] hover:bg-[#14214d] border-slate-700/80 text-slate-200'
+                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                }`}
+              >
+                <div className="w-6 h-6 rounded-lg bg-sky-500/10 text-sky-400 flex items-center justify-center shrink-0">
+                  <Droplets className="w-3.5 h-3.5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold truncate">
+                    {language === 'ar' ? 'الجفاف وترميم الحاجز' : 'Dryness & Barrier'}
+                  </p>
+                  <p className="text-[9px] text-slate-400">Ceramides + HA</p>
+                </div>
+              </button>
+            </div>
           </div>
 
           {/* Conversation Feed */}
-          <div className="flex-1 overflow-y-auto py-4 space-y-4 pr-1">
+          <div className="flex-1 overflow-y-auto py-3 space-y-4 pr-1">
             {chatHistory.map((msg) => (
               <div
                 key={msg.id}
@@ -338,50 +721,115 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
               >
                 {/* Bubble */}
                 <div
-                  className={`max-w-[90%] rounded-2xl p-3.5 text-xs leading-relaxed ${
+                  className={`max-w-[92%] rounded-2xl p-4 text-xs leading-relaxed ${
                     msg.sender === 'user'
                       ? 'bg-[#1C2C5E] text-white rounded-tr-none border border-[#D4AF37]/30 font-medium'
-                      : 'bg-[#0E1736] text-slate-200 rounded-tl-none border border-slate-700/80 shadow-lg'
+                      : isDark
+                      ? 'bg-[#0E1736] text-slate-200 rounded-tl-none border border-slate-700/80 shadow-lg'
+                      : 'bg-slate-50 text-slate-800 rounded-tl-none border border-slate-200 shadow-sm'
                   }`}
                 >
-                  {msg.sender === 'concierge' && (
-                    <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#D4AF37] mb-1">
-                      <Sparkles className="w-3 h-3" />
-                      <span>Zawq Concierge • كونسيرج ذوق</span>
+                  {msg.sender === 'expert' && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#D4AF37] mb-1.5 font-arabic">
+                      <Stethoscope className="w-3.5 h-3.5" />
+                      <span>{language === 'ar' ? 'د. نورهان • خبيرة زوق الصيدلانية' : 'Dr. Nourhan • Skincare Pharmacist'}</span>
                     </div>
                   )}
-                  <p className="font-arabic whitespace-pre-line">{msg.text}</p>
+                  <p className="font-arabic whitespace-pre-line text-[12px]">{msg.text}</p>
 
-                  {/* Recommendation Cards if attached */}
+                  {/* ACTIVE INGREDIENT HIGHLIGHT CARD (Pharmacist Prescription) */}
+                  {msg.activeIngredientCard && (
+                    <div className="mt-3 p-3.5 rounded-2xl bg-gradient-to-br from-[#121B3A] to-[#0A1024] border-2 border-[#D4AF37]/60 shadow-xl text-left">
+                      <div className="flex items-center justify-between pb-2 border-b border-[#D4AF37]/30 mb-2">
+                        <div className="flex items-center gap-2">
+                          <div className="w-7 h-7 rounded-lg bg-[#D4AF37]/20 text-[#D4AF37] flex items-center justify-center font-bold">
+                            <Pill className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                              {language === 'ar' ? 'المادة الفعالة الموصى بها طبياً' : 'Prescribed Active Ingredient'}
+                            </span>
+                            <h4 className="text-sm font-bold text-[#F3E5AB]">
+                              {language === 'ar'
+                                ? msg.activeIngredientCard.nameAr
+                                : msg.activeIngredientCard.nameEn}
+                            </h4>
+                          </div>
+                        </div>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-mono">
+                          CLINICAL GRADE
+                        </span>
+                      </div>
+
+                      <div className="space-y-2 text-[11px]">
+                        <div>
+                          <span className="font-bold text-[#D4AF37] block font-arabic mb-0.5">
+                            {language === 'ar' ? 'آلية العمل الدوائية في البشرة:' : 'Pharmacological Mechanism:'}
+                          </span>
+                          <p className="text-slate-200 font-arabic leading-relaxed">
+                            {language === 'ar'
+                              ? msg.activeIngredientCard.benefitAr
+                              : msg.activeIngredientCard.benefitEn}
+                          </p>
+                        </div>
+
+                        <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 font-arabic text-[10px]">
+                          <strong>{language === 'ar' ? 'نصيحة الصيدلانية للاستخدام:' : 'Pharmacist Usage Tip:'} </strong>
+                          {language === 'ar'
+                            ? msg.activeIngredientCard.cautionAr
+                            : msg.activeIngredientCard.cautionEn}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* MATCHING PRODUCTS FROM DATABASE WITH "Why I chose this for you" */}
                   {msg.recommendations && (
                     <div className="mt-3.5 space-y-2.5 pt-2 border-t border-slate-700/60">
+                      <span className="text-[10px] font-bold text-[#D4AF37] uppercase tracking-wider block font-arabic">
+                        {language === 'ar'
+                          ? 'عينات 2ml مطابقة في قاعدة بيانات مصر:'
+                          : 'Matching 2ml Samples from Database:'}
+                      </span>
                       {msg.recommendations.map((item) => (
                         <div
                           key={item.id}
-                          className="p-3 rounded-xl bg-[#090F24] border border-[#D4AF37]/30 flex flex-col gap-2"
+                          className="p-3 rounded-xl bg-[#090F24] border border-[#D4AF37]/40 flex flex-col gap-2 shadow-md hover:border-[#D4AF37] transition-all"
                         >
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-12 h-14 rounded-lg overflow-hidden bg-slate-900 border border-slate-700 shrink-0">
-                              <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
+                          <div className="flex items-center gap-3">
+                            <div className="w-14 h-14 rounded-xl overflow-hidden bg-white/5 border border-slate-700 shrink-0 p-1 flex items-center justify-center">
+                              <img
+                                src={item.image}
+                                alt={item.name}
+                                className="w-full h-full object-contain"
+                                referrerPolicy="no-referrer"
+                              />
                             </div>
                             <div className="flex-1 min-w-0">
-                              <span className="text-[10px] text-[#D4AF37] font-bold uppercase tracking-wider">
-                                {item.brand}
-                              </span>
+                              <div className="flex items-center justify-between">
+                                <span className="text-[10px] text-[#D4AF37] font-bold uppercase tracking-wider truncate">
+                                  {item.brand}
+                                </span>
+                                <span className="text-[11px] font-bold text-[#D4AF37] font-mono">
+                                  {item.samplePriceEgp} EGP <span className="text-[9px] text-slate-400 font-normal">/ 2ml</span>
+                                </span>
+                              </div>
                               <h5 className="text-xs font-bold text-white truncate">{item.name}</h5>
-                              <span className="text-[10px] text-slate-400 font-mono">
-                                {item.size} • 50 EGP
-                              </span>
+                              <p className="text-[10px] text-slate-400 font-mono">
+                                Full Size: {item.priceEgp} EGP (Save ~90% sampling)
+                              </p>
                             </div>
                           </div>
 
                           {/* Requirement: "Why I chose this for you" */}
-                          <div className="bg-[#121B38] p-2 rounded-lg border border-slate-700/60 text-[11px] font-arabic">
-                            <span className="font-bold text-[#D4AF37] block mb-0.5 flex items-center gap-1">
-                              <Info className="w-3 h-3 text-[#D4AF37]" />
-                              <span>{language === 'ar' ? 'ليه اخترتلك المنتج ده:' : 'Why I chose this for you:'}</span>
+                          <div className="bg-[#121B38] p-2.5 rounded-xl border border-slate-700/60 text-[11px] font-arabic">
+                            <span className="font-bold text-[#D4AF37] block mb-1 flex items-center gap-1.5">
+                              <Info className="w-3.5 h-3.5 text-[#D4AF37]" />
+                              <span>
+                                {language === 'ar' ? 'لماذا اخترت هذا لكِ صيدلانياً:' : 'Why I chose this for you:'}
+                              </span>
                             </span>
-                            <span className="text-slate-300">
+                            <span className="text-slate-300 leading-relaxed block">
                               {language === 'ar' ? item.whyChosenAr : item.whyChosen}
                             </span>
                           </div>
@@ -398,7 +846,13 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                       <button
                         key={idx}
                         onClick={() => handleChipClick(chip)}
-                        className="px-3 py-1.5 rounded-full text-xs font-medium bg-[#141F40] hover:bg-[#D4AF37] hover:text-slate-950 text-slate-200 border border-slate-700/80 hover:border-[#D4AF37] transition-all cursor-pointer font-arabic"
+                        className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-all cursor-pointer font-arabic ${
+                          chip.includes('135') || chip.includes('البوكس')
+                            ? 'bg-[#D4AF37] text-slate-950 font-bold border-[#D4AF37] shadow-md hover:brightness-105'
+                            : isDark
+                            ? 'bg-[#141F40] hover:bg-[#D4AF37] hover:text-slate-950 text-slate-200 border-slate-700/80 hover:border-[#D4AF37]'
+                            : 'bg-white hover:bg-[#D4AF37] hover:text-slate-950 text-slate-700 border-[#E5E5DF] hover:border-[#D4AF37] shadow-xs'
+                        }`}
                       >
                         {chip}
                       </button>
@@ -409,7 +863,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
             ))}
           </div>
 
-          {/* Input Bar */}
+          {/* Interactive Input Form */}
           <form onSubmit={handleSendMessage} className="relative flex items-center pt-2">
             <input
               type="text"
@@ -417,21 +871,16 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
               onChange={(e) => setInputMessage(e.target.value)}
               placeholder={
                 language === 'ar'
-                  ? 'اكتبي سؤالك لكونسيرج ذوق (مثال: عندي مسام واسعة في الصيف)...'
-                  : 'Ask Zawq Concierge (e.g., How to treat summer texture)...'
+                  ? 'اسألي د. نورهان (مثال: عندي رؤوس سوداء ودهون في الأنف)...'
+                  : 'Ask Dr. Nourhan (e.g. My cheeks are red and flaking)...'
               }
-              className="w-full py-3.5 pl-4 pr-20 bg-[#0E1736] border border-slate-700 rounded-full text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
+              className={`w-full py-3.5 pl-4 pr-20 rounded-full text-xs placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37] ${
+                isDark ? 'bg-[#0E1736] border border-slate-700 text-white' : 'bg-slate-50 border border-slate-200 text-slate-900'
+              }`}
             />
             <button
-              type="button"
-              className="absolute right-11 p-2 text-slate-400 hover:text-white cursor-pointer"
-              title="Voice Input"
-            >
-              <Mic className="w-4 h-4" />
-            </button>
-            <button
               type="submit"
-              className="absolute right-1.5 w-8 h-8 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 flex items-center justify-center font-bold hover:brightness-110 transition-all cursor-pointer shadow-md"
+              className="absolute right-1.5 w-9 h-9 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 flex items-center justify-center font-bold hover:brightness-110 transition-all cursor-pointer shadow-md"
             >
               <ArrowRight className="w-4 h-4" />
             </button>
@@ -439,269 +888,140 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
         </div>
       )}
 
-      {/* SUB-VIEW 2: AGENT THINKING & BOX */}
+      {/* ========================================================
+          SUB-VIEW 2: DISCOVERY ROUTINE BOX BUILDER
+         ======================================================== */}
       {activeSubView === 'thinking' && (
-        <div className="max-w-md mx-auto rounded-[38px] border border-slate-700/80 bg-[#070D1E] shadow-2xl p-6 relative overflow-hidden flex flex-col justify-between min-h-[660px]">
-          {/* Header */}
-          <div className="flex items-center justify-between text-xs text-slate-400 pb-2 border-b border-slate-800/60">
-            <button onClick={() => setActiveSubView('concierge')} className="p-1 hover:text-white cursor-pointer">
+        <div
+          className={`max-w-md mx-auto rounded-[32px] border shadow-2xl p-6 relative overflow-hidden flex flex-col justify-between min-h-[660px] ${
+            isDark ? 'border-slate-800 bg-[#070D1E]' : 'border-[#E5E5DF] bg-white'
+          }`}
+        >
+          <div className="flex items-center justify-between pb-3 border-b border-slate-800/60">
+            <button onClick={() => setActiveSubView('concierge')} className="p-1 hover:text-[#D4AF37] cursor-pointer">
               <ArrowLeft className="w-4 h-4" />
             </button>
             <div className="flex items-center gap-1.5">
-              <span className="font-serif-brand font-bold text-base text-[#D4AF37]">Zawq Concierge</span>
-              <span className="px-1.5 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] text-[10px] font-bold">
-                Routine Box
+              <Box className="w-4 h-4 text-[#D4AF37]" />
+              <span className="font-bold text-sm">
+                {language === 'ar' ? 'بوكس استكشاف ذوق الطبي' : 'Zawq Discovery Routine Box'}
               </span>
             </div>
-            <button className="p-1 hover:text-white cursor-pointer">
-              <MoreVertical className="w-4 h-4" />
-            </button>
+            <div className="w-5" />
           </div>
 
-          {/* Stepper Card */}
-          <div className="rounded-2xl border border-[#D4AF37]/40 bg-[#0B132B]/90 p-4 shadow-lg backdrop-blur-sm my-3">
-            <div className="flex items-center gap-2 mb-3">
-              <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span className="text-xs font-bold text-[#D4AF37]">Concierge Reasoning Pipeline</span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 relative">
-              <div className="flex flex-col items-center text-center">
-                <div className="w-12 h-12 rounded-full border border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37] flex items-center justify-center mb-1.5">
-                  <Search className="w-5 h-5" />
-                </div>
-                <span className="text-[10px] font-medium text-slate-300">1. Analyzing skin type</span>
-                <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3] mt-1" />
-              </div>
-
-              <div className="flex flex-col items-center text-center">
-                <div className="w-12 h-12 rounded-full border border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37] flex items-center justify-center mb-1.5">
-                  <ShoppingBag className="w-5 h-5" />
-                </div>
-                <span className="text-[10px] font-medium text-slate-300">2. Searching products</span>
-                <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3] mt-1" />
-              </div>
-
-              <div className="flex flex-col items-center text-center">
-                <div className="w-12 h-12 rounded-full border border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37] flex items-center justify-center mb-1.5">
-                  <Box className="w-5 h-5" />
-                </div>
-                <span className="text-[10px] font-medium text-slate-300">3. Curating box</span>
-                <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3] mt-1" />
-              </div>
-            </div>
-          </div>
-
-          {/* Curated Box */}
-          <div className="rounded-2xl border border-slate-700/80 bg-[#0F1836] p-4 shadow-xl mb-3 space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h4 className="text-xs font-bold text-white font-arabic">Personalized Glow Routine</h4>
-                <p className="text-[10px] text-slate-400">3 Curated 5ml Samples</p>
-              </div>
-              <span className="px-2 py-0.5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#D4AF37] text-[10px] font-bold">
-                150 EGP
+          <div className="my-auto py-4 space-y-4 text-center">
+            <div className="relative w-28 h-28 mx-auto rounded-3xl bg-gradient-to-br from-[#D4AF37]/30 to-[#0E162E] border-2 border-[#D4AF37] flex items-center justify-center p-3 shadow-2xl">
+              <Box className="w-14 h-14 text-[#D4AF37] animate-bounce" />
+              <span className="absolute -top-2 -right-2 px-2 py-0.5 rounded-full bg-emerald-500 text-slate-950 font-bold text-[10px]">
+                3 x 2ml
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {curatedRoutine.map((p, idx) => (
-                <div
-                  key={p.id}
-                  className="rounded-xl border border-slate-700/60 bg-[#070D1E] p-2 relative flex flex-col justify-between"
-                >
-                  <div className="w-full h-16 rounded-lg overflow-hidden bg-slate-900 mb-1.5 relative">
-                    <img src={p.image} alt={p.name} className="w-full h-full object-cover" />
-                    <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#D4AF37] text-slate-950 flex items-center justify-center text-[10px] font-bold shadow-sm">
-                      <Check className="w-2.5 h-2.5 stroke-[3]" />
-                    </div>
-                  </div>
-                  <div>
-                    <h5 className="text-[10px] font-bold text-white truncate">{p.brand}</h5>
-                    <p className="text-[9px] text-slate-400 line-clamp-1">{p.name}</p>
-                    <span className="text-[9px] text-[#D4AF37] font-semibold mt-1 block">50 EGP</span>
-                  </div>
-                </div>
-              ))}
+            <div>
+              <h3 className="text-lg font-bold text-white font-arabic">
+                {language === 'ar' ? 'بوكس العينات السريري المخصص' : 'Your Prescribed Clinical Box'}
+              </h3>
+              <p className="text-xs text-slate-400 max-w-xs mx-auto mt-1 font-arabic">
+                {language === 'ar'
+                  ? '3 عينات 2ml بأعلى تركيز من المواد الفعالة تناسب نوع بشرتكِ بالضبط لحمايتكِ من الشراء الخاطئ.'
+                  : '3 targeted 2ml samples formulated with exact actives for your barrier before full investment.'}
+              </p>
             </div>
 
-            {/* Footer with Price and Add to Cart */}
-            <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-              <div>
-                <span className="text-[10px] text-slate-400 block">Total Price (Samples)</span>
-                <span className="text-sm font-bold text-[#D4AF37] font-mono">150 EGP</span>
+            <div className="bg-[#0A1128] border border-slate-700/80 rounded-2xl p-4 text-left">
+              <div className="flex items-center justify-between text-xs mb-2">
+                <span className="text-slate-400">Total Samples Value (Full Size Equiv):</span>
+                <span className="line-through text-slate-500">1,850 EGP</span>
               </div>
-
-              <button
-                onClick={handleAddToCart}
-                disabled={isAddedToCart}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs shadow-md shadow-[#D4AF37]/25 hover:brightness-110 active:scale-[0.98] transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <ShoppingCart className="w-3.5 h-3.5" />
-                <span>{isAddedToCart ? 'Added to Box! ✨' : 'Add to Cart'}</span>
-              </button>
+              <div className="flex items-center justify-between text-sm font-bold border-t border-slate-800 pt-2">
+                <span className="text-white">Zawq Discovery Price:</span>
+                <span className="text-[#D4AF37] text-base font-mono">135 EGP</span>
+              </div>
             </div>
           </div>
 
           <button
-            onClick={() => setActiveSubView('concierge')}
-            className="w-full py-2.5 rounded-xl border border-slate-700 text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+            onClick={handleAddToCart}
+            className="w-full py-3.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-sm shadow-xl shadow-[#D4AF37]/30 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic flex items-center justify-center gap-2"
           >
-            Ask Concierge more questions
+            <ShoppingCart className="w-4 h-4 fill-slate-950" />
+            <span>{language === 'ar' ? 'اطلبي بوكس العينات الآن (135 ج.م)' : 'Order Discovery Box (135 EGP)'}</span>
           </button>
         </div>
       )}
 
-      {/* SUB-VIEW 3: RECYCLING VERIFICATION SCREEN */}
+      {/* ========================================================
+          SUB-VIEW 3: SMART RECYCLING VERIFICATION (+50 ECO POINTS)
+         ======================================================== */}
       {activeSubView === 'recycling' && (
-        <div className="max-w-md mx-auto rounded-[38px] border border-slate-700/80 bg-[#070D1E] shadow-2xl p-6 relative overflow-hidden flex flex-col justify-between min-h-[660px]">
-          {/* Header */}
-          <div className="flex items-center justify-between text-xs text-slate-400 pb-2 border-b border-slate-800/60">
-            <button onClick={() => setActiveSubView('concierge')} className="flex items-center gap-1.5 p-1 hover:text-white cursor-pointer">
+        <div
+          className={`max-w-md mx-auto rounded-[32px] border shadow-2xl p-6 relative overflow-hidden flex flex-col justify-between min-h-[660px] ${
+            isDark ? 'border-slate-800 bg-[#070D1E]' : 'border-[#E5E5DF] bg-white'
+          }`}
+        >
+          <div className="flex items-center justify-between pb-3 border-b border-slate-800/60">
+            <button onClick={() => setActiveSubView('concierge')} className="p-1 hover:text-[#D4AF37] cursor-pointer">
               <ArrowLeft className="w-4 h-4" />
-              <span className="font-semibold text-white">Recycling Verification</span>
             </button>
-            <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-950/70 border border-emerald-500/50 text-emerald-400 text-xs font-semibold">
-              <Sprout className="w-3 h-3" />
-              <span>Eco Points {userEcoPoints}</span>
-            </div>
-          </div>
-
-          {/* Upload Card instruction */}
-          <div className="text-center my-2 space-y-1">
-            <div className="flex justify-center mb-1">
-              <Video className="w-6 h-6 text-[#D4AF37]" />
-            </div>
-            <h3 className="text-sm font-bold text-white font-arabic">Upload your recycling video</h3>
-            <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-              Show the bottle being deposited into a Can Bank machine (5–10 seconds)
-            </p>
-          </div>
-
-          {/* Video Player Frame with 00:05 timestamp and machine simulation */}
-          <div className="rounded-2xl border border-slate-700/80 bg-slate-950 overflow-hidden relative shadow-inner aspect-[4/3] flex items-center justify-center">
-            <img
-              src="/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg"
-              alt="Deposit into Can Bank machine"
-              className="w-full h-full object-cover filter brightness-75"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40" />
-
-            {/* Timestamp Badge */}
-            <div className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-black/60 border border-slate-700 text-white font-mono text-[10px] flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-              <span>00:05</span>
-            </div>
-
-            {/* Smart target deposit bracket */}
-            <div className="absolute inset-8 border-2 border-dashed border-[#D4AF37]/70 rounded-xl flex items-center justify-center pointer-events-none">
-              <div className="text-[10px] font-mono text-[#D4AF37] bg-black/60 px-2 py-1 rounded-md">
-                Can Bank Deposit Slot
-              </div>
-            </div>
-
-            {!isScanningVideo && (
-              <button
-                onClick={startRecycleScan}
-                className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-[#D4AF37] text-slate-950 flex items-center justify-center shadow-xl hover:scale-110 transition-transform cursor-pointer"
-                title="Start Scanning Video"
-              >
-                <Play className="w-5 h-5 fill-current ml-0.5" />
-              </button>
-            )}
-
-            {isScanningVideo && (
-              <div className="absolute inset-0 bg-black/50 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2">
-                <div className="w-12 h-12 rounded-full border-2 border-emerald-400 border-t-transparent animate-spin" />
-                <span className="text-xs font-bold text-emerald-400 font-mono">
-                  Scanning bottle deposit...
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Stepper: Detect bottle -> Check machine -> Verify */}
-          <div className="my-2 space-y-2">
-            <div className="flex items-center justify-between text-[10px] text-slate-400 px-1">
-              <span className={isScanningVideo || recyclingVerified ? 'text-emerald-400 font-bold' : ''}>
-                Detect bottle
+            <div className="flex items-center gap-1.5">
+              <Sprout className="w-4 h-4 text-emerald-400" />
+              <span className="font-bold text-sm">
+                {language === 'ar' ? 'التحقق الذكي من التدوير' : 'Smart Bottle Return'}
               </span>
-              <span className={recyclingVerified ? 'text-emerald-400 font-bold' : ''}>
-                Check machine
-              </span>
-              <span className={recyclingVerified ? 'text-emerald-400 font-bold' : ''}>Verify</span>
             </div>
-
-            <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
-              <div
-                className={`h-full transition-all duration-700 rounded-full ${
-                  recyclingVerified
-                    ? 'w-full bg-emerald-500'
-                    : isScanningVideo
-                    ? 'w-2/3 bg-[#D4AF37] animate-pulse'
-                    : 'w-1/3 bg-slate-600'
-                }`}
-              />
-            </div>
+            <div className="w-5" />
           </div>
 
-          {/* Outcome Decision Cards */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div
-              onClick={() => {
-                setRecyclingVerified(true);
-                onAddEcoPoints(50);
-                confetti({
-                  particleCount: 70,
-                  spread: 60,
-                  origin: { y: 0.6 },
-                  colors: ['#10B981', '#34D399', '#D4AF37'],
-                });
-              }}
-              className={`p-3.5 rounded-2xl border transition-all text-center flex flex-col items-center justify-between cursor-pointer ${
-                recyclingVerified === true
-                  ? 'border-emerald-500 bg-emerald-950/40 shadow-lg shadow-emerald-500/10'
-                  : 'border-slate-800 bg-[#0E1733] hover:border-emerald-500/50'
-              }`}
-            >
-              <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mb-1">
-                <CheckCircle2 className="w-5 h-5" />
-              </div>
-              <h5 className="text-xs font-bold text-emerald-400">Verified!</h5>
-              <span className="text-sm font-bold text-[#D4AF37] font-mono mt-0.5">+50 Eco Points</span>
-              <p className="text-[9px] text-slate-400 mt-1 leading-tight">
-                Thanks for making a difference!
+          <div className="my-auto py-4 text-center space-y-4">
+            <div className="relative w-48 h-48 mx-auto rounded-3xl bg-slate-900 border-2 border-emerald-500/50 overflow-hidden flex flex-col items-center justify-center p-4">
+              {isScanningVideo ? (
+                <div className="flex flex-col items-center gap-2">
+                  <div className="w-12 h-12 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                  <p className="text-xs text-emerald-400 font-bold animate-pulse font-arabic">
+                    {language === 'ar' ? 'جارٍ فحص قارورة العينة والباركود...' : 'Scanning sample vial barcode...'}
+                  </p>
+                </div>
+              ) : recyclingVerified ? (
+                <div className="flex flex-col items-center gap-2 animate-in zoom-in-50 duration-300">
+                  <CheckCircle2 className="w-14 h-14 text-emerald-400" />
+                  <p className="text-xs font-bold text-white font-arabic">
+                    {language === 'ar' ? 'تم تأكيد التدوير بنجاح!' : 'Recycling Verified!'}
+                  </p>
+                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold font-mono">
+                    +50 Eco Points Added
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-2">
+                  <Camera className="w-12 h-12 text-slate-500" />
+                  <p className="text-[11px] text-slate-400 font-arabic">
+                    {language === 'ar' ? 'وجهي الكاميرا نحو قارورة العينة الفارغة' : 'Point camera at empty 2ml vial'}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h4 className="text-sm font-bold text-white font-arabic">
+                {language === 'ar' ? 'نظام الوديعة الخضراء في زوق' : 'Zawq Zero-Waste Eco Deposit'}
+              </h4>
+              <p className="text-xs text-slate-400 max-w-xs mx-auto mt-1 font-arabic">
+                {language === 'ar'
+                  ? 'أعيدي عبوات 2ml الفارغة في طلبكِ القادم واحصلي على 50 نقطة بيئية قابلة للخصم كـ 50 ج.م على مشترياتك!'
+                  : 'Return empty 2ml glass vials with your courier to receive 50 Eco Points (redeemable for 50 EGP).'}
               </p>
             </div>
-
-            <div
-              onClick={() => setRecyclingVerified(false)}
-              className={`p-3.5 rounded-2xl border transition-all text-center flex flex-col items-center justify-between cursor-pointer ${
-                recyclingVerified === false
-                  ? 'border-rose-500 bg-rose-950/40 shadow-lg shadow-rose-500/10'
-                  : 'border-slate-800 bg-[#0E1733] hover:border-rose-500/50'
-              }`}
-            >
-              <div className="w-8 h-8 rounded-full bg-rose-500/20 text-rose-400 flex items-center justify-center mb-1">
-                <XCircle className="w-5 h-5" />
-              </div>
-              <h5 className="text-xs font-bold text-rose-400">Video not clear</h5>
-              <p className="text-[9px] text-slate-400 mt-0.5 leading-tight">
-                We couldn't verify. Please try again with clear view.
-              </p>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  startRecycleScan();
-                }}
-                className="mt-1.5 px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-white font-semibold flex items-center gap-1"
-              >
-                <RotateCcw className="w-2.5 h-2.5" />
-                <span>Try Again</span>
-              </button>
-            </div>
           </div>
+
+          <button
+            onClick={startRecycleScan}
+            disabled={isScanningVideo}
+            className="w-full py-3.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-xl shadow-emerald-900/40 transition-all cursor-pointer font-arabic flex items-center justify-center gap-2"
+          >
+            <Camera className="w-4 h-4" />
+            <span>{language === 'ar' ? 'افحصي العبوة الآن بالكاميرا (+50 نقطة)' : 'Scan Vial Now (+50 Eco Points)'}</span>
+          </button>
         </div>
       )}
     </div>

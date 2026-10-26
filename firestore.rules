@@ -13,6 +13,19 @@ service cloud.firestore {
       allow delete: if request.auth != null;
     }
 
+    // Community Feed Posts: public read and community interaction (likes & comments)
+    match /feed_posts/{postId} {
+      allow read, get, list: if true;
+      allow create, update: if isValidId(postId);
+      allow delete: if request.auth != null;
+
+      match /comments/{commentId} {
+        allow read, get, list: if true;
+        allow create, update: if isValidId(commentId);
+        allow delete: if request.auth != null;
+      }
+    }
+
     // Default deny for other collections
     match /{document=**} {
       allow read, write: if false;

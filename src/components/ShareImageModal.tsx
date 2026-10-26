@@ -334,99 +334,125 @@ export const ShareImageModal: React.FC<ShareImageModalProps> = ({
             </p>
           </div>
 
-          {/* 4-Tier Shelf Columns */}
-          <div className="rounded-2xl border border-slate-700/70 bg-[#0B142E]/95 p-3 shadow-inner relative z-10">
-            <div className="grid grid-cols-4 gap-2 min-h-[175px]">
-              {/* Tier 1: Favorite */}
-              <div className="flex flex-col justify-between items-center bg-[#131F3F]/70 rounded-xl p-1.5 border border-amber-500/30">
-                <div className="space-y-1.5 w-full flex flex-col items-center">
-                  {displayFavorites.slice(0, 2).map((item) => (
-                    <div
-                      key={item.id}
-                      className="w-12 h-14 rounded-lg overflow-hidden bg-slate-900 border border-slate-700/80 shadow-md relative"
-                    >
-                      <img
-                        src={item.imageUrl}
-                        alt={item.name}
-                        className="w-full h-full object-cover"
-                        crossOrigin="anonymous"
-                      />
-                    </div>
-                  ))}
+          {/* 4-Tier Shelf - Captures ALL ranked products */}
+          <div className="rounded-2xl border border-slate-700/70 bg-[#0B142E]/95 p-3.5 shadow-inner relative z-10 space-y-3">
+            {/* Tier 1: Favorite */}
+            <div className="bg-[#131F3F]/80 rounded-xl p-2 border border-amber-500/30">
+              <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-amber-500/20">
+                <div className="flex items-center gap-1.5">
+                  <Heart className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+                  <span className="text-xs font-bold text-amber-300">Favorite / مفضل</span>
                 </div>
-                <div className="flex flex-col items-center mt-2 pt-1 border-t border-amber-500/20 w-full">
-                  <Heart className="w-3.5 h-3.5 text-amber-400 fill-amber-400/40" />
-                  <span className="text-[9px] font-bold text-amber-300 mt-0.5">Favorite</span>
-                </div>
+                <span className="text-[10px] text-slate-400 font-mono">{displayFavorites.length} items</span>
               </div>
-
-              {/* Tier 2: Recommend */}
-              <div className="flex flex-col justify-between items-center bg-[#131F3F]/70 rounded-xl p-1.5 border border-blue-500/30">
-                <div className="space-y-1.5 w-full flex flex-col items-center">
-                  {displayRecommends.slice(0, 2).map((item) => (
-                    <div
-                      key={item.id}
-                      className="w-12 h-14 rounded-lg overflow-hidden bg-slate-900 border border-slate-700/80 shadow-md relative"
-                    >
-                      <img
-                        src={item.imageUrl}
-                        alt={item.name}
-                        className="w-full h-full object-cover"
-                        crossOrigin="anonymous"
-                      />
+              <div className="flex flex-wrap gap-2 items-center">
+                {displayFavorites.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700 shadow-sm"
+                  >
+                    <img
+                      src={item.imageUrl}
+                      alt={item.name}
+                      className="w-8 h-8 rounded-md object-cover"
+                      crossOrigin="anonymous"
+                    />
+                    <div className="max-w-[130px] text-left">
+                      <p className="text-[10px] font-bold text-white truncate">{item.name}</p>
+                      <p className="text-[8px] text-slate-400 truncate">{item.brand}</p>
                     </div>
-                  ))}
-                </div>
-                <div className="flex flex-col items-center mt-2 pt-1 border-t border-blue-500/20 w-full">
-                  <Star className="w-3.5 h-3.5 text-blue-400 fill-blue-400/40" />
-                  <span className="text-[9px] font-bold text-blue-300 mt-0.5">Recommend</span>
-                </div>
+                  </div>
+                ))}
               </div>
+            </div>
 
-              {/* Tier 3: Maybe */}
-              <div className="flex flex-col justify-between items-center bg-[#131F3F]/70 rounded-xl p-1.5 border border-purple-500/30">
-                <div className="space-y-1.5 w-full flex flex-col items-center">
-                  {displayMaybes.slice(0, 2).map((item) => (
-                    <div
-                      key={item.id}
-                      className="w-12 h-14 rounded-lg overflow-hidden bg-slate-900 border border-slate-700/80 shadow-md relative"
-                    >
-                      <img
-                        src={item.imageUrl}
-                        alt={item.name}
-                        className="w-full h-full object-cover"
-                        crossOrigin="anonymous"
-                      />
-                    </div>
-                  ))}
+            {/* Tier 2: Recommend */}
+            <div className="bg-[#131F3F]/80 rounded-xl p-2 border border-blue-500/30">
+              <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-blue-500/20">
+                <div className="flex items-center gap-1.5">
+                  <Star className="w-3.5 h-3.5 text-blue-400 fill-blue-400" />
+                  <span className="text-xs font-bold text-blue-300">Recommend / أوصي به</span>
                 </div>
-                <div className="flex flex-col items-center mt-2 pt-1 border-t border-purple-500/20 w-full">
-                  <Circle className="w-3.5 h-3.5 text-purple-400" />
-                  <span className="text-[9px] font-bold text-purple-300 mt-0.5">Maybe</span>
-                </div>
+                <span className="text-[10px] text-slate-400 font-mono">{displayRecommends.length} items</span>
               </div>
-
-              {/* Tier 4: Skip */}
-              <div className="flex flex-col justify-between items-center bg-[#131F3F]/70 rounded-xl p-1.5 border border-rose-500/30">
-                <div className="space-y-1.5 w-full flex flex-col items-center">
-                  {displaySkips.slice(0, 2).map((item) => (
-                    <div
-                      key={item.id}
-                      className="w-12 h-14 rounded-lg overflow-hidden bg-slate-900 border border-slate-700/80 shadow-md relative"
-                    >
-                      <img
-                        src={item.imageUrl}
-                        alt={item.name}
-                        className="w-full h-full object-cover"
-                        crossOrigin="anonymous"
-                      />
+              <div className="flex flex-wrap gap-2 items-center">
+                {displayRecommends.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700 shadow-sm"
+                  >
+                    <img
+                      src={item.imageUrl}
+                      alt={item.name}
+                      className="w-8 h-8 rounded-md object-cover"
+                      crossOrigin="anonymous"
+                    />
+                    <div className="max-w-[130px] text-left">
+                      <p className="text-[10px] font-bold text-white truncate">{item.name}</p>
+                      <p className="text-[8px] text-slate-400 truncate">{item.brand}</p>
                     </div>
-                  ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Tier 3: Maybe */}
+            <div className="bg-[#131F3F]/80 rounded-xl p-2 border border-purple-500/30">
+              <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-purple-500/20">
+                <div className="flex items-center gap-1.5">
+                  <Circle className="w-3.5 h-3.5 text-purple-400 fill-purple-400/40" />
+                  <span className="text-xs font-bold text-purple-300">Maybe / ممكن</span>
                 </div>
-                <div className="flex flex-col items-center mt-2 pt-1 border-t border-rose-500/20 w-full">
+                <span className="text-[10px] text-slate-400 font-mono">{displayMaybes.length} items</span>
+              </div>
+              <div className="flex flex-wrap gap-2 items-center">
+                {displayMaybes.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700 shadow-sm"
+                  >
+                    <img
+                      src={item.imageUrl}
+                      alt={item.name}
+                      className="w-8 h-8 rounded-md object-cover"
+                      crossOrigin="anonymous"
+                    />
+                    <div className="max-w-[130px] text-left">
+                      <p className="text-[10px] font-bold text-white truncate">{item.name}</p>
+                      <p className="text-[8px] text-slate-400 truncate">{item.brand}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Tier 4: Skip */}
+            <div className="bg-[#131F3F]/80 rounded-xl p-2 border border-rose-500/30">
+              <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-rose-500/20">
+                <div className="flex items-center gap-1.5">
                   <Ban className="w-3.5 h-3.5 text-rose-400" />
-                  <span className="text-[9px] font-bold text-rose-300 mt-0.5">Skip</span>
+                  <span className="text-xs font-bold text-rose-300">Skip / تخطي</span>
                 </div>
+                <span className="text-[10px] text-slate-400 font-mono">{displaySkips.length} items</span>
+              </div>
+              <div className="flex flex-wrap gap-2 items-center">
+                {displaySkips.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700 shadow-sm"
+                  >
+                    <img
+                      src={item.imageUrl}
+                      alt={item.name}
+                      className="w-8 h-8 rounded-md object-cover"
+                      crossOrigin="anonymous"
+                    />
+                    <div className="max-w-[130px] text-left">
+                      <p className="text-[10px] font-bold text-white truncate">{item.name}</p>
+                      <p className="text-[8px] text-slate-400 truncate">{item.brand}</p>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

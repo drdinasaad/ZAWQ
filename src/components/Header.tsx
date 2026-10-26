@@ -1,7 +1,7 @@
 import React from 'react';
 import { Search, SlidersHorizontal, Globe, Star, Bell, User, Sun, Moon, Sparkles } from 'lucide-react';
 
-export type TabType = 'home' | 'rank' | 'library' | 'for-brands' | 'brand' | 'profile' | 'ai-agent';
+export type TabType = 'home' | 'rank' | 'library' | 'community' | 'for-brands' | 'brand' | 'profile' | 'ai-agent';
 
 interface HeaderProps {
   currentTab: TabType;
@@ -115,6 +115,21 @@ export const Header: React.FC<HeaderProps> = ({
             >
               {language === 'ar' ? 'مكتبتي' : 'Library'}
               {currentTab === 'library' && (
+                <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full" />
+              )}
+            </button>
+            <button
+              onClick={() => onTabChange('community')}
+              className={`transition-colors py-1 relative cursor-pointer ${
+                currentTab === 'community'
+                  ? 'text-[#D4AF37] font-semibold'
+                  : isDark
+                  ? 'text-slate-300 hover:text-[#F5F5F0]'
+                  : 'text-slate-600 hover:text-[#0A1128]'
+              }`}
+            >
+              {language === 'ar' ? 'المجتمع والنوادي' : 'Community'}
+              {currentTab === 'community' && (
                 <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full" />
               )}
             </button>
