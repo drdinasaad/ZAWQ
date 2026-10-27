@@ -105,7 +105,24 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       >
         <Library className="w-5 h-5" />
         <span className="text-[9px] font-semibold font-arabic">
-          {language === 'ar' ? 'مكتبتي' : 'Library'}
+          {language === 'ar' ? 'العينات' : 'Samples'}
+        </span>
+      </button>
+
+      {/* Profile Tab Button matching screenshot */}
+      <button
+        onClick={() => onTabChange('profile')}
+        className={`flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${
+          currentTab === 'profile'
+            ? 'text-[#D4AF37]'
+            : isDark
+            ? 'text-slate-400 hover:text-slate-200'
+            : 'text-slate-500 hover:text-[#0A1128]'
+        }`}
+      >
+        <User className="w-5 h-5" />
+        <span className="text-[9px] font-semibold font-arabic">
+          {language === 'ar' ? 'حسابي' : 'Profile'}
         </span>
       </button>
     </nav>

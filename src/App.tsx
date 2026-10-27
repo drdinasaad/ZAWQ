@@ -32,6 +32,8 @@ import { zawqStore, CustomShelf } from './services/store';
 import { Toast } from './components/Toast';
 import { subscribeToProductsFromFirestore, testFirestoreConnection } from './services/firebase';
 import { CommunityFeed } from './components/CommunityFeed';
+import { CompareModal } from './components/CompareModal';
+import { CompareFloatingBar } from './components/CompareFloatingBar';
 
 export default function App() {
   // Admin Route State (Separate, Protected /admin route)
@@ -121,6 +123,55 @@ export default function App() {
   const [userRanks, setUserRanks] = useState<Record<string, ProductStatus>>(INITIAL_USER_RANKS);
   const [isFirestoreConnected, setIsFirestoreConnected] = useState(false);
   const [isSyncingFromFirestore, setIsSyncingFromFirestore] = useState(true);
+
+  // Compare Feature States & Handlers
+  const [compareProductIds, setCompareProductIds] = useState<string[]>([]);
+  const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
+
+  const handleToggleCompare = (product: Product, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setCompareProductIds((prev) => {
+      if (prev.includes(product.id)) {
+        return prev.filter((id) => id !== product.id);
+      }
+      if (prev.length >= 2) {
+        setToast({
+          message: language === 'ar' ? 'تم تحديث منتجات المقارنة (٢/٢)' : 'Comparison updated (2/2)',
+          submessage: `${product.name} replaced previous item`,
+        });
+        return [prev[0], product.id];
+      }
+      const next = [...prev, product.id];
+      if (next.length === 2) {
+        confetti({
+          particleCount: 30,
+          spread: 50,
+          origin: { y: 0.8 },
+          colors: ['#D4AF37', '#FFFFFF'],
+        });
+        setToast({
+          message: language === 'ar' ? 'جاهزة للمقارنة! (٢/٢)' : 'Ready to Compare! (2/2)',
+          submessage: language === 'ar' ? 'اضغطي على الشريط بالأسفل لعرض المقارنة' : 'Click the bottom bar to view side-by-side specs',
+        });
+      } else {
+        setToast({
+          message: language === 'ar' ? 'تمت إضافة منتج للمقارنة (١/٢)' : 'Added to Compare (1/2)',
+          submessage: language === 'ar' ? 'اختاري منتجاً ثانياً من المتجر أو المكتبة أو المجتمع' : 'Select a second product to view comparison',
+        });
+      }
+      return next;
+    });
+  };
+
+  const handleRemoveFromCompare = (productId: string) => {
+    setCompareProductIds((prev) => prev.filter((id) => id !== productId));
+  };
+
+  const handleClearCompare = () => {
+    setCompareProductIds([]);
+  };
+
+  const selectedCompareProducts = products.filter((p) => compareProductIds.includes(p.id));
 
   useEffect(() => {
     // 1. Connection check
@@ -501,6 +552,8 @@ export default function App() {
                       e.stopPropagation();
                       setShelfProduct(p);
                     }}
+                    isComparing={compareProductIds.includes(product.id)}
+                    onToggleCompare={handleToggleCompare}
                     language={language}
                     theme={theme}
                   />
@@ -541,6 +594,9 @@ export default function App() {
             onShareLibrary={handleShareLibrary}
             onOpenAddToShelf={(p) => setShelfProduct(p)}
             onShelfUpdated={() => setShelves(zawqStore.getShelves())}
+            onToggleCompare={handleToggleCompare}
+            comparingProductIds={compareProductIds}
+            onOpenCompare={() => setIsCompareModalOpen(true)}
             language={language}
             theme={theme}
           />
@@ -572,10 +628,14 @@ export default function App() {
           />
         )}
 
-        {/* TAB 6: PROFILE VIEW (Matching profile_f5760296.png) */}
+        {/* TAB 6: PROFILE VIEW (Inspired by Zawq_Social_Community_App_profile_fa1501a5.png) */}
         {currentTab === 'profile' && (
           <ProfileView
             userProfile={userProfile}
+            products={products}
+            userRanks={userRanks}
+            shelves={shelves}
+            onOpenProductDetail={(p) => setDetailProduct(p)}
             onNavigateToTab={(tab) => setCurrentTab(tab)}
             onOpenEcoPoints={() => setIsEcoPointsOpen(true)}
             onOpenSavedBrand={(brand) => {
@@ -638,6 +698,8 @@ export default function App() {
             }}
             onOpenProductDetail={(p) => setDetailProduct(p)}
             onOrderSample={handleOrderSingleSample}
+            onToggleCompare={handleToggleCompare}
+            comparingProductIds={compareProductIds}
             language={language}
             theme={theme}
           />
@@ -786,6 +848,43 @@ export default function App() {
           onClose={() => setToast(null)}
         />
       )}
+
+      {/* FLOATING COMPARE BAR */}
+      <CompareFloatingBar
+        selectedProducts={selectedCompareProducts}
+        onOpenCompare={() => setIsCompareModalOpen(true)}
+        onClear={handleClearCompare}
+        onRemoveProduct={handleRemoveFromCompare}
+        language={language}
+      />
+
+      {/* COMPARE MODAL (Side-by-side comparison) */}
+      <CompareModal
+        isOpen={isCompareModalOpen}
+        onClose={() => setIsCompareModalOpen(false)}
+        product1={selectedCompareProducts[0] || products[0] || null}
+        product2={
+          selectedCompareProducts[1] ||
+          products.find((p) => p.id !== (selectedCompareProducts[0]?.id || '')) ||
+          products[1] ||
+          null
+        }
+        allProducts={products}
+        onSelectProduct1={(p) =>
+          setCompareProductIds((prev) => [p.id, prev[1] || products.find((x) => x.id !== p.id)?.id || ''])
+        }
+        onSelectProduct2={(p) =>
+          setCompareProductIds((prev) => [prev[0] || products[0]?.id || '', p.id])
+        }
+        onOrderSample={handleOrderSingleSample}
+        onToggleWishlist={(pId) => {
+          const current = userRanks[pId];
+          handleUpdateRank(pId, current === 'wishlist' ? 'unranked' : 'wishlist');
+        }}
+        userRanks={userRanks}
+        language={language}
+        theme={theme}
+      />
 
       {/* Discreet Admin Footer Link (Accessible without polluting header nav) */}
       <footer className="py-6 text-center text-[11px] text-slate-500 font-sans border-t border-slate-800/40 mt-8 mb-16 md:mb-0">

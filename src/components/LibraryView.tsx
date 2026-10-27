@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, Heart, ThumbsUp, Bookmark, X, Sparkles, Share2, ArrowRight, Plus, FolderPlus, Layers, Trash2, Check, ExternalLink } from 'lucide-react';
+import { Search, Heart, ThumbsUp, Bookmark, X, Sparkles, Share2, ArrowRight, Plus, FolderPlus, Layers, Trash2, Check, ExternalLink, ArrowRightLeft } from 'lucide-react';
 import { Product, ProductStatus } from '../types';
 import { CustomShelf, zawqStore } from '../services/store';
 import { ProductCard } from './ProductCard';
@@ -15,6 +15,9 @@ interface LibraryViewProps {
   onShareLibrary: () => void;
   onOpenAddToShelf: (product: Product) => void;
   onShelfUpdated: () => void;
+  onToggleCompare?: (product: Product, e?: React.MouseEvent) => void;
+  comparingProductIds?: string[];
+  onOpenCompare?: () => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -33,6 +36,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onShareLibrary,
   onOpenAddToShelf,
   onShelfUpdated,
+  onToggleCompare,
+  comparingProductIds = [],
+  onOpenCompare,
   language,
   theme,
 }) => {
@@ -133,8 +139,28 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </p>
         </div>
 
-        {/* Action Buttons: Share Dynamic Card + Rank More */}
+        {/* Action Buttons: Compare + Share Dynamic Card + Rank More */}
         <div className="flex items-center gap-2.5">
+          {onOpenCompare && (
+            <button
+              onClick={onOpenCompare}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer border ${
+                comparingProductIds.length > 0
+                  ? 'bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 border-[#D4AF37] font-bold shadow-md'
+                  : isDark
+                  ? 'bg-[#1C2541] border-slate-700 text-slate-300 hover:text-white'
+                  : 'bg-white border-[#E5E5DF] text-slate-700 shadow-sm'
+              }`}
+              title="Compare selected products side-by-side"
+            >
+              <ArrowRightLeft className="w-3.5 h-3.5" />
+              <span className="font-arabic">
+                {language === 'ar' ? 'مقارنة' : 'Compare'}
+                {comparingProductIds.length > 0 && ` (${comparingProductIds.length}/2)`}
+              </span>
+            </button>
+          )}
+
           <button
             onClick={onShareLibrary}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer border ${
@@ -340,6 +366,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     status={userRanks[p.id] || 'unranked'}
                     onOpenQuickAction={onOpenQuickAction}
                     onCardClick={onCardClick}
+                    isComparing={comparingProductIds.includes(p.id)}
+                    onToggleCompare={onToggleCompare}
                     language={language}
                     theme={theme}
                   />
@@ -392,6 +420,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     status={userRanks[p.id] || 'unranked'}
                     onOpenQuickAction={onOpenQuickAction}
                     onCardClick={onCardClick}
+                    isComparing={comparingProductIds.includes(p.id)}
+                    onToggleCompare={onToggleCompare}
                     language={language}
                     theme={theme}
                   />
@@ -580,6 +610,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         status={userRanks[p.id] || 'unranked'}
                         onOpenQuickAction={onOpenQuickAction}
                         onCardClick={onCardClick}
+                        isComparing={comparingProductIds.includes(p.id)}
+                        onToggleCompare={onToggleCompare}
                         language={language}
                         theme={theme}
                       />

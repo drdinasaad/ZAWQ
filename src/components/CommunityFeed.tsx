@@ -36,9 +36,11 @@ import {
   CornerDownRight,
   Clock,
   ArrowDownUp,
+  ArrowRightLeft,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus } from '../types';
+import { ExpertTipPulse } from './ExpertTipPulse';
 import {
   subscribeToFeedPosts,
   syncLikeToFirestore,
@@ -57,6 +59,8 @@ interface CommunityFeedProps {
   onToggleWishlist: (productId: string) => void;
   onOpenProductDetail: (product: Product) => void;
   onOrderSample: (product: Product) => void;
+  onToggleCompare?: (product: Product, e?: React.MouseEvent) => void;
+  comparingProductIds?: string[];
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -397,6 +401,8 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   onToggleWishlist,
   onOpenProductDetail,
   onOrderSample,
+  onToggleCompare,
+  comparingProductIds = [],
   language,
   theme,
 }) => {
@@ -440,6 +446,9 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   const [newPostSelectedProductId, setNewPostSelectedProductId] = useState<string>('');
   const [newPostBenefit, setNewPostBenefit] = useState('Brightening');
   const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
+  const [shareToastPostId, setShareToastPostId] = useState<string | null>(null);
+  const [socialToggle, setSocialToggle] = useState<'friends' | 'communities'>('friends');
+  const [inlineCommentInputs, setInlineCommentInputs] = useState<Record<string, string>>({});
 
   // Dedicated Comments Modal States & Nested Threading
   const [isCommentsModalOpen, setIsCommentsModalOpen] = useState(false);
@@ -610,11 +619,80 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
     );
   };
 
-  // Share post handler
-  const handleSharePost = (post: FeedPost, e?: React.MouseEvent) => {
+  // Share post handler using the Web Share API (navigator.share) with clipboard fallback
+  const handleSharePost = async (post: FeedPost, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    setCopiedPostId(post.id);
-    setTimeout(() => setCopiedPostId(null), 2500);
+    const shareData = {
+      title: `${post.productName} by ${post.productBrand} on Zawq`,
+      text: `${post.userName}: "${post.reviewTextAr || post.reviewTextEn}"`,
+      url: window.location.href,
+    };
+
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.share &&
+      navigator.canShare &&
+      navigator.canShare(shareData)
+    ) {
+      try {
+        await navigator.share(shareData);
+        setShareToastPostId(post.id);
+        setTimeout(() => setShareToastPostId(null), 3000);
+        return;
+      } catch (err: any) {
+        if (err.name === 'AbortError') return;
+      }
+    }
+
+    // Fallback: Copy to clipboard
+    try {
+      const copyText = `✨ ${shareData.title}\n"${shareData.text}"\n${shareData.url}`;
+      await navigator.clipboard.writeText(copyText);
+      setCopiedPostId(post.id);
+      setShareToastPostId(post.id);
+      setTimeout(() => {
+        setCopiedPostId(null);
+        setShareToastPostId(null);
+      }, 3000);
+    } catch (err) {
+      console.warn('Share clipboard error:', err);
+    }
+  };
+
+  // Submit inline quick comment from feed card
+  const handleInlineCommentSubmit = async (postId: string, e: React.FormEvent) => {
+    e.preventDefault();
+    const text = (inlineCommentInputs[postId] || '').trim();
+    if (!text) return;
+
+    const targetPost = posts.find((p) => p.id === postId);
+    if (!targetPost) return;
+
+    const newComment: FeedComment = {
+      id: `c-${Date.now()}`,
+      userName: 'Doaa Saad',
+      userAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
+      text,
+      timestamp: 'Just now',
+      likesCount: 0,
+      isLiked: false,
+      replies: [],
+    };
+
+    const updatedComments = [...(targetPost.comments || []), newComment];
+    const updatedPost = { ...targetPost, comments: updatedComments };
+
+    setPosts((prev) => prev.map((p) => (p.id === postId ? updatedPost : p)));
+    setInlineCommentInputs((prev) => ({ ...prev, [postId]: '' }));
+
+    confetti({
+      particleCount: 25,
+      spread: 45,
+      origin: { y: 0.8 },
+      colors: ['#D4AF37', '#F3E5AB'],
+    });
+
+    await syncCommentsTreeToFirestore(postId, updatedComments);
   };
 
   // Handle toggling like on a post with instant feedback & Firestore sync
@@ -1031,35 +1109,43 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   return (
     <div className="w-full max-w-4xl mx-auto px-3 sm:px-6 py-4 animate-in fade-in duration-300 relative min-h-[85vh]">
       {/* ========================================================
-          SCREEN 1: DISCOVER COMMUNITIES (MATCHING SHOWCASE SCREEN 1)
+          SCREEN 1: SOCIAL VIEW WITH FRIENDS VS COMMUNITIES TOGGLE
+          (INSPIRED BY Zawq_Social_Community_App_togglepng_6cd671c4.png)
          ======================================================== */}
       {currentView === 'discover' && (
-        <div className="space-y-5">
-          {/* Header Bar: Zawq. + Search icon + Bell icon + My Clubs icon + Feed Tab */}
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800/80">
+        <div className="space-y-4 text-left">
+          {/* Top Bar: Serif Title "Social" & Search / Action Icons */}
+          <div className="flex items-center justify-between pb-2">
             <div className="flex items-center gap-2">
-              <span className="font-serif-brand text-2xl font-bold tracking-tight text-[#D4AF37]">
-                Zawq<span className="text-white">.</span>
+              <h1 className="font-serif-brand text-2xl sm:text-3xl font-bold text-white tracking-wide">
+                Social
+              </h1>
+              <span className="text-[11px] font-arabic text-[#D4AF37] font-semibold">
+                {language === 'ar' ? 'مجتمع ذوق' : 'Community'}
               </span>
-              <span className="text-xs text-[#D4AF37] font-arabic ml-1">ذوق</span>
             </div>
 
-            {/* Quick Action Icons: Search Clubs, Notifications, My Clubs, Friends Feed */}
             <div className="flex items-center gap-2">
               <button
-                onClick={() => setCurrentView('search')}
-                className="p-2 rounded-xl bg-[#090E20] border border-slate-800 text-slate-300 hover:text-[#D4AF37] hover:border-[#D4AF37]/50 transition-all cursor-pointer"
-                title="Search Clubs"
+                onClick={() => {
+                  if (socialToggle === 'communities') {
+                    setCurrentView('search');
+                  } else {
+                    setIsFeedSearchOpen(!isFeedSearchOpen);
+                  }
+                }}
+                className="p-2 rounded-xl text-slate-300 hover:text-[#D4AF37] hover:bg-slate-900 transition-all cursor-pointer"
+                title="Search"
               >
-                <Search className="w-4 h-4" />
+                <Search className="w-5 h-5" />
               </button>
 
               <button
                 onClick={() => setCurrentView('notifications')}
-                className="relative p-2 rounded-xl bg-[#090E20] border border-slate-800 text-slate-300 hover:text-[#D4AF37] hover:border-[#D4AF37]/50 transition-all cursor-pointer"
+                className="relative p-2 rounded-xl text-slate-300 hover:text-[#D4AF37] hover:bg-slate-900 transition-all cursor-pointer"
                 title="Notifications"
               >
-                <Bell className="w-4 h-4" />
+                <Bell className="w-5 h-5" />
                 <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#D4AF37]" />
               </button>
 
@@ -1070,121 +1156,644 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                 <Users className="w-3.5 h-3.5 text-[#D4AF37]" />
                 <span className="hidden xs:inline">{language === 'ar' ? 'نواديي' : 'My Clubs'}</span>
               </button>
-
-              <button
-                onClick={() => setCurrentView('feed')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#090E20] border border-slate-800 text-xs font-bold text-slate-300 hover:text-[#D4AF37] hover:border-[#D4AF37]/50 transition-all cursor-pointer"
-              >
-                <TrendingUp className="w-3.5 h-3.5 text-[#D4AF37]" />
-                <span className="hidden xs:inline">{language === 'ar' ? 'الأصدقاء' : 'Feed'}</span>
-              </button>
             </div>
           </div>
 
-          {/* Title & Subtitle */}
-          <div>
-            <h2 className="text-2xl sm:text-3xl font-bold font-serif-brand text-white font-arabic">
-              {language === 'ar' ? 'استكشفي المجتمعات' : 'Discover Communities'}
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-400 font-arabic mt-1">
-              {language === 'ar'
-                ? 'ابحثي عن رفقاء ذوقكِ. شاركي شغفكِ واحصلي على ترشيحات وتجارب حقيقية.'
-                : 'Find your people. Share your passion. Get real recommendations.'}
-            </p>
-          </div>
-
-          {/* Category Chips: All | Skincare | Perfume | Makeup | Body */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-            {['All', 'Skincare', 'Perfume', 'Makeup', 'Body'].map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setSelectedClubCategory(cat)}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer shrink-0 ${
-                  selectedClubCategory === cat
-                    ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-md'
-                    : 'bg-[#0E1736] text-slate-300 border border-slate-800 hover:border-slate-700'
-                }`}
-              >
-                {cat === 'All'
-                  ? language === 'ar'
-                    ? 'الكل'
-                    : 'All'
-                  : cat === 'Skincare'
-                  ? language === 'ar'
-                    ? 'العناية بالبشرة'
-                    : 'Skincare'
-                  : cat === 'Perfume'
-                  ? language === 'ar'
-                    ? 'العطور'
-                    : 'Perfume'
-                  : cat === 'Makeup'
-                  ? language === 'ar'
-                    ? 'المكياج'
-                    : 'Makeup'
-                  : language === 'ar'
-                  ? 'الجسم'
-                  : 'Body'}
-              </button>
-            ))}
-          </div>
-
-          {/* 2-Column Responsive Grid of Clubs */}
-          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-2 gap-3.5 sm:gap-4">
-            {filteredClubs.map((club) => (
-              <div
-                key={club.id}
-                onClick={() => handleOpenClub(club)}
-                className="group rounded-3xl border border-slate-800 bg-[#0B1226] p-3 sm:p-4 hover:border-[#D4AF37]/60 transition-all cursor-pointer flex flex-col justify-between shadow-xl"
-              >
-                <div>
-                  {/* Cover Photo */}
-                  <div className="relative w-full h-28 sm:h-36 rounded-2xl overflow-hidden bg-slate-900 border border-slate-800 mb-3">
-                    <img
-                      src={club.coverImage}
-                      alt={club.nameEn}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      referrerPolicy="no-referrer"
-                    />
-                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-slate-950/80 text-[#D4AF37] text-[10px] font-mono font-bold">
-                      {club.category}
-                    </span>
-                  </div>
-
-                  <h4 className="text-sm sm:text-base font-bold text-white font-arabic line-clamp-1 group-hover:text-[#D4AF37] transition-colors">
-                    {language === 'ar' ? club.nameAr : club.nameEn}
-                  </h4>
-                  <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1 font-mono">
-                    <Users className="w-3 h-3 text-slate-400" />
-                    <span>{club.membersCount}</span>
-                  </p>
-                </div>
-
-                <div className="mt-3 pt-2 border-t border-slate-800/80">
-                  <button
-                    onClick={(e) => handleToggleJoin(club.id, e)}
-                    className={`w-full py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                      club.isJoined
-                        ? 'bg-slate-800 text-[#D4AF37] border border-[#D4AF37]/40'
-                        : 'bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 shadow-md hover:brightness-105'
-                    }`}
-                  >
-                    {club.isJoined ? (language === 'ar' ? 'أنتِ عضوة ✓' : 'Joined ✓') : language === 'ar' ? 'انضمي' : 'Join'}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Floating Gold Plus Action Button */}
-          <div className="fixed bottom-20 md:bottom-8 right-6 z-30">
+          {/* Primary Segmented Toggle: [ Friends ]   [ Communities ] */}
+          <div className="flex items-center p-1 rounded-full bg-[#080E21] border border-slate-800/90 shadow-inner max-w-md mx-auto">
             <button
-              onClick={() => setIsCreateClubOpen(true)}
-              className="w-14 h-14 rounded-full bg-gradient-to-tr from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 flex items-center justify-center shadow-2xl shadow-[#D4AF37]/40 hover:scale-105 active:scale-95 transition-all cursor-pointer font-bold"
-              title="Create Club"
+              onClick={() => setSocialToggle('friends')}
+              className={`flex-1 py-2 px-5 text-xs sm:text-sm font-bold rounded-full transition-all cursor-pointer text-center ${
+                socialToggle === 'friends'
+                  ? 'bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 shadow-md font-extrabold'
+                  : 'text-slate-400 hover:text-white'
+              }`}
             >
-              <Plus className="w-6 h-6 stroke-[3]" />
+              {language === 'ar' ? 'الأصدقاء' : 'Friends'}
+            </button>
+            <button
+              onClick={() => setSocialToggle('communities')}
+              className={`flex-1 py-2 px-5 text-xs sm:text-sm font-bold rounded-full transition-all cursor-pointer text-center ${
+                socialToggle === 'communities'
+                  ? 'bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 shadow-md font-extrabold'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {language === 'ar' ? 'المجتمعات' : 'Communities'}
             </button>
           </div>
+
+          {/* Web Share / Clipboard Toast Notification */}
+          {shareToastPostId && (
+            <div className="p-2.5 rounded-2xl bg-[#D4AF37]/20 border border-[#D4AF37]/70 text-[#D4AF37] text-xs font-bold text-center animate-in fade-in flex items-center justify-center gap-2">
+              <Share2 className="w-4 h-4" />
+              <span>
+                {language === 'ar'
+                  ? 'تمت مشاركة المنشور / نسخ الرابط بنجاح! 🔗'
+                  : 'Post shared / link copied successfully! 🔗'}
+              </span>
+            </div>
+          )}
+
+          {/* ========================================================
+              TAB A: FRIENDS SOCIAL FEED (MATCHING LEFT TOGGLE SCREEN)
+             ======================================================== */}
+          {socialToggle === 'friends' && (
+            <div className="space-y-4 animate-in fade-in duration-200">
+              {/* Sub-tabs: For You | Following */}
+              <div className="flex items-center gap-6 border-b border-slate-800/80 px-2 pt-1 pb-2">
+                <button
+                  onClick={() => setFeedFilterTab('for-you')}
+                  className={`relative text-xs sm:text-sm font-bold transition-all cursor-pointer pb-1 ${
+                    feedFilterTab === 'for-you'
+                      ? 'text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {language === 'ar' ? 'لكِ أنتِ' : 'For You'}
+                  {feedFilterTab === 'for-you' && (
+                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full shadow-sm" />
+                  )}
+                </button>
+
+                <button
+                  onClick={() => setFeedFilterTab('following')}
+                  className={`relative text-xs sm:text-sm font-bold transition-all cursor-pointer pb-1 ${
+                    feedFilterTab === 'following'
+                      ? 'text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {language === 'ar' ? 'المتابعون' : 'Following'}
+                  {feedFilterTab === 'following' && (
+                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full shadow-sm" />
+                  )}
+                </button>
+              </div>
+
+              {/* Horizontal Stories / Friends Avatar Row */}
+              <div className="flex items-center gap-3 overflow-x-auto no-scrollbar py-1">
+                {/* + Add Post Story Circle */}
+                <div
+                  onClick={() => setIsCreatePostOpen(true)}
+                  className="flex flex-col items-center gap-1 shrink-0 cursor-pointer group"
+                >
+                  <div className="w-13 h-13 rounded-full border-2 border-dashed border-[#D4AF37] bg-[#0E1736] group-hover:bg-[#D4AF37]/15 flex items-center justify-center text-[#D4AF37] transition-all">
+                    <Plus className="w-5 h-5 stroke-[2.5]" />
+                  </div>
+                  <span className="text-[10px] font-bold text-slate-300 group-hover:text-[#D4AF37] font-arabic">
+                    {language === 'ar' ? '+ إضافة' : '+ Add'}
+                  </span>
+                </div>
+
+                {/* Friend Story Avatars */}
+                {[
+                  {
+                    id: 'mona',
+                    name: 'Mona Ahmed',
+                    nameAr: 'منى أحمد',
+                    avatar:
+                      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
+                  },
+                  {
+                    id: 'sama',
+                    name: 'Sama',
+                    nameAr: 'سما',
+                    avatar:
+                      'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=120&auto=format&fit=crop&q=80',
+                  },
+                  {
+                    id: 'nour',
+                    name: 'Nour',
+                    nameAr: 'نور',
+                    avatar:
+                      'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&auto=format&fit=crop&q=80',
+                  },
+                  {
+                    id: 'heba',
+                    name: 'Heba',
+                    nameAr: 'هبة',
+                    avatar:
+                      'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=120&auto=format&fit=crop&q=80',
+                  },
+                  {
+                    id: 'rana',
+                    name: 'Rana Salah',
+                    nameAr: 'رنا صلاح',
+                    avatar:
+                      'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=120&auto=format&fit=crop&q=80',
+                  },
+                ].map((friend) => (
+                  <div
+                    key={friend.id}
+                    onClick={() => {
+                      setActiveStoryUser(activeStoryUser === friend.id ? null : friend.id);
+                    }}
+                    className="flex flex-col items-center gap-1 shrink-0 cursor-pointer group"
+                  >
+                    <div
+                      className={`relative p-0.5 rounded-full transition-all ${
+                        activeStoryUser === friend.id
+                          ? 'ring-2 ring-[#D4AF37] scale-105'
+                          : 'border-2 border-[#D4AF37]/60 group-hover:border-[#D4AF37]'
+                      }`}
+                    >
+                      <img
+                        src={friend.avatar}
+                        alt={friend.name}
+                        className="w-12 h-12 rounded-full object-cover"
+                        referrerPolicy="no-referrer"
+                      />
+                      <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-[#0B1226]" />
+                    </div>
+                    <span className="text-[10px] font-medium text-slate-300 font-arabic truncate max-w-[60px]">
+                      {language === 'ar' ? friend.nameAr : friend.name}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Feed Search Bar if opened */}
+              {isFeedSearchOpen && (
+                <div className="relative animate-in fade-in duration-150">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={feedSearchQuery}
+                    onChange={(e) => setFeedSearchQuery(e.target.value)}
+                    placeholder="Search reviews, ingredients, or creators..."
+                    className="w-full py-2.5 pl-10 pr-4 bg-[#0B1226] border border-[#D4AF37]/50 rounded-2xl text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {/* Posts Feed matching left screen of toggle screenshot */}
+              <div className="space-y-4">
+                {posts
+                  .filter((p) => {
+                    if (feedFilterTab === 'following') return p.isFollowed;
+                    if (activeStoryUser) {
+                      return p.userName.toLowerCase().includes(activeStoryUser.toLowerCase());
+                    }
+                    if (feedSearchQuery.trim()) {
+                      const q = feedSearchQuery.toLowerCase();
+                      return (
+                        p.productName.toLowerCase().includes(q) ||
+                        p.productBrand.toLowerCase().includes(q) ||
+                        p.reviewTextEn.toLowerCase().includes(q) ||
+                        p.userName.toLowerCase().includes(q)
+                      );
+                    }
+                    return true;
+                  })
+                  .map((post) => {
+                    const isWishlisted = userRanks[post.productId] === 'wishlist';
+                    const commentsCount = countAllComments(post.comments);
+                    const firstComment = post.comments && post.comments.length > 0 ? post.comments[0] : null;
+
+                    return (
+                      <div
+                        key={post.id}
+                        className="rounded-3xl border border-slate-800/90 bg-[#070D1E] p-4 sm:p-5 shadow-2xl space-y-3.5 relative overflow-hidden"
+                      >
+                        {/* Post Header: Avatar, Name, Role, Follow button, Menu */}
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-3">
+                            <div className="relative">
+                              <img
+                                src={post.userAvatar}
+                                alt={post.userName}
+                                className="w-10 h-10 rounded-full object-cover border-2 border-[#D4AF37]"
+                                referrerPolicy="no-referrer"
+                              />
+                            </div>
+                            <div>
+                              <div className="flex items-center gap-1.5">
+                                <h4 className="text-sm font-bold text-white hover:text-[#D4AF37] cursor-pointer transition-colors">
+                                  {post.userName}
+                                </h4>
+                                {post.isVerified && (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#D4AF37] fill-[#D4AF37]/20" />
+                                )}
+                              </div>
+                              <p className="text-[10px] text-slate-400">
+                                {post.timestamp} · {post.userTag || 'Skincare Enthusiast'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={(e) => handleToggleFollow(post.id, e)}
+                              className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                                post.isFollowed
+                                  ? 'bg-slate-800 text-[#D4AF37] border border-[#D4AF37]/50'
+                                  : 'border border-[#D4AF37] text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950'
+                              }`}
+                            >
+                              {post.isFollowed ? 'Following ✓' : 'Follow'}
+                            </button>
+
+                            <button className="p-1 text-slate-400 hover:text-white">
+                              <MoreVertical className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Product Kicker Line matching screenshot: ↳ {Product Name} */}
+                        <div
+                          onClick={() => {
+                            const matched = products.find((p) => p.id === post.productId) || products[0];
+                            onOpenProductDetail(matched);
+                          }}
+                          className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-[#D4AF37] transition-colors cursor-pointer"
+                        >
+                          <span className="text-[#D4AF37]">↳</span>
+                          <span>{post.productBrand} {post.productName}</span>
+                        </div>
+
+                        {/* Review Text Quote (Arabic or English) */}
+                        <div>
+                          <p className="text-xs sm:text-sm text-slate-100 font-arabic leading-relaxed">
+                            {post.reviewTextAr || post.reviewTextEn}
+                          </p>
+                        </div>
+
+                        {/* Main Center Product Presentation Showcase */}
+                        <div
+                          onClick={() => {
+                            const matched = products.find((p) => p.id === post.productId) || products[0];
+                            onOpenProductDetail(matched);
+                          }}
+                          className="relative rounded-2xl overflow-hidden border border-slate-800 bg-[#0B1226] group cursor-pointer hover:border-[#D4AF37]/50 transition-all"
+                        >
+                          <div className="w-full h-48 sm:h-56 bg-gradient-to-b from-white/5 via-transparent to-transparent flex items-center justify-center p-4">
+                            <img
+                              src={post.productImage}
+                              alt={post.productName}
+                              className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform duration-300"
+                              referrerPolicy="no-referrer"
+                            />
+                          </div>
+
+                          {/* Dermatologist Expert Tip pulse icon on product card */}
+                          <div className="absolute top-3 left-3 z-20">
+                            {(() => {
+                              const matched = products.find((p) => p.id === post.productId) || products[0];
+                              return (
+                                <ExpertTipPulse
+                                  product={matched}
+                                  language={language}
+                                  theme={theme}
+                                  size="sm"
+                                />
+                              );
+                            })()}
+                          </div>
+
+                          <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-slate-950/80 backdrop-blur-md text-[#D4AF37] text-xs font-bold border border-slate-700/60 flex items-center gap-1">
+                            <span>★</span>
+                            <span>{post.rating?.toFixed(1) || '4.9'}</span>
+                          </div>
+                        </div>
+
+                        {/* Category & Ingredient Chips */}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-slate-300 text-[11px] font-medium">
+                            Skincare
+                          </span>
+                          <span className="px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-slate-300 text-[11px] font-medium">
+                            {post.productBrand}
+                          </span>
+                          <span className="px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-slate-300 text-[11px] font-medium">
+                            {post.benefitTag ? post.benefitTag.replace('✦ ', '') : 'Niacinamide'}
+                          </span>
+                        </div>
+
+                        {/* Action Row: Heart, Comment, Share (Web Share API), Wishlist Bookmark, Compare */}
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
+                          <div className="flex items-center gap-5">
+                            {/* Like Heart */}
+                            <button
+                              onClick={(e) => handleToggleLike(post, e)}
+                              className={`flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                                post.isLiked ? 'text-rose-500 font-bold' : 'text-slate-400 hover:text-rose-400'
+                              }`}
+                              title={post.isLiked ? 'Unlike' : 'Like'}
+                            >
+                              <Heart
+                                className={`w-4 h-4 transition-transform ${
+                                  post.isLiked
+                                    ? 'fill-rose-500 text-rose-500 scale-110 drop-shadow-[0_0_8px_rgba(244,63,94,0.4)]'
+                                    : 'text-slate-400'
+                                }`}
+                              />
+                              <span className="font-mono tabular-nums">{post.likesCount}</span>
+                            </button>
+
+                            {/* Comment Bubble (opens comments modal with nested threading & sort) */}
+                            <button
+                              onClick={(e) => handleOpenCommentsModal(post, e)}
+                              className="flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-[#D4AF37] transition-all cursor-pointer"
+                              title="Comments"
+                            >
+                              <MessageCircle className="w-4 h-4" />
+                              <span className="font-mono tabular-nums">{commentsCount}</span>
+                            </button>
+
+                            {/* Share button with Web Share API (navigator.share) */}
+                            <button
+                              onClick={(e) => handleSharePost(post, e)}
+                              className="text-slate-400 hover:text-[#D4AF37] transition-all cursor-pointer p-1"
+                              title="Share review via Web Share API"
+                            >
+                              <Share2 className="w-4 h-4" />
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {/* Compare Button */}
+                            {onToggleCompare && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const matched = products.find((p) => p.id === post.productId) || products[0];
+                                  onToggleCompare(matched, e);
+                                }}
+                                className={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer border ${
+                                  comparingProductIds.includes(post.productId)
+                                    ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37] font-bold shadow-md'
+                                    : 'bg-slate-900/80 border-slate-800 text-slate-300 hover:text-[#D4AF37] hover:border-[#D4AF37]/50'
+                                }`}
+                                title="Compare this product with another"
+                              >
+                                <ArrowRightLeft className="w-3.5 h-3.5" />
+                                <span className="font-arabic">{language === 'ar' ? 'مقارنة' : 'Compare'}</span>
+                              </button>
+                            )}
+
+                            <button
+                              onClick={() => {
+                                const matched = products.find((p) => p.id === post.productId) || products[0];
+                                onOrderSample(matched);
+                              }}
+                              className="px-3 py-1 rounded-xl bg-[#D4AF37]/15 hover:bg-[#D4AF37] text-[#D4AF37] hover:text-slate-950 font-bold text-xs border border-[#D4AF37]/40 transition-all cursor-pointer font-arabic"
+                            >
+                              {language === 'ar' ? 'عينة 2ml' : 'Sample'}
+                            </button>
+
+                            {/* Wishlist Bookmark Button: adds product to user's wishlist */}
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleWishlist(post.productId);
+                              }}
+                              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                                isWishlisted
+                                  ? 'text-[#D4AF37]'
+                                  : 'text-slate-400 hover:text-[#D4AF37]'
+                              }`}
+                              title={isWishlisted ? 'Saved to Wishlist' : 'Add to Wishlist'}
+                            >
+                              <Bookmark
+                                className={`w-4 h-4 ${isWishlisted ? 'fill-[#D4AF37] text-[#D4AF37]' : ''}`}
+                              />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Inline Comment Preview (matching the screenshot) */}
+                        <div
+                          onClick={(e) => handleOpenCommentsModal(post, e)}
+                          className="p-3 rounded-2xl bg-[#0B1226] border border-slate-800/90 hover:border-slate-700 transition-all cursor-pointer flex items-start gap-2.5"
+                        >
+                          <img
+                            src={
+                              firstComment?.userAvatar ||
+                              'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&auto=format&fit=crop&q=80'
+                            }
+                            alt=""
+                            className="w-7 h-7 rounded-full object-cover shrink-0 border border-slate-700"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-white">
+                                {firstComment?.userName || 'Rana Salah'}
+                              </span>
+                              <span className="text-[10px] text-slate-500 font-mono">
+                                {firstComment?.timestamp || '3h ago'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-300 font-arabic mt-0.5 line-clamp-2">
+                              "{firstComment?.text || 'ممتاز! أنا كمان استخدمته ونتيجته حلوة جدا بخصوص الحبوب.'}"
+                            </p>
+                          </div>
+                          <div className="text-[10px] text-slate-400 flex items-center gap-1 font-mono shrink-0 pt-0.5">
+                            <span>{firstComment?.likesCount || 5}</span>
+                            <Heart className="w-3 h-3 text-slate-400" />
+                          </div>
+                        </div>
+
+                        {/* Bottom Inline Comment Bar with Paperclip & Gold Send Button */}
+                        <form
+                          onSubmit={(e) => handleInlineCommentSubmit(post.id, e)}
+                          className="flex items-center gap-2 pt-1"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleOpenCommentsModal(post)}
+                            className="p-2 text-slate-400 hover:text-white transition-colors"
+                            title="Attach"
+                          >
+                            <Paperclip className="w-4 h-4" />
+                          </button>
+
+                          <input
+                            type="text"
+                            value={inlineCommentInputs[post.id] || ''}
+                            onChange={(e) =>
+                              setInlineCommentInputs((prev) => ({
+                                ...prev,
+                                [post.id]: e.target.value,
+                              }))
+                            }
+                            placeholder={language === 'ar' ? 'أضيفي تعليقاً...' : 'Add a comment...'}
+                            className="flex-1 py-2 px-3 bg-[#0B1226] border border-slate-800 rounded-full text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
+                          />
+
+                          <button
+                            type="submit"
+                            className="w-8 h-8 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 flex items-center justify-center font-bold hover:brightness-105 active:scale-95 transition-all shadow-md shrink-0 cursor-pointer"
+                            title="Send"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                          </button>
+                        </form>
+                      </div>
+                    );
+                  })}
+              </div>
+
+              {/* Floating Gold Plus Action Button */}
+              <div className="fixed bottom-20 md:bottom-8 right-6 z-30">
+                <button
+                  onClick={() => setIsCreatePostOpen(true)}
+                  className="w-14 h-14 rounded-full bg-gradient-to-tr from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 flex items-center justify-center shadow-2xl shadow-[#D4AF37]/40 hover:scale-105 active:scale-95 transition-all cursor-pointer font-bold"
+                  title="Add New Post"
+                >
+                  <Plus className="w-6 h-6 stroke-[3]" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================
+              TAB B: DISCOVER COMMUNITIES (MATCHING RIGHT TOGGLE SCREEN)
+             ======================================================== */}
+          {socialToggle === 'communities' && (
+            <div className="space-y-4 animate-in fade-in duration-200">
+              {/* Search Bar with Filter Icon */}
+              <div className="relative flex items-center">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    language === 'ar' ? 'ابحثي عن المجتمعات...' : 'Search for communities...'
+                  }
+                  className="w-full py-2.5 pl-10 pr-10 bg-[#070D1E] border border-slate-800 rounded-2xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
+                />
+                <button
+                  onClick={() => setCurrentView('search')}
+                  className="absolute right-3 p-1 text-slate-400 hover:text-white"
+                  title="Filters"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Category Chips: All | Skincare | Perfume | Makeup | Body */}
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                {['All', 'Skincare', 'Perfume', 'Makeup', 'Body'].map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setSelectedClubCategory(cat)}
+                    className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer shrink-0 ${
+                      selectedClubCategory === cat
+                        ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-md'
+                        : 'bg-[#0E1736] text-slate-300 border border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    {cat === 'All'
+                      ? language === 'ar'
+                        ? 'الكل'
+                        : 'All'
+                      : cat === 'Skincare'
+                      ? language === 'ar'
+                        ? 'العناية بالبشرة'
+                        : 'Skincare'
+                      : cat === 'Perfume'
+                      ? language === 'ar'
+                        ? 'العطور'
+                        : 'Perfume'
+                      : cat === 'Makeup'
+                      ? language === 'ar'
+                        ? 'المكياج'
+                        : 'Makeup'
+                      : language === 'ar'
+                      ? 'الجسم'
+                      : 'Body'}
+                  </button>
+                ))}
+              </div>
+
+              {/* Section Header: Discover Communities with "See all" */}
+              <div className="flex items-center justify-between pt-1">
+                <h3 className="text-base sm:text-lg font-bold text-white font-arabic">
+                  {language === 'ar' ? 'استكشفي المجتمعات' : 'Discover Communities'}
+                </h3>
+                <button
+                  onClick={() => setSelectedClubCategory('All')}
+                  className="text-xs text-[#D4AF37] hover:underline cursor-pointer font-arabic"
+                >
+                  {language === 'ar' ? 'عرض الكل' : 'See all'}
+                </button>
+              </div>
+
+              {/* Vertically Stacked Community Cards matching right screen of toggle screenshot */}
+              <div className="space-y-3">
+                {searchedClubs.map((club) => (
+                  <div
+                    key={club.id}
+                    onClick={() => handleOpenClub(club)}
+                    className="group rounded-3xl border border-slate-800 bg-[#070D1E] p-3.5 sm:p-4 hover:border-[#D4AF37]/60 transition-all cursor-pointer flex items-center justify-between gap-3 shadow-xl"
+                  >
+                    {/* Left: Square Cover Photo */}
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="relative w-18 h-18 sm:w-20 sm:h-20 rounded-2xl overflow-hidden bg-slate-900 border border-slate-800 shrink-0">
+                        <img
+                          src={club.coverImage}
+                          alt={club.nameEn}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                          referrerPolicy="no-referrer"
+                        />
+                      </div>
+
+                      {/* Middle: Name, Members & Category, Description */}
+                      <div className="min-w-0">
+                        <h4 className="text-sm sm:text-base font-bold text-white font-arabic truncate group-hover:text-[#D4AF37] transition-colors">
+                          {language === 'ar' ? club.nameAr : club.nameEn}
+                        </h4>
+                        <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5 font-mono">
+                          <Users className="w-3 h-3 text-slate-400" />
+                          <span>{club.membersCount}</span>
+                          <span>•</span>
+                          <span>{club.category}</span>
+                        </p>
+                        <p className="text-xs text-slate-400 font-arabic mt-1 line-clamp-2 leading-relaxed">
+                          {language === 'ar' ? club.descAr : club.descEn}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Right: Gold Join / View Button */}
+                    <div className="shrink-0 pl-1">
+                      <button
+                        onClick={(e) => handleToggleJoin(club.id, e)}
+                        className={`px-4 sm:px-5 py-1.5 sm:py-2 rounded-full text-xs font-bold transition-all cursor-pointer shadow-md ${
+                          club.isJoined
+                            ? 'bg-slate-800 text-[#D4AF37] border border-[#D4AF37]/50 hover:bg-slate-700'
+                            : 'bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 hover:brightness-105 active:scale-95'
+                        }`}
+                      >
+                        {club.isJoined
+                          ? language === 'ar'
+                            ? 'أنتِ عضوة ✓'
+                            : 'Joined ✓'
+                          : language === 'ar'
+                          ? 'انضمي'
+                          : 'Join'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Floating Gold Plus Action Button: Create Club */}
+              <div className="fixed bottom-20 md:bottom-8 right-6 z-30">
+                <button
+                  onClick={() => setIsCreateClubOpen(true)}
+                  className="w-14 h-14 rounded-full bg-gradient-to-tr from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 flex items-center justify-center shadow-2xl shadow-[#D4AF37]/40 hover:scale-105 active:scale-95 transition-all cursor-pointer font-bold"
+                  title="Create Club"
+                >
+                  <Plus className="w-6 h-6 stroke-[3]" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

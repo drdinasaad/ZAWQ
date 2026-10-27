@@ -1,6 +1,7 @@
 import React from 'react';
-import { Plus, Bookmark, ThumbsUp, Heart, X, Sparkles, Sprout } from 'lucide-react';
+import { Plus, Bookmark, ThumbsUp, Heart, X, Sparkles, Sprout, ArrowRightLeft } from 'lucide-react';
 import { Product, ProductStatus } from '../types';
+import { ExpertTipPulse } from './ExpertTipPulse';
 
 interface ProductCardProps {
   product: Product;
@@ -8,6 +9,8 @@ interface ProductCardProps {
   onOpenQuickAction: (product: Product, e: React.MouseEvent) => void;
   onCardClick: (product: Product) => void;
   onAddToShelf?: (product: Product, e: React.MouseEvent) => void;
+  isComparing?: boolean;
+  onToggleCompare?: (product: Product, e: React.MouseEvent) => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -18,6 +21,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   onOpenQuickAction,
   onCardClick,
   onAddToShelf,
+  isComparing = false,
+  onToggleCompare,
   language,
   theme,
 }) => {
@@ -134,6 +139,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             isDark ? 'from-[#0A1128]' : 'from-[#F5F5F0]'
           }`}
         />
+
+        {/* Dermatologist Expert Tip with Pulsing Icon positioned on image */}
+        <div className="absolute bottom-2.5 left-2.5 z-20">
+          <ExpertTipPulse product={product} language={language} theme={theme} size="sm" />
+        </div>
       </div>
 
       {/* Details */}
@@ -156,23 +166,41 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           <span className="text-[#D4AF37] font-bold">{product.samplePriceEgp} EGP</span>
         </div>
 
-        {/* Tags: Vegan & Cruelty-free */}
+        {/* Tags: Vegan, Cruelty-free & Compare Action */}
         <div
-          className={`mt-auto pt-2 border-t flex items-center gap-3 text-[11px] text-slate-400 ${
+          className={`mt-auto pt-2 border-t flex items-center justify-between text-[11px] text-slate-400 ${
             isDark ? 'border-slate-800/60' : 'border-[#E5E5DF]'
           }`}
         >
-          {product.isVegan && (
-            <span className="flex items-center gap-1 hover:text-emerald-500 transition-colors">
-              <Sprout className="w-3.5 h-3.5 text-emerald-500" />
-              <span>Vegan</span>
-            </span>
-          )}
-          {product.isCrueltyFree && (
-            <span className="flex items-center gap-1 hover:text-slate-300 transition-colors">
-              <Sparkles className="w-3.5 h-3.5 text-slate-400" />
-              <span>Cruelty-free</span>
-            </span>
+          <div className="flex items-center gap-2.5">
+            {product.isVegan && (
+              <span className="flex items-center gap-1 hover:text-emerald-500 transition-colors">
+                <Sprout className="w-3.5 h-3.5 text-emerald-500" />
+                <span>Vegan</span>
+              </span>
+            )}
+            {product.isCrueltyFree && (
+              <span className="flex items-center gap-1 hover:text-slate-300 transition-colors">
+                <Sparkles className="w-3.5 h-3.5 text-slate-400" />
+                <span>Cruelty-free</span>
+              </span>
+            )}
+          </div>
+
+          {onToggleCompare && (
+            <button
+              type="button"
+              onClick={(e) => onToggleCompare(product, e)}
+              className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                isComparing
+                  ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37] shadow-sm'
+                  : 'bg-slate-900/60 border-slate-700/60 text-slate-400 hover:text-[#D4AF37] hover:border-[#D4AF37]/40'
+              }`}
+              title={isComparing ? 'Remove from comparison' : 'Compare with another product'}
+            >
+              <ArrowRightLeft className="w-2.5 h-2.5" />
+              <span>{language === 'ar' ? 'مقارنة' : 'Compare'}</span>
+            </button>
           )}
         </div>
       </div>
