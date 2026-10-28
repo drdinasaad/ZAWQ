@@ -32,7 +32,8 @@ import {
   Sparkle,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { Product } from '../types';
+import { Product, ProductStatus } from '../types';
+import { BathroomShelfScanner } from './BathroomShelfScanner';
 
 interface AIAgentScreenProps {
   products: Product[];
@@ -42,9 +43,12 @@ interface AIAgentScreenProps {
   userEcoPoints: number;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
+  onUpdateRank?: (productId: string, status: ProductStatus) => void;
+  onOpenProductDetail?: (product: Product) => void;
+  onNavigateToLibrary?: () => void;
 }
 
-type AgentSubView = 'concierge' | 'thinking' | 'recycling';
+type AgentSubView = 'concierge' | 'thinking' | 'shelf-scanner' | 'recycling';
 
 export type SkinConcernType = 'acne' | 'pigmentation' | 'hairloss' | 'dryness';
 
@@ -149,6 +153,9 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
   userEcoPoints,
   language,
   theme,
+  onUpdateRank,
+  onOpenProductDetail,
+  onNavigateToLibrary,
 }) => {
   const isDark = theme === 'dark';
   const [activeSubView, setActiveSubView] = useState<AgentSubView>('concierge');
@@ -516,7 +523,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
           <span>{language === 'ar' ? 'الرجوع للمتجر' : 'Back to Store'}</span>
         </button>
 
-        {/* 3 Screen Switcher */}
+        {/* 4 Screen Switcher */}
         <div
           className={`flex items-center gap-1 p-1 rounded-xl border ${
             isDark ? 'bg-[#090E21] border-slate-800' : 'bg-slate-100 border-slate-200'
@@ -524,36 +531,50 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
         >
           <button
             onClick={() => setActiveSubView('concierge')}
-            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
               activeSubView === 'concierge'
                 ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
                 : 'text-slate-400 hover:text-slate-700 dark:hover:text-white'
             }`}
           >
             <Stethoscope className="w-3.5 h-3.5" />
-            <span>{language === 'ar' ? '1. خبيرة زوق (العيادة)' : '1. Zawq Beauty Expert'}</span>
+            <span>{language === 'ar' ? '1. خبيرة زوق' : '1. Expert'}</span>
           </button>
+
+          <button
+            onClick={() => setActiveSubView('shelf-scanner')}
+            className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+              activeSubView === 'shelf-scanner'
+                ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
+                : 'text-slate-400 hover:text-slate-700 dark:hover:text-white'
+            }`}
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>{language === 'ar' ? '2. ماسح الرف بالكاميرا' : '2. Shelf Scanner'}</span>
+          </button>
+
           <button
             onClick={() => setActiveSubView('thinking')}
-            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
               activeSubView === 'thinking'
                 ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
                 : 'text-slate-400 hover:text-slate-700 dark:hover:text-white'
             }`}
           >
             <Box className="w-3.5 h-3.5" />
-            <span>{language === 'ar' ? '2. بوكس العينات (135 ج.م)' : '2. Discovery Box'}</span>
+            <span>{language === 'ar' ? '3. بوكس العينات' : '3. Sample Box'}</span>
           </button>
+
           <button
             onClick={() => setActiveSubView('recycling')}
-            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
               activeSubView === 'recycling'
                 ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
                 : 'text-slate-400 hover:text-slate-700 dark:hover:text-white'
             }`}
           >
             <Sprout className="w-3.5 h-3.5" />
-            <span>{language === 'ar' ? '3. إعادة التدوير (+50)' : '3. Recycle (+50 pts)'}</span>
+            <span>{language === 'ar' ? '4. التدوير (+50)' : '4. Recycle'}</span>
           </button>
         </div>
 
@@ -616,6 +637,38 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping inline-block" />
               <span>{language === 'ar' ? 'متصلة الآن' : 'Online'}</span>
             </div>
+          </div>
+
+          {/* Shelf Scanner Vision AI Banner */}
+          <div
+            onClick={() => setActiveSubView('shelf-scanner')}
+            className={`my-2 p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+              isDark
+                ? 'bg-gradient-to-r from-[#1C2541] via-[#14203e] to-[#0A1128] border-[#D4AF37]/50 hover:border-[#D4AF37] shadow-md shadow-black/30'
+                : 'bg-gradient-to-r from-amber-50 to-white border-amber-300 hover:border-[#D4AF37] shadow-xs'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] text-slate-950 flex items-center justify-center font-bold shadow-md shrink-0">
+                <Camera className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <h4 className="text-xs font-bold text-white font-arabic">
+                    {language === 'ar' ? 'ماسح رف الحمام الذكي بالكاميرا' : 'AI Bathroom Shelf Camera Scanner'}
+                  </h4>
+                  <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-[#D4AF37] text-slate-950 font-bold font-mono">
+                    VISION
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-400 font-arabic">
+                  {language === 'ar'
+                    ? 'صوري رفكِ الحالي لكشف ما تملكينه فوراً واكتشاف نواقص الروتين'
+                    : 'Scan your vanity bottles to add owned items & fill routine gaps'}
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-[#D4AF37] shrink-0" />
           </div>
 
           {/* Quick Problem Selector Carousel / Pills */}
@@ -952,7 +1005,25 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
       )}
 
       {/* ========================================================
-          SUB-VIEW 3: SMART RECYCLING VERIFICATION (+50 ECO POINTS)
+          SUB-VIEW 2: AI BATHROOM SHELF SCANNER
+         ======================================================== */}
+      {activeSubView === 'shelf-scanner' && (
+        <div className="max-w-3xl mx-auto">
+          <BathroomShelfScanner
+            products={products}
+            onAddToLibrary={onUpdateRank}
+            onOrderSample={(prod) => onOrderSampleBox([prod])}
+            onOpenProductDetail={onOpenProductDetail}
+            onAddEcoPoints={onAddEcoPoints}
+            language={language}
+            theme={theme}
+            onClose={() => setActiveSubView('concierge')}
+          />
+        </div>
+      )}
+
+      {/* ========================================================
+          SUB-VIEW 4: SMART RECYCLING VERIFICATION (+50 ECO POINTS)
          ======================================================== */}
       {activeSubView === 'recycling' && (
         <div

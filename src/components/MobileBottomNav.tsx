@@ -1,13 +1,12 @@
 import React from 'react';
-import { Home, Library, Award, Sparkles, User, Users } from 'lucide-react';
-
+import { Home, Award, Users, Bell, User } from 'lucide-react';
 import { TabType } from './Header';
 
 interface MobileBottomNavProps {
   currentTab: TabType;
   onTabChange: (tab: TabType) => void;
-  onOpenAIAssistant: () => void;
-  onOpenProfile: () => void;
+  onOpenNotifications: () => void;
+  unreadNotificationsCount?: number;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -15,8 +14,8 @@ interface MobileBottomNavProps {
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   currentTab,
   onTabChange,
-  onOpenAIAssistant,
-  onOpenProfile,
+  onOpenNotifications,
+  unreadNotificationsCount = 3,
   language,
   theme,
 }) => {
@@ -30,6 +29,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           : 'bg-[#FFFFFF]/95 border-[#E5E5DF] shadow-[0_-4px_20px_rgba(10,17,40,0.04)]'
       }`}
     >
+      {/* 1. Home */}
       <button
         onClick={() => onTabChange('home')}
         className={`flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${
@@ -46,6 +46,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         </span>
       </button>
 
+      {/* 2. Rank Board */}
       <button
         onClick={() => onTabChange('rank')}
         className={`flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${
@@ -62,21 +63,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         </span>
       </button>
 
-      {/* Floating Center AI Assistant Button */}
-      <button
-        onClick={onOpenAIAssistant}
-        className="flex flex-col items-center -mt-4 cursor-pointer group"
-        title="AI Beauty Expert"
-      >
-        <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] p-0.5 flex items-center justify-center text-slate-950 shadow-xl shadow-[#D4AF37]/30 group-hover:scale-105 active:scale-95 transition-transform">
-          <Sparkles className="w-5 h-5 fill-slate-950" />
-        </div>
-        <span className="text-[9px] font-bold text-[#D4AF37] mt-0.5 font-arabic">
-          {language === 'ar' ? 'الخبيرة' : 'Expert'}
-        </span>
-      </button>
-
-      {/* Community Feed & Clubs Tab Button */}
+      {/* 3. Community / Social Feed */}
       <button
         onClick={() => onTabChange('community')}
         className={`flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${
@@ -93,23 +80,30 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         </span>
       </button>
 
+      {/* 4. Social Notifications (Dedicated to Comments, Likes, New Followers) */}
       <button
-        onClick={() => onTabChange('library')}
-        className={`flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${
-          currentTab === 'library'
-            ? 'text-[#D4AF37]'
-            : isDark
-            ? 'text-slate-400 hover:text-slate-200'
-            : 'text-slate-500 hover:text-[#0A1128]'
+        onClick={onOpenNotifications}
+        className={`relative flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${
+          isDark
+            ? 'text-slate-400 hover:text-[#D4AF37]'
+            : 'text-slate-500 hover:text-[#D4AF37]'
         }`}
+        title="Social Notifications (Comments, Likes, Followers)"
       >
-        <Library className="w-5 h-5" />
+        <div className="relative">
+          <Bell className="w-5 h-5" />
+          {unreadNotificationsCount > 0 && (
+            <span className="absolute -top-1 -right-1.5 min-w-[15px] h-[15px] px-0.5 bg-[#D4AF37] text-slate-950 text-[9px] font-black rounded-full flex items-center justify-center shadow-md animate-pulse">
+              {unreadNotificationsCount}
+            </span>
+          )}
+        </div>
         <span className="text-[9px] font-semibold font-arabic">
-          {language === 'ar' ? 'العينات' : 'Samples'}
+          {language === 'ar' ? 'الإشعارات' : 'Social'}
         </span>
       </button>
 
-      {/* Profile Tab Button matching screenshot */}
+      {/* 5. Profile */}
       <button
         onClick={() => onTabChange('profile')}
         className={`flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${

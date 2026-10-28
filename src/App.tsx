@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Sparkles, ArrowRight, Dna } from 'lucide-react';
+import { Sparkles, ArrowRight, Dna, Share2 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus, FilterState, UserProfile } from './types';
 import { INITIAL_PRODUCTS, INITIAL_USER_RANKS } from './data/products';
@@ -16,8 +16,8 @@ import { LibrarySourcesModal } from './components/LibrarySourcesModal';
 import { EcoPointsModal } from './components/EcoPointsModal';
 import { AIAssistantModal } from './components/AIAssistantModal';
 import { OrderSampleModal } from './components/OrderSampleModal';
-import { NotificationsPopover } from './components/NotificationsPopover';
 import { ScentSkinDNAProfileModal } from './components/ScentSkinDNAProfileModal';
+import { SocialNotificationsModal } from './components/SocialNotificationsModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { BrandPage } from './components/BrandPage';
 import { ProfileView } from './components/ProfileView';
@@ -34,6 +34,7 @@ import { subscribeToProductsFromFirestore, testFirestoreConnection } from './ser
 import { CommunityFeed } from './components/CommunityFeed';
 import { CompareModal } from './components/CompareModal';
 import { CompareFloatingBar } from './components/CompareFloatingBar';
+import { TrendingNowSection } from './components/TrendingNowSection';
 
 export default function App() {
   // Admin Route State (Separate, Protected /admin route)
@@ -80,6 +81,8 @@ export default function App() {
   const [currentTab, setCurrentTab] = useState<TabType>('home');
   const [selectedBrand, setSelectedBrand] = useState<string>('The Ordinary');
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [shareTargetContainerId, setShareTargetContainerId] = useState<string>('top-picks-container');
+  const [shareTargetTitle, setShareTargetTitle] = useState<string>('My Top Picks');
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [language, setLanguage] = useState<'en' | 'ar'>('en');
 
@@ -116,11 +119,28 @@ export default function App() {
     searchQuery: '',
   });
 
-  // Data & Ranks from central reactive store & Firestore
+  // Data & Ranks from central reactive store & Firestore with localStorage persistence
   const [products, setProducts] = useState<Product[]>(() => zawqStore.getProducts());
   const [shelves, setShelves] = useState<CustomShelf[]>(() => zawqStore.getShelves());
   const [shelfProduct, setShelfProduct] = useState<Product | null>(null);
-  const [userRanks, setUserRanks] = useState<Record<string, ProductStatus>>(INITIAL_USER_RANKS);
+  const [userRanks, setUserRanks] = useState<Record<string, ProductStatus>>(() => {
+    try {
+      const saved = localStorage.getItem('zawq_user_ranks');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {
+      console.warn('Could not read user ranks from localStorage:', e);
+    }
+    return INITIAL_USER_RANKS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('zawq_user_ranks', JSON.stringify(userRanks));
+    } catch (e) {
+      console.warn('Could not save user ranks to localStorage:', e);
+    }
+  }, [userRanks]);
+
   const [isFirestoreConnected, setIsFirestoreConnected] = useState(false);
   const [isSyncingFromFirestore, setIsSyncingFromFirestore] = useState(true);
 
@@ -318,7 +338,37 @@ export default function App() {
     setIsOrderSampleOpen(true);
   };
 
-  const handleShareLibrary = () => {
+  const handleTriggerShare = (explicitContainerId?: string, title?: string) => {
+    let targetId = explicitContainerId;
+    let targetTitle = title;
+
+    if (!targetId) {
+      if (currentTab === 'home') {
+        targetId = 'top-picks-container';
+        targetTitle = language === 'ar' ? 'مختارات مميزة لكِ' : 'My Top Picks';
+      } else if (currentTab === 'library') {
+        targetId = 'library-container';
+        targetTitle = language === 'ar' ? 'مكتبتي الخاصة' : 'My Library';
+      } else if (currentTab === 'rank') {
+        targetId = 'rank-board-capture';
+        targetTitle = language === 'ar' ? 'لوحة التقييم' : 'Rank Board';
+      }
+    }
+
+    // Check if target container exists in current DOM
+    if (!targetId || !document.getElementById(targetId)) {
+      setToast({
+        message: language === 'ar' ? 'لا يوجد محتوى قابل للمشاركة هنا.' : 'There is nothing to share here.',
+        submessage:
+          language === 'ar'
+            ? 'انتقلي إلى أفضل المختارات أو المكتبة أو لوحة التقييم للمشاركة'
+            : 'Navigate to Top Picks, Library, or Rank Board to share',
+      });
+      return;
+    }
+
+    setShareTargetContainerId(targetId);
+    setShareTargetTitle(targetTitle || 'Zawq');
     setIsShareModalOpen(true);
   };
 
@@ -400,15 +450,11 @@ export default function App() {
         theme={theme}
       />
 
-      {/* Notifications Popover */}
-      <NotificationsPopover
+      {/* Social Notifications Modal (Dedicated to Social Interactions: Comments, Likes, New Followers) */}
+      <SocialNotificationsModal
         isOpen={isNotificationsOpen}
         onClose={() => setIsNotificationsOpen(false)}
-        onSelectNotification={(type) => {
-          if (type === 'trend') setCurrentTab('home');
-          if (type === 'restock') setDetailProduct(products[0]);
-          if (type === 'eco') setIsEcoPointsOpen(true);
-        }}
+        onNavigateToCommunity={() => setCurrentTab('community')}
         language={language}
         theme={theme}
       />
@@ -492,6 +538,20 @@ export default function App() {
               </div>
             </div>
 
+            {/* Trending Now & Community Wishlist Visualizer Section (Recharts) */}
+            <TrendingNowSection
+              products={products}
+              userRanks={userRanks}
+              onOpenProductDetail={(p) => setDetailProduct(p)}
+              onToggleWishlist={(p) => {
+                const nextStatus = userRanks[p.id] === 'wishlist' ? 'unranked' : 'wishlist';
+                handleUpdateRank(p.id, nextStatus);
+              }}
+              onOrderSample={(p) => handleOrderSingleSample(p)}
+              language={language}
+              theme={theme}
+            />
+
             {/* Category Filter Chips Bar */}
             <CategoryBar
               selectedCategory={filters.category}
@@ -501,8 +561,8 @@ export default function App() {
             />
 
             {/* "Top Picks for You" Grid Section */}
-            <section id="top-picks-section">
-              <div className="flex items-center justify-between mb-4">
+            <section id="top-picks-container" className="p-3 sm:p-5 rounded-3xl bg-[#080E21]/60 border border-slate-800/80">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-800/80">
                 <div>
                   <h3
                     className={`text-xl sm:text-2xl font-bold font-serif-brand flex flex-wrap items-center gap-2 ${
@@ -520,20 +580,36 @@ export default function App() {
                       </span>
                     )}
                   </h3>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-slate-400 mt-0.5">
                     {language === 'ar'
                       ? 'مستحضرات وعينات موثقة مباشرة من قاعدة بيانات فايربيز'
                       : 'Real-time verified sample boxes and full sizes from Firestore database'}
                   </p>
                 </div>
 
-                <button
-                  onClick={() => setCurrentTab('rank')}
-                  className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#D4AF37] hover:underline cursor-pointer font-arabic"
-                >
-                  <span>{language === 'ar' ? 'لوحة التقييم السريع' : 'Open Rank Board'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <button
+                    onClick={() =>
+                      handleTriggerShare(
+                        'top-picks-container',
+                        language === 'ar' ? 'مختارات مميزة لكِ' : 'My Top Picks'
+                      )
+                    }
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#D4AF37]/40 text-xs font-semibold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950 transition-all cursor-pointer shadow-sm"
+                    title="Share Top Picks Section"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>{language === 'ar' ? 'مشاركة المختارات' : 'Share Top Picks'}</span>
+                  </button>
+
+                  <button
+                    onClick={() => setCurrentTab('rank')}
+                    className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#D4AF37] hover:underline cursor-pointer font-arabic"
+                  >
+                    <span>{language === 'ar' ? 'لوحة التقييم' : 'Rank Board'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Product Cards Grid */}
@@ -572,7 +648,12 @@ export default function App() {
             onOpenSourcesModal={() => setIsSourcesModalOpen(true)}
             onOpenProductDetail={(p) => setDetailProduct(p)}
             onNavigateToLibrary={() => setCurrentTab('library')}
-            onOpenShareModal={() => setIsShareModalOpen(true)}
+            onOpenShareModal={() =>
+              handleTriggerShare(
+                'rank-board-capture',
+                language === 'ar' ? 'لوحة التقييم' : 'Rank Board'
+              )
+            }
             language={language}
             theme={theme}
           />
@@ -591,7 +672,12 @@ export default function App() {
             onCardClick={(p) => setDetailProduct(p)}
             onExploreTrends={() => setCurrentTab('home')}
             onStartRanking={() => setCurrentTab('rank')}
-            onShareLibrary={handleShareLibrary}
+            onShareLibrary={() =>
+              handleTriggerShare(
+                'library-container',
+                language === 'ar' ? 'مكتبتي الخاصة' : 'My Library'
+              )
+            }
             onOpenAddToShelf={(p) => setShelfProduct(p)}
             onShelfUpdated={() => setShelves(zawqStore.getShelves())}
             onToggleCompare={handleToggleCompare}
@@ -667,6 +753,9 @@ export default function App() {
             userEcoPoints={userProfile.points}
             language={language}
             theme={theme}
+            onUpdateRank={handleUpdateRank}
+            onOpenProductDetail={(p) => setDetailProduct(p)}
+            onNavigateToLibrary={() => setCurrentTab('library')}
           />
         )}
 
@@ -812,10 +901,12 @@ export default function App() {
         theme={theme}
       />
 
-      {/* SHARE IMAGE MODAL (Visual Taste Shelf matching 1__00290797.png left) */}
+      {/* SHARE IMAGE MODAL (Context-aware capturing target container) */}
       <ShareImageModal
         isOpen={isShareModalOpen}
         onClose={() => setIsShareModalOpen(false)}
+        targetContainerId={shareTargetContainerId}
+        title={shareTargetTitle}
         products={products}
         userRanks={userRanks}
         language={language}
@@ -905,8 +996,8 @@ export default function App() {
       <MobileBottomNav
         currentTab={currentTab}
         onTabChange={setCurrentTab}
-        onOpenAIAssistant={() => setCurrentTab('ai-agent')}
-        onOpenProfile={() => setCurrentTab('profile')}
+        onOpenNotifications={() => setIsNotificationsOpen(true)}
+        unreadNotificationsCount={3}
         language={language}
         theme={theme}
       />
