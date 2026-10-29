@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
@@ -16,14 +16,20 @@ import {
   ChevronRight,
   Circle,
   GripVertical,
+  Loader2,
+  Sparkles,
+  RefreshCw,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus, RankTier } from '../types';
+import { fetchProductsFromFirestore } from '../services/firebase';
+import { zawqStore } from '../services/store';
 
 interface RankBoardProps {
   products: Product[];
   userRanks: Record<string, ProductStatus>;
   onUpdateRank: (productId: string, status: ProductStatus) => void;
+  onRefreshProducts?: () => Promise<Product[]>;
   onOpenSourcesModal: () => void;
   onOpenProductDetail: (product: Product) => void;
   onNavigateToLibrary: () => void;
@@ -36,6 +42,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   products,
   userRanks,
   onUpdateRank,
+  onRefreshProducts,
   onOpenSourcesModal,
   onOpenProductDetail,
   onNavigateToLibrary,
@@ -52,38 +59,144 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   const [draggedProductId, setDraggedProductId] = useState<string | null>(null);
   const [activeDropZone, setActiveDropZone] = useState<ProductStatus | null>(null);
 
-  // Helper: check if product is already in the 'Tried' list with a tier assigned
-  const isProductRanked = (productId: string) => {
+  // 15-Product Batch System (The Logic)
+  const BATCH_SIZE = 15;
+  const [currentBatchIds, setCurrentBatchIds] = useState<string[]>([]);
+  const [sessionRankedIds, setSessionRankedIds] = useState<string[]>([]);
+  const [isSessionIsolated, setIsSessionIsolated] = useState(false);
+  const [isBatchCompleteModalOpen, setIsBatchCompleteModalOpen] = useState(false);
+  const [isFetchingMore, setIsFetchingMore] = useState(false);
+  const [allProductsRankedEmptyState, setAllProductsRankedEmptyState] = useState(false);
+
+  // Helper: check if product is already in the 'Tried' list with a tier assigned, or in wishlist
+  const isProductInLibrary = (productId: string) => {
     const status = userRanks[productId];
-    return status === 'favorite' || status === 'recommend' || status === 'maybe' || status === 'skip';
+    return (
+      status === 'favorite' ||
+      status === 'recommend' ||
+      status === 'maybe' ||
+      status === 'skip' ||
+      status === 'wishlist'
+    );
   };
 
-  // Group products: Unranked Products area should ONLY show products that the user has NOT yet ranked
-  const unrankedProducts = products.filter(
-    (p) => !isProductRanked(p.id) && (!userRanks[p.id] || userRanks[p.id] === 'unranked')
+  // All eligible unranked products across the entire database
+  const allEligibleUnranked = products.filter(
+    (p) => !isProductInLibrary(p.id) && (!userRanks[p.id] || userRanks[p.id] === 'unranked')
   );
-  const favoriteProducts = products.filter((p) => userRanks[p.id] === 'favorite');
-  const recommendProducts = products.filter((p) => userRanks[p.id] === 'recommend');
-  const maybeProducts = products.filter((p) => userRanks[p.id] === 'maybe');
-  const skipProducts = products.filter((p) => userRanks[p.id] === 'skip');
+
+  // Initialize or replenish current batch with ONLY 15 products at a time
+  useEffect(() => {
+    if (currentBatchIds.length === 0 && allEligibleUnranked.length > 0) {
+      const initialBatch = allEligibleUnranked.slice(0, BATCH_SIZE).map((p) => p.id);
+      setCurrentBatchIds(initialBatch);
+    }
+  }, [products, userRanks]);
+
+  // Unranked products currently in the active batch (ONLY 15 at a time)
+  const unrankedInCurrentBatch = products.filter(
+    (p) => currentBatchIds.includes(p.id) && (!userRanks[p.id] || userRanks[p.id] === 'unranked')
+  );
+
+  // Products in current batch that have been ranked into a tier
+  const rankedInCurrentBatch = products.filter(
+    (p) =>
+      currentBatchIds.includes(p.id) &&
+      (userRanks[p.id] === 'favorite' ||
+        userRanks[p.id] === 'recommend' ||
+        userRanks[p.id] === 'maybe' ||
+        userRanks[p.id] === 'skip')
+  );
+
+  // Remaining products kept in the 'Queue' (Do not load until user finishes the current batch)
+  const remainingQueue = products.filter(
+    (p) =>
+      !currentBatchIds.includes(p.id) &&
+      !isProductInLibrary(p.id) &&
+      (!userRanks[p.id] || userRanks[p.id] === 'unranked')
+  );
+
+  const batchTotal = Math.min(
+    BATCH_SIZE,
+    currentBatchIds.length || Math.min(BATCH_SIZE, allEligibleUnranked.length)
+  );
+  const rankedCountInBatch = rankedInCurrentBatch.length;
+  const progressPercent = batchTotal > 0 ? (rankedCountInBatch / batchTotal) * 100 : 0;
+
+  // Real-time batch completion trigger: once user ranks all 15 products (unranked area is empty), show Success Modal
+  useEffect(() => {
+    if (
+      currentBatchIds.length > 0 &&
+      unrankedInCurrentBatch.length === 0 &&
+      rankedCountInBatch >= currentBatchIds.length &&
+      !isBatchCompleteModalOpen
+    ) {
+      confetti({
+        particleCount: 75,
+        spread: 75,
+        origin: { y: 0.6 },
+        colors: ['#D4AF37', '#F3E5AB', '#FFFFFF', '#4ADE80'],
+      });
+      setIsBatchCompleteModalOpen(true);
+    }
+  }, [unrankedInCurrentBatch.length, rankedCountInBatch, currentBatchIds.length]);
+
+  // Active Tiers: when isSessionIsolated is active, only show products in the current session/batch
+  const favoriteProducts = products.filter(
+    (p) =>
+      userRanks[p.id] === 'favorite' &&
+      (!isSessionIsolated || sessionRankedIds.includes(p.id) || currentBatchIds.includes(p.id))
+  );
+  const recommendProducts = products.filter(
+    (p) =>
+      userRanks[p.id] === 'recommend' &&
+      (!isSessionIsolated || sessionRankedIds.includes(p.id) || currentBatchIds.includes(p.id))
+  );
+  const maybeProducts = products.filter(
+    (p) =>
+      userRanks[p.id] === 'maybe' &&
+      (!isSessionIsolated || sessionRankedIds.includes(p.id) || currentBatchIds.includes(p.id))
+  );
+  const skipProducts = products.filter(
+    (p) =>
+      userRanks[p.id] === 'skip' &&
+      (!isSessionIsolated || sessionRankedIds.includes(p.id) || currentBatchIds.includes(p.id))
+  );
 
   // All tried/ranked products in the user's library
-  const rankedLibraryProducts = products.filter((p) => isProductRanked(p.id));
+  const rankedLibraryProducts = products.filter((p) => {
+    const s = userRanks[p.id];
+    return s === 'favorite' || s === 'recommend' || s === 'maybe' || s === 'skip';
+  });
 
   const totalRanked = rankedLibraryProducts.length;
 
-  const swipeableProducts = unrankedProducts;
+  const swipeableProducts = unrankedInCurrentBatch;
   const currentProduct =
     swipeableProducts.length > 0
       ? swipeableProducts[currentSwipeIndex % swipeableProducts.length]
       : null;
 
+  const handleUpdateRankWithSession = (productId: string, tier: ProductStatus) => {
+    onUpdateRank(productId, tier);
+    if (tier === 'unranked') {
+      setSessionRankedIds((prev) => prev.filter((id) => id !== productId));
+    } else {
+      setSessionRankedIds((prev) => (prev.includes(productId) ? prev : [...prev, productId]));
+    }
+  };
+
   const handleSwipeAction = (tier: RankTier) => {
     if (!currentProduct) return;
     const prev = userRanks[currentProduct.id] || 'unranked';
     setHistory((prevH) => [...prevH, { productId: currentProduct.id, previousStatus: prev }]);
-    onUpdateRank(currentProduct.id, tier);
-    setCurrentSwipeIndex((prev) => (swipeableProducts.length > 1 ? prev % (swipeableProducts.length - 1) : 0));
+    handleUpdateRankWithSession(currentProduct.id, tier);
+
+    if (swipeableProducts.length <= 1) {
+      setCurrentSwipeIndex(0);
+    } else {
+      setCurrentSwipeIndex((prev) => prev % (swipeableProducts.length - 1));
+    }
   };
 
   const handleUndo = () => {
@@ -91,6 +204,8 @@ export const RankBoard: React.FC<RankBoardProps> = ({
     const last = history[history.length - 1];
     onUpdateRank(last.productId, last.previousStatus);
     setHistory((prev) => prev.slice(0, -1));
+    setSessionRankedIds((prev) => prev.filter((id) => id !== last.productId));
+    setIsBatchCompleteModalOpen(false);
     setCurrentSwipeIndex((prev) => Math.max(0, prev - 1));
   };
 
@@ -107,6 +222,84 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       console.warn('Could not save user ranks', e);
     }
     setIsSuccessModalOpen(true);
+  };
+
+  // 'Start New Batch': Loads next 15 products from Queue, resets Progress Bar to 0/15, and closes Modal
+  const handleStartNewBatch = () => {
+    const queueProducts = products.filter(
+      (p) =>
+        !currentBatchIds.includes(p.id) &&
+        !isProductInLibrary(p.id) &&
+        (!userRanks[p.id] || userRanks[p.id] === 'unranked')
+    );
+
+    if (queueProducts.length === 0) {
+      setAllProductsRankedEmptyState(true);
+      setIsBatchCompleteModalOpen(false);
+      return;
+    }
+
+    const nextBatch = queueProducts.slice(0, BATCH_SIZE).map((p) => p.id);
+    setCurrentBatchIds(nextBatch);
+    setSessionRankedIds([]);
+    setIsSessionIsolated(true);
+    setIsBatchCompleteModalOpen(false);
+    setCurrentSwipeIndex(0);
+
+    confetti({
+      particleCount: 45,
+      spread: 60,
+      origin: { y: 0.5 },
+      colors: ['#D4AF37', '#4ADE80', '#F3E5AB'],
+    });
+  };
+
+  // 'Rank More Products' flow from Post-Save Modal (fetches fresh from Firestore if needed)
+  const handleRankMoreProducts = async () => {
+    setIsFetchingMore(true);
+    setAllProductsRankedEmptyState(false);
+    try {
+      let freshProducts: Product[] = [];
+      if (onRefreshProducts) {
+        freshProducts = await onRefreshProducts();
+      } else {
+        freshProducts = await fetchProductsFromFirestore();
+        if (freshProducts && freshProducts.length > 0) {
+          zawqStore.syncProducts(freshProducts);
+        }
+      }
+
+      const activeProductList = freshProducts && freshProducts.length > 0 ? freshProducts : products;
+      const remainingUnranked = activeProductList.filter(
+        (p) => !isProductInLibrary(p.id) && (!userRanks[p.id] || userRanks[p.id] === 'unranked')
+      );
+
+      if (remainingUnranked.length === 0) {
+        setAllProductsRankedEmptyState(true);
+        setIsFetchingMore(false);
+        return;
+      }
+
+      const nextBatch = remainingUnranked.slice(0, BATCH_SIZE).map((p) => p.id);
+      setCurrentBatchIds(nextBatch);
+      setSessionRankedIds([]);
+      setIsSessionIsolated(true);
+      setIsSuccessModalOpen(false);
+      setIsBatchCompleteModalOpen(false);
+      setCurrentSwipeIndex(0);
+
+      confetti({
+        particleCount: 45,
+        spread: 60,
+        origin: { y: 0.5 },
+        colors: ['#D4AF37', '#4ADE80', '#F3E5AB'],
+      });
+    } catch (err) {
+      console.warn('Error fetching fresh products:', err);
+      handleStartNewBatch();
+    } finally {
+      setIsFetchingMore(false);
+    }
   };
 
   const handleReRankFromLibrary = (productId: string) => {
@@ -140,7 +333,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
     e.preventDefault();
     const productId = e.dataTransfer.getData('text/plain') || draggedProductId;
     if (productId) {
-      onUpdateRank(productId, tier);
+      handleUpdateRankWithSession(productId, tier);
       if (tier === 'favorite') {
         confetti({
           particleCount: 35,
@@ -236,25 +429,60 @@ export const RankBoard: React.FC<RankBoardProps> = ({
         </div>
       </div>
 
-      {/* Progress Strip */}
-      <div className="flex items-center justify-between text-xs text-slate-400 mb-2 font-mono tabular-nums">
-        <span>{language === 'ar' ? 'التقدم الإجمالي:' : 'Rank Progress:'}</span>
-        <span className="text-[#D4AF37] font-bold">
-          {totalRanked} of {products.length} ranked
-        </span>
+      {/* 2. REAL-TIME 15-PRODUCT BATCH PROGRESS BAR (TOP OF SCREEN) */}
+      <div className="w-full mb-4 p-3.5 sm:p-4 rounded-2xl bg-[#080E21]/90 border border-slate-800/80 shadow-md">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5">
+          <div className="flex items-center gap-2.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#D4AF37] animate-pulse" />
+            <span className="text-xs sm:text-sm font-bold tracking-wide text-white font-mono">
+              {language === 'ar' ? 'تم التقييم:' : 'Ranked:'}{' '}
+              <span className="text-[#D4AF37] text-sm sm:text-base font-extrabold tabular-nums">
+                {rankedCountInBatch} / {batchTotal}
+              </span>
+            </span>
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#D4AF37]/15 text-[#D4AF37] border border-[#D4AF37]/30 font-medium font-mono">
+              {Math.round(progressPercent)}%
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs text-slate-400 font-mono">
+            <span className="flex items-center gap-1.5 font-arabic">
+              <span className="text-slate-500 font-sans">
+                {language === 'ar' ? 'في قائمة الانتظار:' : 'Queue:'}
+              </span>
+              <span className="font-bold text-slate-200 tabular-nums">
+                {remainingQueue.length} {language === 'ar' ? 'منتج' : 'products'}
+              </span>
+            </span>
+            <span className="text-[10px] text-slate-500 hidden sm:inline font-arabic">
+              {language === 'ar' ? '(تُحمّل بعد إنهاء الدفعة الحالية)' : '(loads after current batch)'}
+            </span>
+          </div>
+        </div>
+
+        {/* Real-time Progress Bar Track */}
+        <div className="w-full h-2.5 sm:h-3 rounded-full bg-slate-900/90 border border-slate-700/60 overflow-hidden p-0.5">
+          <div
+            className="h-full bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#C79448] rounded-full transition-all duration-300 shadow-[0_0_12px_rgba(212,175,55,0.4)]"
+            style={{ width: `${Math.min(100, Math.max(progressPercent > 0 ? 3 : 0, progressPercent))}%` }}
+          />
+        </div>
       </div>
 
       {/* ========================================================
-          TASK 1: TWO-COLUMN NO-SCROLL LAYOUT FOR MANUAL RANKING
-          Left: The 4 Tiers (vertical).
-          Right: Fixed vertical sidebar for 'Unranked Products'.
+          TWO-COLUMN MANUAL RANK BOARD (15 PRODUCTS PER BATCH)
+          Left: The 4 Tiers (id="rank-board-capture" for clean image capture)
+          Right: Fixed vertical sidebar for ONLY 15 unranked products (Queue waiting)
           Mobile: Sticky bottom bar for unranked products.
          ======================================================== */}
       {mode === 'manual' && (
         <div className="relative pb-24 md:pb-16">
-          <div id="rank-board-capture" className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start p-3 sm:p-5 rounded-3xl bg-[#080E21]/80 border border-slate-800/80">
-            {/* LEFT COLUMN: THE 4 TIERS (8 cols on desktop) */}
-            <div className="md:col-span-8 flex flex-col gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+            {/* LEFT COLUMN: THE 4 TIERS (id="rank-board-capture" captures ONLY the 4 tiers + products) */}
+            <div
+              id="rank-board-capture"
+              className="md:col-span-8 flex flex-col gap-3 p-3 sm:p-5 rounded-3xl bg-[#080E21]/80 border border-slate-800/80"
+            >
               {/* Tier 1: Favorite */}
               <div
                 onDragOver={(e) => handleDragOver(e, 'favorite')}
@@ -645,11 +873,11 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                 <div className="flex items-center justify-between pb-3 border-b border-slate-700/40 mb-3 shrink-0">
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#D4AF37] animate-pulse" />
-                    <h3 className="text-xs font-bold uppercase tracking-wider">
-                      {language === 'ar' ? 'بانتظار التقييم' : 'Unranked Items'}
+                    <h3 className="text-xs font-bold uppercase tracking-wider font-arabic">
+                      {language === 'ar' ? 'بانتظار التقييم (١٥ بالدفعة)' : 'Unranked (15 in Batch)'}
                     </h3>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] font-mono font-bold">
-                      {unrankedProducts.length}
+                      {unrankedInCurrentBatch.length}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -674,13 +902,13 @@ export const RankBoard: React.FC<RankBoardProps> = ({
 
                 <p className="text-[11px] text-slate-400 mb-2 shrink-0">
                   {language === 'ar'
-                    ? 'اسحبي مباشرةً إلى أي خانة على اليسار بحرية، أو اضغطي للتقييم الفوري'
-                    : 'Drag & drop freely across to any tier on the left with zero page scroll.'}
+                    ? 'اسحبي مباشرةً إلى أي خانة على اليسار بحرية (١٥ منتجاً بالدفعة، والباقي في قائمة الانتظار)'
+                    : 'Drag & drop to any tier on the left. 15 products per batch, remaining in queue.'}
                 </p>
 
-                {/* Vertical Scrollable Unranked Thumbnails List */}
+                {/* Vertical Scrollable Unranked Thumbnails List (Max 15) */}
                 <div className="overflow-y-auto space-y-2 pr-1 flex-1">
-                  {unrankedProducts.map((p) => {
+                  {unrankedInCurrentBatch.map((p) => {
                     const isBeingDragged = draggedProductId === p.id;
                     return (
                       <div
@@ -720,7 +948,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              onUpdateRank(p.id, 'favorite');
+                              handleUpdateRankWithSession(p.id, 'favorite');
                             }}
                             className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/30 text-rose-500"
                             title="Move to Favorite"
@@ -730,7 +958,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              onUpdateRank(p.id, 'recommend');
+                              handleUpdateRankWithSession(p.id, 'recommend');
                             }}
                             className="p-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/30 text-sky-400"
                             title="Move to Recommend"
@@ -742,16 +970,43 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                     );
                   })}
 
-                  {unrankedProducts.length === 0 && (
-                    <div className="py-8 text-center">
+                  {/* Queue Status / Batch Transition */}
+                  {unrankedInCurrentBatch.length === 0 && (
+                    <div className="py-8 px-3 text-center">
                       <CheckCircle2 className="w-8 h-8 text-[#D4AF37] mx-auto mb-2" />
-                      <p className="text-xs font-bold text-slate-300">All products ranked!</p>
-                      <button
-                        onClick={onOpenSourcesModal}
-                        className="mt-2 text-xs text-[#D4AF37] hover:underline"
-                      >
-                        + Add more products from Trends
-                      </button>
+                      <p className="text-xs font-bold text-slate-200 mb-1 font-arabic">
+                        {language === 'ar' ? 'أنهيتِ تقييم الـ 15 منتجاً الحالية!' : 'Current 15-product batch completed!'}
+                      </p>
+                      {remainingQueue.length > 0 ? (
+                        <button
+                          onClick={handleStartNewBatch}
+                          className="w-full mt-3 py-2 px-3 rounded-xl border border-[#D4AF37]/50 bg-[#D4AF37]/15 hover:bg-[#D4AF37]/30 text-[#D4AF37] text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer font-arabic shadow-sm"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>
+                            {language === 'ar'
+                              ? `بدء الدفعة التالية (${Math.min(BATCH_SIZE, remainingQueue.length)} من ${remainingQueue.length} بالانتظار)`
+                              : `Start Next Batch (${Math.min(BATCH_SIZE, remainingQueue.length)} of ${remainingQueue.length} queued)`}
+                          </span>
+                        </button>
+                      ) : (
+                        <p className="text-[11px] text-slate-400 mt-1 font-arabic">
+                          {language === 'ar'
+                            ? 'لقد قمتِ بتقييم جميع المنتجات المتاحة! تفقد اللوحة لاحقاً لمتابعة أحدث الصيحات.'
+                            : 'You have ranked all available products! Check back later for new trends.'}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Queue Indicator Banner */}
+                  {remainingQueue.length > 0 && unrankedInCurrentBatch.length > 0 && (
+                    <div className="mt-2.5 p-2 rounded-xl bg-slate-800/40 border border-slate-700/50 text-[10px] text-slate-400 text-center font-mono">
+                      <span>
+                        {language === 'ar' ? 'في قائمة الانتظار:' : 'Waiting in Queue:'}{' '}
+                        <span className="text-[#D4AF37] font-bold">{remainingQueue.length}</span>{' '}
+                        {language === 'ar' ? 'منتج للدفعة القادمة' : 'products for next batch'}
+                      </span>
                     </div>
                   )}
                 </div>
@@ -759,7 +1014,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             </div>
           </div>
 
-          {/* MOBILE: STICKY BOTTOM BAR FOR UNRANKED PRODUCTS */}
+          {/* MOBILE: STICKY BOTTOM BAR FOR UNRANKED PRODUCTS (Capped at 15 per session) */}
           <div
             onDragOver={(e) => handleDragOver(e, 'unranked')}
             onDragLeave={(e) => handleDragLeave(e, 'unranked')}
@@ -773,16 +1028,23 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             }`}
           >
             <div className="flex items-center justify-between mb-1.5 px-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1 font-arabic">
                 <GripVertical className="w-3 h-3 text-[#D4AF37]" />
-                {language === 'ar' ? 'اسحبي لترتيب الخانات' : 'Drag cards to tiers above'}
+                {language === 'ar' ? 'اسحبي لترتيب الخانات' : 'Drag cards to tiers'}
               </span>
-              <span className="text-[10px] text-[#D4AF37] font-bold font-mono">
-                {unrankedProducts.length} left
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-[#D4AF37] font-bold font-mono">
+                  {unrankedInCurrentBatch.length} left
+                </span>
+                {remainingQueue.length > 0 && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-800 text-slate-300 font-mono">
+                    +{remainingQueue.length} {language === 'ar' ? 'في الانتظار' : 'in queue'}
+                  </span>
+                )}
+              </div>
             </div>
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              {unrankedProducts.map((p) => (
+              {unrankedInCurrentBatch.map((p) => (
                 <div
                   key={p.id}
                   draggable
@@ -807,7 +1069,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      onUpdateRank(p.id, 'favorite');
+                      handleUpdateRankWithSession(p.id, 'favorite');
                     }}
                     className="p-1 text-rose-500"
                   >
@@ -838,10 +1100,10 @@ export const RankBoard: React.FC<RankBoardProps> = ({
         </div>
       )}
 
-      {/* MODE 2: QUICK SWIPE - MATCHING 6_d35dd700.png EXACTLY */}
+      {/* MODE 2: QUICK SWIPE - MATCHING 6_d35dd700.png WITH 15-PRODUCT SESSION LIMIT */}
       {mode === 'swipe' && (
         <div className="flex flex-col items-center justify-center min-h-[calc(100vh-220px)] px-2 sm:px-4 py-2 select-none relative">
-          {/* Top Segmented Progress Bar (Matching 6_d35dd700.png) */}
+          {/* Top Segmented Progress Bar (Resets after every 15 products) */}
           <div className="w-full max-w-[340px] sm:max-w-[440px] flex items-center justify-between mb-4 sm:mb-6 px-3">
             <div className="flex items-center gap-2 flex-1 mr-4">
               {/* Segmented gold pill indicator on left */}
@@ -851,135 +1113,194 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                 <div
                   className="h-full bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] transition-all duration-300 rounded-full"
                   style={{
-                    width: `${Math.min(100, Math.max(8, (((currentSwipeIndex % Math.max(1, products.length)) + 1) / products.length) * 100))}%`,
+                    width: `${Math.min(100, Math.max(5, progressPercent))}%`,
                   }}
                 />
               </div>
             </div>
-            {/* Number counter like 5/20 */}
+            {/* Number counter like 5/15 */}
             <span className="text-xs font-mono font-bold text-slate-300 tracking-wider shrink-0">
-              {(currentSwipeIndex % Math.max(1, products.length)) + 1}/{products.length}
+              {rankedCountInBatch}/{batchTotal}
             </span>
           </div>
 
-          {/* Central Horizontal Arena: Left Wing (Skip) | Card Frame | Right Wing (Favorite) */}
-          <div className="relative flex items-center justify-center my-auto w-full max-w-xl">
-            {/* LEFT WING: SKIP (Matching 6_d35dd700.png: Red glowing arc + arrow '<' + circle 'X' + 'Skip' text) */}
-            <div className="absolute left-0 sm:left-4 md:left-8 top-1/2 -translate-y-1/2 z-20 flex items-center gap-1.5 sm:gap-2">
-              <div className="relative flex flex-col items-center">
-                {/* Red Circular Glow Arc / Aura */}
-                <div className="absolute -inset-2.5 sm:-inset-3.5 rounded-full border border-red-500/30 bg-gradient-to-r from-red-600/15 to-transparent pointer-events-none" />
-                <button
-                  onClick={() => handleSwipeAction('skip')}
-                  className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full border border-red-500/70 bg-[#1A0A10]/90 hover:bg-red-950 text-rose-400 flex items-center justify-center shadow-xl shadow-red-950/60 transition-all hover:scale-110 active:scale-95 cursor-pointer"
-                  title="Skip"
-                >
-                  <X className="w-5 h-5 stroke-[2.5]" />
-                </button>
-                <span className="text-[11px] font-bold text-rose-300 font-arabic mt-1.5 tracking-wide">
-                  {language === 'ar' ? 'تخطي' : 'Skip'}
-                </span>
+          {/* If Batch is completed (15 products ranked in this batch), show Batch Complete Screen */}
+          {unrankedInCurrentBatch.length === 0 && currentBatchIds.length > 0 ? (
+            <div className="w-full max-w-md mx-auto p-6 sm:p-8 rounded-3xl border border-[#D4AF37]/50 bg-[#0B132B]/95 text-center shadow-2xl animate-in zoom-in-95 duration-300">
+              <div className="w-16 h-16 rounded-full bg-[#D4AF37]/20 border-2 border-[#D4AF37] flex items-center justify-center mx-auto mb-4 text-[#D4AF37]">
+                <Sparkles className="w-8 h-8 animate-pulse" />
               </div>
+              <span className="text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/40 mb-3 inline-block font-arabic">
+                {language === 'ar' ? 'اكتملت الدفعة (١٥/١٥)' : 'Batch Complete (15/15)'}
+              </span>
+              <h3 className="text-lg sm:text-xl font-bold font-serif-brand text-white mb-2">
+                Awesome! You ranked 15 products.
+              </h3>
+              <p className="text-xs text-slate-300 mb-6 leading-relaxed font-arabic">
+                {language === 'ar'
+                  ? 'رائع! لقد قيّمتِ 15 منتجاً بنجاح. شاركي لوحتكِ كصورة مميزة أو ابدئي دفعة جديدة من قائمة الانتظار.'
+                  : 'Awesome! You ranked 15 products. Share your ranking or start a new batch from the queue.'}
+              </p>
 
-              {/* Directional arrow '<' pointing toward skip */}
-              <ChevronLeft className="w-5 h-5 text-[#D4AF37]/80 hidden xs:block" />
-            </div>
-
-            {/* RIGHT WING: FAVORITE (Matching 6_d35dd700.png: arrow '>' + Gold glowing arc + circle heart + 'Favorite' text) */}
-            <div className="absolute right-0 sm:right-4 md:right-8 top-1/2 -translate-y-1/2 z-20 flex items-center gap-1.5 sm:gap-2">
-              {/* Directional arrow '>' pointing toward favorite */}
-              <ChevronRight className="w-5 h-5 text-[#D4AF37]/80 hidden xs:block" />
-
-              <div className="relative flex flex-col items-center">
-                {/* Gold Circular Glow Arc / Aura */}
-                <div className="absolute -inset-2.5 sm:-inset-3.5 rounded-full border border-amber-500/30 bg-gradient-to-l from-amber-500/15 to-transparent pointer-events-none" />
+              <div className="flex flex-col gap-2.5">
                 <button
-                  onClick={() => handleSwipeAction('favorite')}
-                  className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-[#D4AF37] bg-[#1A1408]/90 hover:bg-amber-950 text-[#D4AF37] flex items-center justify-center shadow-xl shadow-amber-950/60 transition-all hover:scale-110 active:scale-95 cursor-pointer"
-                  title="Favorite"
+                  onClick={() => {
+                    onOpenShareModal();
+                  }}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs sm:text-sm shadow-xl hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic flex items-center justify-center gap-2"
                 >
-                  <Heart className="w-5 h-5 text-[#D4AF37] stroke-[2]" />
+                  <Share2 className="w-4 h-4 fill-slate-950 text-slate-950" />
+                  <span>{language === 'ar' ? 'مشاركة تقييمي (Share My Ranking)' : 'Share My Ranking'}</span>
                 </button>
-                <span className="text-[11px] font-bold text-[#D4AF37] font-arabic mt-1.5 tracking-wide">
-                  {language === 'ar' ? 'مفضل' : 'Favorite'}
-                </span>
-              </div>
-            </div>
 
-            {/* CENTER CARD (Matching 6_d35dd700.png compact cohesive card with centered text and 8-12px gap) */}
-            <div className="relative w-[240px] xs:w-[255px] sm:w-[270px] h-[330px] sm:h-[345px] flex items-center justify-center mx-auto">
-              {/* TOP: RECOMMEND PILL (Matching 6_d35dd700.png) */}
-              <div className="absolute -top-6 left-1/2 -translate-x-1/2 z-20">
-                <button
-                  onClick={() => handleSwipeAction('recommend')}
-                  className="px-5 py-1.5 rounded-2xl bg-[#142344]/95 hover:bg-[#1a2d56] border border-slate-600/70 text-slate-200 text-xs font-semibold shadow-xl flex flex-col items-center justify-center cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
-                >
-                  <ArrowUp className="w-3.5 h-3.5 text-slate-300 mb-0.5" />
-                  <span>{language === 'ar' ? 'أوصي به' : 'Recommend'}</span>
-                </button>
-              </div>
-
-              {/* BOTTOM: MAYBE PILL (Matching 6_d35dd700.png) */}
-              <div className="absolute -bottom-5 left-1/2 -translate-x-1/2 z-20">
-                <button
-                  onClick={() => handleSwipeAction('maybe')}
-                  className="px-5 py-1.5 rounded-full bg-[#142344]/95 hover:bg-[#1a2d56] border border-slate-600/70 text-slate-200 text-xs font-semibold shadow-xl flex items-center gap-2 cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
-                >
-                  <Circle className="w-3.5 h-3.5 text-slate-300" />
-                  <span>{language === 'ar' ? 'ممكن' : 'Maybe'}</span>
-                </button>
-              </div>
-
-              {/* Translucent Glass Outer Container */}
-              <div className="w-full h-full rounded-[24px] border border-slate-700/60 bg-[#0B132B]/80 backdrop-blur-md shadow-2xl p-2 sm:p-2.5 flex flex-col justify-center">
-                {currentProduct ? (
-                  <div
-                    onClick={() => onOpenProductDetail(currentProduct)}
-                    className="w-full h-full rounded-2xl border border-[#D4AF37]/50 bg-[#070D1E] overflow-hidden flex flex-col items-center justify-center p-2 sm:p-2.5 cursor-pointer group transition-all"
+                {remainingQueue.length > 0 ? (
+                  <button
+                    onClick={handleStartNewBatch}
+                    className="w-full py-2.5 px-4 rounded-xl border border-slate-700 hover:border-[#D4AF37] text-slate-200 text-xs font-semibold hover:bg-white/5 transition-all cursor-pointer font-arabic flex items-center justify-center gap-2"
                   >
-                    {/* Cinematic Product Photo Area */}
-                    <div className="relative w-full h-[195px] sm:h-[210px] bg-gradient-to-b from-[#0e172e] via-[#091024] to-[#050917] rounded-xl overflow-hidden flex items-center justify-center p-2 mb-2">
-                      <img
-                        src={currentProduct.imageUrl}
-                        alt={currentProduct.name}
-                        className="w-full h-full object-contain filter brightness-95 group-hover:scale-105 transition-transform duration-500"
-                        referrerPolicy="no-referrer"
-                      />
-                      {/* Rating Badge on top right */}
-                      <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-slate-950/85 border border-[#D4AF37]/50 text-[#D4AF37] text-[11px] font-bold flex items-center gap-1 shadow-md">
-                        <span>★</span>
-                        <span className="font-mono tabular-nums">{currentProduct.rating.toFixed(1)}</span>
-                        <span className="text-[9px] text-slate-400">({currentProduct.reviewsCount})</span>
+                    <RefreshCw className="w-3.5 h-3.5 text-[#D4AF37]" />
+                    <span>{language === 'ar' ? 'بدء دفعة جديدة (15 منتج)' : 'Start New Batch (15 Products)'}</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleSaveToLibrary}
+                    className="w-full py-2.5 px-4 rounded-xl border border-slate-700 hover:border-[#D4AF37] text-slate-200 text-xs font-semibold hover:bg-white/5 transition-all cursor-pointer font-arabic flex items-center justify-center gap-2"
+                  >
+                    <Bookmark className="w-4 h-4 text-[#D4AF37]" />
+                    <span>{language === 'ar' ? 'حفظ في مكتبتي' : 'Save to Library'}</span>
+                  </button>
+                )}
+
+                <button
+                  onClick={onNavigateToLibrary}
+                  className="w-full py-2 px-4 text-xs text-slate-400 hover:text-white transition-colors cursor-pointer font-arabic"
+                >
+                  {language === 'ar' ? 'الانتقال إلى مكتبتي' : 'Go to Library'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* Central Horizontal Arena: Left Wing (Skip) | Card Frame | Right Wing (Favorite) */
+            <div className="relative flex items-center justify-center my-auto w-full max-w-xl">
+              {/* LEFT WING: SKIP (Matching 6_d35dd700.png: Red glowing arc + arrow '<' + circle 'X' + 'Skip' text) */}
+              <div className="absolute left-0 sm:left-4 md:left-8 top-1/2 -translate-y-1/2 z-20 flex items-center gap-1.5 sm:gap-2">
+                <div className="relative flex flex-col items-center">
+                  {/* Red Circular Glow Arc / Aura */}
+                  <div className="absolute -inset-2.5 sm:-inset-3.5 rounded-full border border-red-500/30 bg-gradient-to-r from-red-600/15 to-transparent pointer-events-none" />
+                  <button
+                    onClick={() => handleSwipeAction('skip')}
+                    className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full border border-red-500/70 bg-[#1A0A10]/90 hover:bg-red-950 text-rose-400 flex items-center justify-center shadow-xl shadow-red-950/60 transition-all hover:scale-110 active:scale-95 cursor-pointer"
+                    title="Skip"
+                  >
+                    <X className="w-5 h-5 stroke-[2.5]" />
+                  </button>
+                  <span className="text-[11px] font-bold text-rose-300 font-arabic mt-1.5 tracking-wide">
+                    {language === 'ar' ? 'تخطي' : 'Skip'}
+                  </span>
+                </div>
+
+                {/* Directional arrow '<' pointing toward skip */}
+                <ChevronLeft className="w-5 h-5 text-[#D4AF37]/80 hidden xs:block" />
+              </div>
+
+              {/* RIGHT WING: FAVORITE (Matching 6_d35dd700.png: arrow '>' + Gold glowing arc + circle heart + 'Favorite' text) */}
+              <div className="absolute right-0 sm:right-4 md:right-8 top-1/2 -translate-y-1/2 z-20 flex items-center gap-1.5 sm:gap-2">
+                {/* Directional arrow '>' pointing toward favorite */}
+                <ChevronRight className="w-5 h-5 text-[#D4AF37]/80 hidden xs:block" />
+
+                <div className="relative flex flex-col items-center">
+                  {/* Gold Circular Glow Arc / Aura */}
+                  <div className="absolute -inset-2.5 sm:-inset-3.5 rounded-full border border-amber-500/30 bg-gradient-to-l from-amber-500/15 to-transparent pointer-events-none" />
+                  <button
+                    onClick={() => handleSwipeAction('favorite')}
+                    className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-[#D4AF37] bg-[#1A1408]/90 hover:bg-amber-950 text-[#D4AF37] flex items-center justify-center shadow-xl shadow-amber-950/60 transition-all hover:scale-110 active:scale-95 cursor-pointer"
+                    title="Favorite"
+                  >
+                    <Heart className="w-5 h-5 text-[#D4AF37] stroke-[2]" />
+                  </button>
+                  <span className="text-[11px] font-bold text-[#D4AF37] font-arabic mt-1.5 tracking-wide">
+                    {language === 'ar' ? 'مفضل' : 'Favorite'}
+                  </span>
+                </div>
+              </div>
+
+              {/* CENTER CARD (Matching 6_d35dd700.png compact cohesive card with centered text and 8-12px gap) */}
+              <div className="relative w-[240px] xs:w-[255px] sm:w-[270px] h-[330px] sm:h-[345px] flex items-center justify-center mx-auto">
+                {/* TOP: RECOMMEND PILL (Matching 6_d35dd700.png) */}
+                <div className="absolute -top-6 left-1/2 -translate-x-1/2 z-20">
+                  <button
+                    onClick={() => handleSwipeAction('recommend')}
+                    className="px-5 py-1.5 rounded-2xl bg-[#142344]/95 hover:bg-[#1a2d56] border border-slate-600/70 text-slate-200 text-xs font-semibold shadow-xl flex flex-col items-center justify-center cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5 text-slate-300 mb-0.5" />
+                    <span>{language === 'ar' ? 'أوصي به' : 'Recommend'}</span>
+                  </button>
+                </div>
+
+                {/* BOTTOM: MAYBE PILL (Matching 6_d35dd700.png) */}
+                <div className="absolute -bottom-5 left-1/2 -translate-x-1/2 z-20">
+                  <button
+                    onClick={() => handleSwipeAction('maybe')}
+                    className="px-5 py-1.5 rounded-full bg-[#142344]/95 hover:bg-[#1a2d56] border border-slate-600/70 text-slate-200 text-xs font-semibold shadow-xl flex items-center gap-2 cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
+                  >
+                    <Circle className="w-3.5 h-3.5 text-slate-300" />
+                    <span>{language === 'ar' ? 'ممكن' : 'Maybe'}</span>
+                  </button>
+                </div>
+
+                {/* Translucent Glass Outer Container */}
+                <div className="w-full h-full rounded-[24px] border border-slate-700/60 bg-[#0B132B]/80 backdrop-blur-md shadow-2xl p-2 sm:p-2.5 flex flex-col justify-center">
+                  {currentProduct ? (
+                    <div
+                      onClick={() => onOpenProductDetail(currentProduct)}
+                      className="w-full h-full rounded-2xl border border-[#D4AF37]/50 bg-[#070D1E] overflow-hidden flex flex-col items-center justify-center p-2 sm:p-2.5 cursor-pointer group transition-all"
+                    >
+                      {/* Cinematic Product Photo Area */}
+                      <div className="relative w-full h-[195px] sm:h-[210px] bg-gradient-to-b from-[#0e172e] via-[#091024] to-[#050917] rounded-xl overflow-hidden flex items-center justify-center p-2 mb-2">
+                        <img
+                          src={currentProduct.imageUrl}
+                          alt={currentProduct.name}
+                          className="w-full h-full object-contain filter brightness-95 group-hover:scale-105 transition-transform duration-500"
+                          referrerPolicy="no-referrer"
+                        />
+                        {/* Rating Badge on top right */}
+                        <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-slate-950/85 border border-[#D4AF37]/50 text-[#D4AF37] text-[11px] font-bold flex items-center gap-1 shadow-md">
+                          <span>★</span>
+                          <span className="font-mono tabular-nums">{currentProduct.rating.toFixed(1)}</span>
+                          <span className="text-[9px] text-slate-400">({currentProduct.reviewsCount})</span>
+                        </div>
+                      </div>
+
+                      {/* Lower Info Text Area */}
+                      <div className="w-full text-center px-1 flex flex-col items-center justify-center space-y-0.5 leading-snug">
+                        <h4 className="text-xs sm:text-sm font-bold text-white tracking-wide truncate max-w-full">
+                          {currentProduct.brand}
+                        </h4>
+                        <p className="text-xs text-slate-200 truncate max-w-full font-medium font-arabic">
+                          {language === 'ar' && currentProduct.nameAr ? currentProduct.nameAr : currentProduct.name}
+                        </p>
+                        <p className="text-[10px] text-slate-400 truncate max-w-full">
+                          {currentProduct.category} · {currentProduct.priceEgp} EGP
+                        </p>
                       </div>
                     </div>
-
-                    {/* Lower Info Text Area: Cohesive, tightly connected with 8px-12px gap directly under the image, centered */}
-                    <div className="w-full text-center px-1 flex flex-col items-center justify-center space-y-0.5 leading-snug">
-                      <h4 className="text-xs sm:text-sm font-bold text-white tracking-wide truncate max-w-full">
-                        {currentProduct.brand}
+                  ) : (
+                    <div className="w-full h-full rounded-2xl border border-slate-800 bg-[#070D1E] flex flex-col items-center justify-center p-4 text-center">
+                      <CheckCircle2 className="w-9 h-9 text-[#D4AF37] mb-2" />
+                      <h4 className="text-sm font-bold text-white mb-1 font-arabic">
+                        {language === 'ar'
+                          ? 'لقد قمتِ بتقييم جميع المنتجات المتاحة!'
+                          : 'You have ranked all available products!'}
                       </h4>
-                      <p className="text-xs text-slate-200 truncate max-w-full font-medium font-arabic">
-                        {language === 'ar' && currentProduct.nameAr ? currentProduct.nameAr : currentProduct.name}
-                      </p>
-                      <p className="text-[10px] text-slate-400 truncate max-w-full">
-                        {currentProduct.category} · {currentProduct.priceEgp} EGP
+                      <p className="text-xs text-slate-400 mb-2 font-arabic">
+                        {language === 'ar' ? 'احفظي اللوحة في مكتبتك أو اضغطي تقييم المزيد' : 'Save your board to library or rank more.'}
                       </p>
                     </div>
-                  </div>
-                ) : (
-                  <div className="w-full h-full rounded-2xl border border-slate-800 bg-[#070D1E] flex flex-col items-center justify-center p-4 text-center">
-                    <CheckCircle2 className="w-9 h-9 text-[#D4AF37] mb-2" />
-                    <h4 className="text-sm font-bold text-white mb-1">
-                      {language === 'ar' ? 'تم تقييم جميع المنتجات!' : 'All products ranked!'}
-                    </h4>
-                    <p className="text-xs text-slate-400 mb-2 font-arabic">
-                      {language === 'ar' ? 'احفظي اللوحة في مكتبتك' : 'Save your board to library.'}
-                    </p>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* Bottom Undo / Save Controls */}
           <div className="mt-8 flex items-center gap-3">
@@ -1009,7 +1330,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
         </div>
       )}
 
-      {/* SUCCESS MODAL (Saved to Library) */}
+      {/* SUCCESS MODAL (Saved to Library with 'Rank More Products' Option) */}
       {isSuccessModalOpen && (
         <div
           onClick={() => setIsSuccessModalOpen(false)}
@@ -1035,36 +1356,138 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             <h3 className="text-lg font-bold mb-1 font-arabic">
               {language === 'ar' ? 'تم الحفظ في مكتبتكِ بنجاح!' : 'Successfully Saved to Library!'}
             </h3>
-            <p className="text-xs text-slate-400 mb-6">
+            <p className="text-xs text-slate-400 mb-4 font-arabic">
               {language === 'ar'
-                ? 'تم تحديث لوحة ذوق الخاصة بكِ ويمكنك مشاركتها الآن'
+                ? 'تم تحديث لوحة ذوق الخاصة بكِ ويمكنك متابعة تقييم منتجات جديدة أو مشاركتها الآن'
                 : 'Your personalized skincare rank board has been updated.'}
             </p>
 
+            {/* Empty State Banner if all available products have been ranked */}
+            {allProductsRankedEmptyState && (
+              <div className="p-3 mb-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs text-center font-arabic animate-in fade-in">
+                <p className="font-semibold mb-0.5">
+                  {language === 'ar'
+                    ? 'لقد قمتِ بتقييم جميع المنتجات المتاحة! تفقد اللوحة لاحقاً لمتابعة أحدث الصيحات.'
+                    : 'You have ranked all available products! Check back later for new trends.'}
+                </p>
+              </div>
+            )}
+
             <div className="flex flex-col gap-2.5">
+              {/* 1. Rank More Products Button */}
+              <button
+                onClick={handleRankMoreProducts}
+                disabled={isFetchingMore}
+                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs shadow-md hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic disabled:opacity-50"
+              >
+                {isFetchingMore ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
+                    <span>{language === 'ar' ? 'جاري جلب منتجات جديدة...' : 'Fetching new products...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="w-4 h-4 text-slate-950" />
+                    <span>{language === 'ar' ? 'تقييم المزيد من المنتجات (١٥ منتج)' : 'Rank More Products (15 Items)'}</span>
+                  </>
+                )}
+              </button>
+
+              {/* 2. Share on Social Media */}
               <button
                 onClick={() => {
                   setIsSuccessModalOpen(false);
                   onOpenShareModal();
                 }}
-                className={`w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                   isDark
-                    ? 'bg-[#10192d] border-[#D4AF37]/50 text-[#F5F5F0]'
-                    : 'bg-[#F5F5F0] border-[#E5E5DF] text-[#0A1128]'
+                    ? 'bg-[#10192d] border-[#D4AF37]/50 text-[#F5F5F0] hover:bg-[#152342]'
+                    : 'bg-[#F5F5F0] border-[#E5E5DF] text-[#0A1128] hover:bg-white'
                 }`}
               >
                 <Share2 className="w-4 h-4 text-[#D4AF37]" />
                 <span>{language === 'ar' ? 'مشاركة عبر وسائل التواصل' : 'Share on Social Media'}</span>
               </button>
 
+              {/* 3. Go to Library */}
               <button
                 onClick={() => {
                   setIsSuccessModalOpen(false);
                   onNavigateToLibrary();
                 }}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs shadow-md hover:brightness-105 transition-all cursor-pointer font-arabic"
+                className={`w-full py-2.5 px-4 rounded-xl border border-slate-700/80 text-xs font-semibold hover:border-slate-500 transition-colors cursor-pointer font-arabic ${
+                  isDark ? 'text-slate-300' : 'text-slate-700'
+                }`}
               >
                 {language === 'ar' ? 'الانتقال إلى مكتبتي' : 'Go to Library'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. BATCH COMPLETION SUCCESS MODAL (Automatic trigger upon completing 15/15 products) */}
+      {isBatchCompleteModalOpen && (
+        <div
+          onClick={() => setIsBatchCompleteModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`relative w-full max-w-sm rounded-3xl border shadow-2xl p-6 text-center ${
+              isDark ? 'bg-[#0E162E] border-[#D4AF37]/50 text-[#F5F5F0]' : 'bg-white border-[#E5E5DF] text-[#0A1128]'
+            }`}
+          >
+            <button
+              onClick={() => setIsBatchCompleteModalOpen(false)}
+              className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/50 transition-colors cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-[#D4AF37]/25 to-amber-500/20 border-2 border-[#D4AF37] flex items-center justify-center mx-auto mb-4 text-[#D4AF37] shadow-[0_0_24px_rgba(212,175,55,0.35)]">
+              <Sparkles className="w-8 h-8 animate-pulse text-[#D4AF37]" />
+            </div>
+
+            <h3 className="text-lg sm:text-xl font-bold font-serif-brand mb-1 text-white">
+              Awesome! You ranked 15 products.
+            </h3>
+            <p className="text-xs sm:text-sm font-semibold text-[#D4AF37] mb-2 font-arabic">
+              {language === 'ar' ? 'رائع! لقد قيّمتِ 15 منتجاً.' : 'Batch Complete • 15 / 15 Ranked'}
+            </p>
+
+            <p className="text-xs text-slate-300 mb-5 leading-relaxed font-arabic">
+              {language === 'ar'
+                ? 'لقد أنهيتِ هذه الدفعة بنجاح! شاركي لوحتكِ المرتبة كصورة عالية الدقة أو ابدئي دفعة جديدة من 15 منتجاً من قائمة الانتظار.'
+                : 'All 15 products have been categorized into your tiers. Share your ranking or start a new batch from the queue.'}
+            </p>
+
+            {/* Modal Buttons */}
+            <div className="flex flex-col gap-3">
+              {/* Gold Button: 'Share My Ranking' (Captures ONLY the Rank Board content: 4 tiers + products inside) */}
+              <button
+                onClick={() => {
+                  setIsBatchCompleteModalOpen(false);
+                  onOpenShareModal();
+                }}
+                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#C79448] text-slate-950 font-extrabold text-xs sm:text-sm shadow-xl shadow-[#D4AF37]/30 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic"
+              >
+                <Share2 className="w-4 h-4 fill-slate-950 text-slate-950" />
+                <span>{language === 'ar' ? 'مشاركة تقييمي (Share My Ranking)' : 'Share My Ranking'}</span>
+              </button>
+
+              {/* Secondary Button: 'Start New Batch' (Loads next 15 from Queue, resets progress bar to 0/15) */}
+              <button
+                onClick={handleStartNewBatch}
+                className={`w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border text-xs sm:text-sm font-bold transition-all cursor-pointer font-arabic ${
+                  isDark
+                    ? 'bg-[#152342] hover:bg-[#1a2d56] border-slate-700 text-slate-100 hover:border-[#D4AF37]'
+                    : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+                }`}
+              >
+                <RefreshCw className="w-4 h-4 text-[#D4AF37]" />
+                <span>{language === 'ar' ? 'بدء دفعة جديدة (Start New Batch)' : 'Start New Batch'}</span>
               </button>
             </div>
           </div>

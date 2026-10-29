@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Sparkles, ArrowRight, Dna, Share2 } from 'lucide-react';
+import { Sparkles, ArrowRight, Dna, Share2, ArrowUpDown } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus, FilterState, UserProfile } from './types';
 import { INITIAL_PRODUCTS, INITIAL_USER_RANKS } from './data/products';
@@ -30,7 +30,7 @@ import { AdminDashboard } from './admin/AdminDashboard';
 import { AdminLogin } from './admin/AdminLogin';
 import { zawqStore, CustomShelf } from './services/store';
 import { Toast } from './components/Toast';
-import { subscribeToProductsFromFirestore, testFirestoreConnection } from './services/firebase';
+import { fetchProductsFromFirestore, subscribeToProductsFromFirestore, testFirestoreConnection } from './services/firebase';
 import { CommunityFeed } from './components/CommunityFeed';
 import { CompareModal } from './components/CompareModal';
 import { CompareFloatingBar } from './components/CompareFloatingBar';
@@ -275,10 +275,33 @@ export default function App() {
     if (filters.priceRange === '200-500' && (p.priceEgp < 200 || p.priceEgp > 500)) return false;
     if (filters.priceRange === '500-1000' && (p.priceEgp < 500 || p.priceEgp > 1000)) return false;
     if (filters.priceRange === '1000-2000' && (p.priceEgp < 1000 || p.priceEgp > 2000)) return false;
-    if (filters.priceRange === 'above-2000' && p.priceEgp <= 2000) return false;
-
     return true;
   });
+
+  // Top Picks Sorting
+  const [topPicksSort, setTopPicksSort] = useState<'featured' | 'price-asc' | 'price-desc' | 'brand' | 'rating'>('featured');
+
+  const sortedTopPicks = [...filteredProducts].sort((a, b) => {
+    if (topPicksSort === 'price-asc') return a.priceEgp - b.priceEgp;
+    if (topPicksSort === 'price-desc') return b.priceEgp - a.priceEgp;
+    if (topPicksSort === 'brand') return a.brand.localeCompare(b.brand);
+    if (topPicksSort === 'rating') return b.rating - a.rating;
+    return 0;
+  });
+
+  const handleRefreshProducts = async (): Promise<Product[]> => {
+    try {
+      const fresh = await fetchProductsFromFirestore();
+      if (fresh && fresh.length > 0) {
+        zawqStore.syncProducts(fresh);
+        setProducts(zawqStore.getProducts());
+        return zawqStore.getProducts();
+      }
+    } catch (e) {
+      console.warn('Error fetching fresh products from Firestore:', e);
+    }
+    return zawqStore.getProducts();
+  };
 
   const handleUpdateRank = (productId: string, status: ProductStatus) => {
     setUserRanks((prev) => ({
@@ -587,7 +610,39 @@ export default function App() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  {/* Top Picks Sorting Dropdown */}
+                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-700/80 bg-[#0F172A]/80 shadow-xs">
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#D4AF37]" />
+                    <label htmlFor="top-picks-sort-select" className="text-[11px] text-slate-400 font-medium font-arabic">
+                      {language === 'ar' ? 'الترتيب:' : 'Sort:'}
+                    </label>
+                    <select
+                      id="top-picks-sort-select"
+                      value={topPicksSort}
+                      onChange={(e) => setTopPicksSort(e.target.value as any)}
+                      className={`text-xs py-1 px-2 rounded-lg bg-transparent border-0 font-medium cursor-pointer outline-none focus:ring-1 focus:ring-[#D4AF37] ${
+                        isDark ? 'text-slate-200' : 'text-[#0A1128]'
+                      }`}
+                    >
+                      <option value="featured" className="bg-[#0B132B] text-white">
+                        {language === 'ar' ? 'المميزة (الافتراضي)' : 'Featured'}
+                      </option>
+                      <option value="price-asc" className="bg-[#0B132B] text-white">
+                        {language === 'ar' ? 'السعر: من الأقل للأعلى' : 'Price: Low to High'}
+                      </option>
+                      <option value="price-desc" className="bg-[#0B132B] text-white">
+                        {language === 'ar' ? 'السعر: من الأعلى للأقل' : 'Price: High to Low'}
+                      </option>
+                      <option value="brand" className="bg-[#0B132B] text-white">
+                        {language === 'ar' ? 'الماركة: أ - ي' : 'Brand: A-Z'}
+                      </option>
+                      <option value="rating" className="bg-[#0B132B] text-white">
+                        {language === 'ar' ? 'التقييم: الأعلى أولاً' : 'Rating: Highest first'}
+                      </option>
+                    </select>
+                  </div>
+
                   <button
                     onClick={() =>
                       handleTriggerShare(
@@ -614,7 +669,7 @@ export default function App() {
 
               {/* Product Cards Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-                {filteredProducts.map((product) => (
+                {sortedTopPicks.map((product) => (
                   <ProductCard
                     key={product.id}
                     product={product}
@@ -645,6 +700,7 @@ export default function App() {
             products={products}
             userRanks={userRanks}
             onUpdateRank={handleUpdateRank}
+            onRefreshProducts={handleRefreshProducts}
             onOpenSourcesModal={() => setIsSourcesModalOpen(true)}
             onOpenProductDetail={(p) => setDetailProduct(p)}
             onNavigateToLibrary={() => setCurrentTab('library')}
