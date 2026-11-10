@@ -1,11 +1,12 @@
 import React from 'react';
-import { Home, Award, Users, Bell, User } from 'lucide-react';
+import { Home, Award, Bookmark, Users, Bell } from 'lucide-react';
 import { TabType } from './Header';
 
 interface MobileBottomNavProps {
   currentTab: TabType;
   onTabChange: (tab: TabType) => void;
   onOpenNotifications: () => void;
+  isNotificationsOpen?: boolean;
   unreadNotificationsCount?: number;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
@@ -15,6 +16,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   currentTab,
   onTabChange,
   onOpenNotifications,
+  isNotificationsOpen = false,
   unreadNotificationsCount = 3,
   language,
   theme,
@@ -32,92 +34,154 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       {/* 1. Home */}
       <button
         onClick={() => onTabChange('home')}
-        className={`flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${
+        className={`flex flex-col items-center gap-0.5 p-1 transition-all cursor-pointer relative ${
           currentTab === 'home'
             ? 'text-[#D4AF37]'
             : isDark
             ? 'text-slate-400 hover:text-slate-200'
             : 'text-slate-500 hover:text-[#0A1128]'
         }`}
+        aria-label={language === 'ar' ? 'الرئيسية' : 'Home'}
       >
-        <Home className="w-5 h-5" />
-        <span className="text-[9px] font-semibold font-arabic">
+        <Home
+          className={`w-5 h-5 transition-transform ${
+            currentTab === 'home' ? 'scale-110 stroke-[#D4AF37] fill-[#D4AF37]/20' : ''
+          }`}
+        />
+        <span
+          className={`text-[9px] font-arabic leading-tight ${
+            currentTab === 'home' ? 'font-bold' : 'font-medium'
+          }`}
+        >
           {language === 'ar' ? 'الرئيسية' : 'Home'}
         </span>
+        {currentTab === 'home' && (
+          <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] mt-0.5 animate-in zoom-in-75 duration-200" />
+        )}
       </button>
 
       {/* 2. Rank Board */}
       <button
         onClick={() => onTabChange('rank')}
-        className={`flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${
+        className={`flex flex-col items-center gap-0.5 p-1 transition-all cursor-pointer relative ${
           currentTab === 'rank'
             ? 'text-[#D4AF37]'
             : isDark
             ? 'text-slate-400 hover:text-slate-200'
             : 'text-slate-500 hover:text-[#0A1128]'
         }`}
+        aria-label={language === 'ar' ? 'التقييم' : 'Rank'}
       >
-        <Award className="w-5 h-5" />
-        <span className="text-[9px] font-semibold font-arabic">
+        <Award
+          className={`w-5 h-5 transition-transform ${
+            currentTab === 'rank' ? 'scale-110 stroke-[#D4AF37] fill-[#D4AF37]/20' : ''
+          }`}
+        />
+        <span
+          className={`text-[9px] font-arabic leading-tight ${
+            currentTab === 'rank' ? 'font-bold' : 'font-medium'
+          }`}
+        >
           {language === 'ar' ? 'التقييم' : 'Rank'}
         </span>
+        {currentTab === 'rank' && (
+          <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] mt-0.5 animate-in zoom-in-75 duration-200" />
+        )}
       </button>
 
-      {/* 3. Community / Social Feed */}
+      {/* 3. Library (مكتبتي) - Primary Tab in Mobile Bottom Navigation */}
+      <button
+        onClick={() => onTabChange('library')}
+        className={`flex flex-col items-center gap-0.5 p-1 transition-all cursor-pointer relative ${
+          currentTab === 'library'
+            ? 'text-[#D4AF37]'
+            : isDark
+            ? 'text-slate-400 hover:text-slate-200'
+            : 'text-slate-500 hover:text-[#0A1128]'
+        }`}
+        aria-label={language === 'ar' ? 'مكتبتي' : 'Library'}
+      >
+        <Bookmark
+          className={`w-5 h-5 transition-transform ${
+            currentTab === 'library' ? 'scale-110 stroke-[#D4AF37] fill-[#D4AF37]/20' : ''
+          }`}
+        />
+        <span
+          className={`text-[9px] font-arabic leading-tight ${
+            currentTab === 'library' ? 'font-bold' : 'font-medium'
+          }`}
+        >
+          {language === 'ar' ? 'مكتبتي' : 'Library'}
+        </span>
+        {currentTab === 'library' && (
+          <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] mt-0.5 animate-in zoom-in-75 duration-200" />
+        )}
+      </button>
+
+      {/* 4. Community / Social Feed */}
       <button
         onClick={() => onTabChange('community')}
-        className={`flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${
+        className={`flex flex-col items-center gap-0.5 p-1 transition-all cursor-pointer relative ${
           currentTab === 'community'
             ? 'text-[#D4AF37]'
             : isDark
             ? 'text-slate-400 hover:text-slate-200'
             : 'text-slate-500 hover:text-[#0A1128]'
         }`}
+        aria-label={language === 'ar' ? 'المجتمع' : 'Community'}
       >
-        <Users className="w-5 h-5" />
-        <span className="text-[9px] font-semibold font-arabic">
+        <Users
+          className={`w-5 h-5 transition-transform ${
+            currentTab === 'community' ? 'scale-110 stroke-[#D4AF37] fill-[#D4AF37]/20' : ''
+          }`}
+        />
+        <span
+          className={`text-[9px] font-arabic leading-tight ${
+            currentTab === 'community' ? 'font-bold' : 'font-medium'
+          }`}
+        >
           {language === 'ar' ? 'المجتمع' : 'Community'}
         </span>
+        {currentTab === 'community' && (
+          <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] mt-0.5 animate-in zoom-in-75 duration-200" />
+        )}
       </button>
 
-      {/* 4. Social Notifications (Dedicated to Comments, Likes, New Followers) */}
+      {/* 5. Social Notifications (Dedicated to Comments, Likes, New Followers) */}
       <button
         onClick={onOpenNotifications}
-        className={`relative flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${
-          isDark
+        className={`relative flex flex-col items-center gap-0.5 p-1 transition-all cursor-pointer ${
+          isNotificationsOpen
+            ? 'text-[#D4AF37]'
+            : isDark
             ? 'text-slate-400 hover:text-[#D4AF37]'
             : 'text-slate-500 hover:text-[#D4AF37]'
         }`}
         title="Social Notifications (Comments, Likes, Followers)"
+        aria-label={language === 'ar' ? 'الإشعارات' : 'Social'}
       >
         <div className="relative">
-          <Bell className="w-5 h-5" />
+          <Bell
+            className={`w-5 h-5 transition-transform ${
+              isNotificationsOpen ? 'scale-110 stroke-[#D4AF37] fill-[#D4AF37]/20' : ''
+            }`}
+          />
           {unreadNotificationsCount > 0 && (
             <span className="absolute -top-1 -right-1.5 min-w-[15px] h-[15px] px-0.5 bg-[#D4AF37] text-slate-950 text-[9px] font-black rounded-full flex items-center justify-center shadow-md animate-pulse">
               {unreadNotificationsCount}
             </span>
           )}
         </div>
-        <span className="text-[9px] font-semibold font-arabic">
+        <span
+          className={`text-[9px] font-arabic leading-tight ${
+            isNotificationsOpen ? 'font-bold' : 'font-medium'
+          }`}
+        >
           {language === 'ar' ? 'الإشعارات' : 'Social'}
         </span>
-      </button>
-
-      {/* 5. Profile */}
-      <button
-        onClick={() => onTabChange('profile')}
-        className={`flex flex-col items-center gap-0.5 p-1 transition-colors cursor-pointer ${
-          currentTab === 'profile'
-            ? 'text-[#D4AF37]'
-            : isDark
-            ? 'text-slate-400 hover:text-slate-200'
-            : 'text-slate-500 hover:text-[#0A1128]'
-        }`}
-      >
-        <User className="w-5 h-5" />
-        <span className="text-[9px] font-semibold font-arabic">
-          {language === 'ar' ? 'حسابي' : 'Profile'}
-        </span>
+        {isNotificationsOpen && (
+          <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] mt-0.5 animate-in zoom-in-75 duration-200" />
+        )}
       </button>
     </nav>
   );

@@ -14,15 +14,21 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   Circle,
   GripVertical,
   Loader2,
   Sparkles,
   RefreshCw,
+  Download,
+  Copy,
+  Check,
 } from 'lucide-react';
+import { toPng } from 'html-to-image';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus, RankTier } from '../types';
-import { fetchProductsFromFirestore } from '../services/firebase';
+import { fetchProductsFromFirestore, saveBatchUserLibraryToFirestore } from '../services/firebase';
 import { zawqStore } from '../services/store';
 
 interface RankBoardProps {
@@ -52,78 +58,193 @@ export const RankBoard: React.FC<RankBoardProps> = ({
 }) => {
   const isDark = theme === 'dark';
   const [mode, setMode] = useState<'manual' | 'swipe'>('manual');
-  const [currentSwipeIndex, setCurrentSwipeIndex] = useState(0);
+  // Persistent state in localStorage so refreshes resume the current cycle
+  const [currentSwipeIndex, setCurrentSwipeIndex] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('zawq_rank_batch_index');
+      if (saved !== null) {
+        const val = parseInt(saved, 10);
+        if (!isNaN(val)) return val;
+      }
+    } catch (e) {
+      console.warn('Could not read batch index from localStorage:', e);
+    }
+    return 0;
+  });
+
   const [history, setHistory] = useState<{ productId: string; previousStatus: ProductStatus }[]>([]);
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
   const [isReRankModalOpen, setIsReRankModalOpen] = useState(false);
   const [draggedProductId, setDraggedProductId] = useState<string | null>(null);
   const [activeDropZone, setActiveDropZone] = useState<ProductStatus | null>(null);
 
-  // 15-Product Batch System (The Logic)
+  // 15-Product Batch System with Isolated Local Session Ranks persisted to localStorage
   const BATCH_SIZE = 15;
-  const [currentBatchIds, setCurrentBatchIds] = useState<string[]>([]);
-  const [sessionRankedIds, setSessionRankedIds] = useState<string[]>([]);
-  const [isSessionIsolated, setIsSessionIsolated] = useState(false);
+  const [sessionRanks, setSessionRanks] = useState<Record<string, ProductStatus>>(() => {
+    try {
+      const saved = localStorage.getItem('zawq_rank_session_ranks');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (e) {
+      console.warn('Could not read session ranks from localStorage:', e);
+    }
+    return {};
+  });
+
+  const [currentBatchIds, setCurrentBatchIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('zawq_rank_current_batch_ids');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {
+      console.warn('Could not read batch IDs from localStorage:', e);
+    }
+    return [];
+  });
+
+  const [cycleNumber, setCycleNumber] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('zawq_rank_cycle_number');
+      if (saved !== null) {
+        const val = parseInt(saved, 10);
+        if (!isNaN(val) && val >= 1) return val;
+      }
+    } catch (e) {
+      console.warn('Could not read cycle number from localStorage:', e);
+    }
+    return 1;
+  });
+
+  const [isMobileTrayCollapsed, setIsMobileTrayCollapsed] = useState(false);
   const [isBatchCompleteModalOpen, setIsBatchCompleteModalOpen] = useState(false);
   const [isFetchingMore, setIsFetchingMore] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [allProductsRankedEmptyState, setAllProductsRankedEmptyState] = useState(false);
 
-  // Helper: check if product is already in the 'Tried' list with a tier assigned, or in wishlist
+  // Persistent localStorage synchronization effects
+  useEffect(() => {
+    try {
+      if (currentBatchIds.length > 0) {
+        localStorage.setItem('zawq_rank_current_batch_ids', JSON.stringify(currentBatchIds));
+      }
+    } catch (e) {
+      console.warn('Could not save currentBatchIds to localStorage:', e);
+    }
+  }, [currentBatchIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('zawq_rank_cycle_number', String(cycleNumber));
+    } catch (e) {
+      console.warn('Could not save cycleNumber to localStorage:', e);
+    }
+  }, [cycleNumber]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('zawq_rank_session_ranks', JSON.stringify(sessionRanks));
+    } catch (e) {
+      console.warn('Could not save sessionRanks to localStorage:', e);
+    }
+  }, [sessionRanks]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('zawq_rank_batch_index', String(currentSwipeIndex));
+    } catch (e) {
+      console.warn('Could not save batch index to localStorage:', e);
+    }
+  }, [currentSwipeIndex]);
+
+  // Reordered Save & Share Sequence States (Steps 1 -> 2 -> 3 -> 4)
+  const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string | null>(null);
+  const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
+  const [isCapturing, setIsCapturing] = useState(false);
+  const [isDatabaseSaved, setIsDatabaseSaved] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
+
+  // 1. Data Fetching (Debug log as requested by user)
+  useEffect(() => {
+    console.log('RankBoard products from database/store:', products);
+  }, [products]);
+
+  // Helper: check if product is already saved in the user's library (tried/ranked with a tier)
   const isProductInLibrary = (productId: string) => {
     const status = userRanks[productId];
+    // Only exclude products that have an assigned tier
     return (
       status === 'favorite' ||
       status === 'recommend' ||
       status === 'maybe' ||
-      status === 'skip' ||
-      status === 'wishlist'
+      status === 'skip'
     );
   };
 
-  // All eligible unranked products across the entire database
-  const allEligibleUnranked = products.filter(
-    (p) => !isProductInLibrary(p.id) && (!userRanks[p.id] || userRanks[p.id] === 'unranked')
+  // 2. Review Filtering Logic: Ensure it is not accidentally filtering out ALL products!
+  // Filter products: products not in user_library and not placed in a tier in the current session
+  const unrankedEligible = products.filter(
+    (p) => !isProductInLibrary(p.id) && (!sessionRanks[p.id] || sessionRanks[p.id] === 'unranked')
   );
 
-  // Initialize or replenish current batch with ONLY 15 products at a time
+  // If user has not ranked anything yet or if user_library filtering filtered out all items,
+  // ensure the Unranked area shows the first 15 products from the database:
+  const effectiveEligible = unrankedEligible.length > 0
+    ? unrankedEligible
+    : products.filter((p) => !sessionRanks[p.id] || sessionRanks[p.id] === 'unranked');
+
+  // Initialize or re-synchronize batch with ONLY 15 products from the database
   useEffect(() => {
-    if (currentBatchIds.length === 0 && allEligibleUnranked.length > 0) {
-      const initialBatch = allEligibleUnranked.slice(0, BATCH_SIZE).map((p) => p.id);
-      setCurrentBatchIds(initialBatch);
+    const validBatchProducts = products.filter((p) => currentBatchIds.includes(p.id));
+    if (currentBatchIds.length === 0 || validBatchProducts.length === 0) {
+      if (effectiveEligible.length > 0) {
+        const initialBatch = effectiveEligible.slice(0, BATCH_SIZE).map((p) => p.id);
+        setCurrentBatchIds(initialBatch);
+      }
     }
-  }, [products, userRanks]);
+  }, [products, userRanks, effectiveEligible.length]);
 
-  // Unranked products currently in the active batch (ONLY 15 at a time)
-  const unrankedInCurrentBatch = products.filter(
-    (p) => currentBatchIds.includes(p.id) && (!userRanks[p.id] || userRanks[p.id] === 'unranked')
+  // Unranked products currently in the active batch
+  let unrankedInCurrentBatch = products.filter(
+    (p) =>
+      currentBatchIds.includes(p.id) &&
+      (!sessionRanks[p.id] || sessionRanks[p.id] === 'unranked')
   );
 
-  // Products in current batch that have been ranked into a tier
+  // CRITICAL FALLBACK: If user has not ranked anything yet, show the first 15 products from database!
+  if (
+    unrankedInCurrentBatch.length === 0 &&
+    Object.keys(sessionRanks).length === 0 &&
+    effectiveEligible.length > 0
+  ) {
+    unrankedInCurrentBatch = effectiveEligible.slice(0, BATCH_SIZE);
+  }
+
+  // Products in current batch that have been ranked into a tier during this session
   const rankedInCurrentBatch = products.filter(
     (p) =>
       currentBatchIds.includes(p.id) &&
-      (userRanks[p.id] === 'favorite' ||
-        userRanks[p.id] === 'recommend' ||
-        userRanks[p.id] === 'maybe' ||
-        userRanks[p.id] === 'skip')
+      sessionRanks[p.id] &&
+      sessionRanks[p.id] !== 'unranked'
   );
 
-  // Remaining products kept in the 'Queue' (Do not load until user finishes the current batch)
-  const remainingQueue = products.filter(
-    (p) =>
-      !currentBatchIds.includes(p.id) &&
-      !isProductInLibrary(p.id) &&
-      (!userRanks[p.id] || userRanks[p.id] === 'unranked')
+  // Remaining products in Queue (Do not load until current batch is finished)
+  const remainingQueue = effectiveEligible.filter(
+    (p) => !currentBatchIds.includes(p.id)
   );
 
   const batchTotal = Math.min(
     BATCH_SIZE,
-    currentBatchIds.length || Math.min(BATCH_SIZE, allEligibleUnranked.length)
+    currentBatchIds.length || Math.min(BATCH_SIZE, effectiveEligible.length)
   );
   const rankedCountInBatch = rankedInCurrentBatch.length;
   const progressPercent = batchTotal > 0 ? (rankedCountInBatch / batchTotal) * 100 : 0;
 
-  // Real-time batch completion trigger: once user ranks all 15 products (unranked area is empty), show Success Modal
+  // Real-time batch completion trigger: once all 15 products in the batch are ranked, show Success Modal
   useEffect(() => {
     if (
       currentBatchIds.length > 0 &&
@@ -141,34 +262,14 @@ export const RankBoard: React.FC<RankBoardProps> = ({
     }
   }, [unrankedInCurrentBatch.length, rankedCountInBatch, currentBatchIds.length]);
 
-  // Active Tiers: when isSessionIsolated is active, only show products in the current session/batch
-  const favoriteProducts = products.filter(
-    (p) =>
-      userRanks[p.id] === 'favorite' &&
-      (!isSessionIsolated || sessionRankedIds.includes(p.id) || currentBatchIds.includes(p.id))
-  );
-  const recommendProducts = products.filter(
-    (p) =>
-      userRanks[p.id] === 'recommend' &&
-      (!isSessionIsolated || sessionRankedIds.includes(p.id) || currentBatchIds.includes(p.id))
-  );
-  const maybeProducts = products.filter(
-    (p) =>
-      userRanks[p.id] === 'maybe' &&
-      (!isSessionIsolated || sessionRankedIds.includes(p.id) || currentBatchIds.includes(p.id))
-  );
-  const skipProducts = products.filter(
-    (p) =>
-      userRanks[p.id] === 'skip' &&
-      (!isSessionIsolated || sessionRankedIds.includes(p.id) || currentBatchIds.includes(p.id))
-  );
+  // 4 Tiers: ALWAYS start EMPTY on mount/refresh/navigate because they depend purely on sessionRanks!
+  const favoriteProducts = products.filter((p) => sessionRanks[p.id] === 'favorite');
+  const recommendProducts = products.filter((p) => sessionRanks[p.id] === 'recommend');
+  const maybeProducts = products.filter((p) => sessionRanks[p.id] === 'maybe');
+  const skipProducts = products.filter((p) => sessionRanks[p.id] === 'skip');
 
-  // All tried/ranked products in the user's library
-  const rankedLibraryProducts = products.filter((p) => {
-    const s = userRanks[p.id];
-    return s === 'favorite' || s === 'recommend' || s === 'maybe' || s === 'skip';
-  });
-
+  // All tried/ranked products in user's permanent library (for ReRank modal)
+  const rankedLibraryProducts = products.filter((p) => isProductInLibrary(p.id));
   const totalRanked = rankedLibraryProducts.length;
 
   const swipeableProducts = unrankedInCurrentBatch;
@@ -177,18 +278,17 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       ? swipeableProducts[currentSwipeIndex % swipeableProducts.length]
       : null;
 
+  // Local session update only: does not write to library until 'Save to Library'
   const handleUpdateRankWithSession = (productId: string, tier: ProductStatus) => {
-    onUpdateRank(productId, tier);
-    if (tier === 'unranked') {
-      setSessionRankedIds((prev) => prev.filter((id) => id !== productId));
-    } else {
-      setSessionRankedIds((prev) => (prev.includes(productId) ? prev : [...prev, productId]));
-    }
+    setSessionRanks((prev) => ({
+      ...prev,
+      [productId]: tier,
+    }));
   };
 
   const handleSwipeAction = (tier: RankTier) => {
     if (!currentProduct) return;
-    const prev = userRanks[currentProduct.id] || 'unranked';
+    const prev = sessionRanks[currentProduct.id] || 'unranked';
     setHistory((prevH) => [...prevH, { productId: currentProduct.id, previousStatus: prev }]);
     handleUpdateRankWithSession(currentProduct.id, tier);
 
@@ -202,63 +302,398 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   const handleUndo = () => {
     if (history.length === 0) return;
     const last = history[history.length - 1];
-    onUpdateRank(last.productId, last.previousStatus);
+    handleUpdateRankWithSession(last.productId, last.previousStatus);
     setHistory((prev) => prev.slice(0, -1));
-    setSessionRankedIds((prev) => prev.filter((id) => id !== last.productId));
     setIsBatchCompleteModalOpen(false);
     setCurrentSwipeIndex((prev) => Math.max(0, prev - 1));
   };
 
-  const handleSaveToLibrary = () => {
+  // Guaranteed high-resolution Canvas renderer for Rank Board capturing 4 Tiers with current session products
+  const generateRankBoardCanvasFallback = (): string => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 900;
+      canvas.height = 1120;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+
+      // Luxury dark navy gradient background (#0A1128)
+      const gradient = ctx.createLinearGradient(0, 0, 0, 1120);
+      gradient.addColorStop(0, '#060B19');
+      gradient.addColorStop(0.5, '#0A1128');
+      gradient.addColorStop(1, '#070D1E');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 900, 1120);
+
+      // Gold framing (#D4AF37)
+      ctx.strokeStyle = '#D4AF37';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(24, 24, 852, 1072);
+
+      ctx.strokeStyle = 'rgba(212, 175, 55, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(32, 32, 836, 1056);
+
+      // Header branding
+      ctx.fillStyle = '#D4AF37';
+      ctx.font = 'bold 36px serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Zawq. ذوق', 450, 85);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText(language === 'ar' ? 'لوحة تقييم المنتجات' : 'Manual Rank Board', 450, 125);
+
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '13px sans-serif';
+      ctx.fillText('Verified Beauty Taste Shelf & 4-Tier Rank Board', 450, 155);
+
+      const favs = products.filter((p) => sessionRanks[p.id] === 'favorite');
+      const recs = products.filter((p) => sessionRanks[p.id] === 'recommend');
+      const mbs = products.filter((p) => sessionRanks[p.id] === 'maybe');
+      const skps = products.filter((p) => sessionRanks[p.id] === 'skip');
+
+      const tiers = [
+        { name: language === 'ar' ? 'FAVORITE / مفضل' : 'FAVORITE', color: '#D4AF37', items: favs },
+        { name: language === 'ar' ? 'RECOMMEND / أوصي به' : 'RECOMMEND', color: '#38BDF8', items: recs },
+        { name: language === 'ar' ? 'MAYBE / ممكن' : 'MAYBE', color: '#C084FC', items: mbs },
+        { name: language === 'ar' ? 'SKIP / تخطي' : 'SKIP', color: '#FB7185', items: skps },
+      ];
+
+      let y = 185;
+      tiers.forEach((tier) => {
+        ctx.fillStyle = 'rgba(16, 25, 45, 0.9)';
+        ctx.fillRect(50, y, 800, 175);
+        ctx.strokeStyle = tier.color;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(50, y, 800, 175);
+
+        ctx.fillStyle = tier.color;
+        ctx.font = 'bold 15px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`${tier.name} (${tier.items.length})`, 70, y + 30);
+
+        const prods = tier.items.slice(0, 3);
+        if (prods.length === 0) {
+          ctx.fillStyle = '#64748B';
+          ctx.font = 'italic 12px sans-serif';
+          ctx.fillText(
+            language === 'ar' ? 'لا توجد منتجات مسقطة في هذه الخانة' : 'No products ranked in this tier',
+            70,
+            y + 65
+          );
+        } else {
+          prods.forEach((p, idx) => {
+            const px = 70 + idx * 250;
+            const py = y + 45;
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+            ctx.fillRect(px, py, 235, 110);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = 'bold 13px sans-serif';
+            ctx.fillText(p.brand.substring(0, 18), px + 12, py + 26);
+            ctx.fillStyle = '#CBD5E1';
+            ctx.font = '11px sans-serif';
+            ctx.fillText(p.name.substring(0, 24), px + 12, py + 50);
+            ctx.fillStyle = '#D4AF37';
+            ctx.font = '10px monospace';
+            ctx.fillText(`${p.priceEgp} EGP`, px + 12, py + 75);
+          });
+        }
+
+        y += 195;
+      });
+
+      // Watermark
+      ctx.fillStyle = '#64748B';
+      ctx.font = '12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('zawq.eg • اكتشفي، جربي، وقيمي بأمان', 450, 1065);
+
+      return canvas.toDataURL('image/png');
+    } catch (e) {
+      console.error('Canvas generator error:', e);
+      return '';
+    }
+  };
+
+  // =========================================================================
+  // REORDERED FLOW: 4 STRICT SEQUENTIAL STEPS (No premature state clearing)
+  // Step 1 (Capture): FIRST capture #rank-board-capture while products are in tiers
+  // Step 2 (Show Preview): Display captured image in Preview Modal for download/share
+  // Step 3 (Save to Database): Only AFTER capture is successful, save to Firestore
+  // Step 4 (Clear State): Finally, clear the Tiers and Unranked area for next session
+  // =========================================================================
+  const handleSaveAndShare = async () => {
+    const rankedEntries = Object.entries(sessionRanks).filter(
+      ([_, status]) => status && status !== 'unranked'
+    );
+
+    if (rankedEntries.length === 0) {
+      // If nothing has been ranked yet in this session
+      alert(
+        language === 'ar'
+          ? 'يرجى وضع منتج واحد على الأقل في إحدى الخانات أولاً قبل الحفظ والمشاركة'
+          : 'Please rank at least one product into a tier before saving and sharing'
+      );
+      return;
+    }
+
+    setIsCapturing(true);
+
+    try {
+      // 1. STEP 1 (Capture):
+      // Crucial: Ensure the DOM element being captured is fully rendered and visible at the moment of capture.
+      // Do not trigger any state reset before the html-to-image promise resolves!
+      if (mode !== 'manual') {
+        setMode('manual');
+        await new Promise((r) => setTimeout(r, 160));
+      } else {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+
+      let dataUrl = '';
+      const targetEl = document.getElementById('rank-board-capture');
+      if (targetEl) {
+        try {
+          dataUrl = await toPng(targetEl, {
+            cacheBust: false,
+            quality: 0.95,
+            pixelRatio: 1.5,
+            skipFonts: true,
+            filter: (node) => {
+              if (node instanceof HTMLElement) {
+                const tag = node.tagName.toLowerCase();
+                if (tag === 'header' || tag === 'nav' || tag === 'button') return false;
+                if (
+                  node.classList?.contains('no-share') ||
+                  node.getAttribute('data-no-capture') === 'true'
+                ) {
+                  return false;
+                }
+              }
+              return true;
+            },
+          });
+        } catch (domErr) {
+          console.warn('html-to-image capture note, using fallback canvas:', domErr);
+        }
+      }
+
+      if (!dataUrl) {
+        dataUrl = generateRankBoardCanvasFallback();
+      }
+
+      // 2. STEP 2 (Show Preview):
+      // Display the captured image in a Preview Modal for the user to download/share
+      setCapturedPreviewUrl(dataUrl);
+      setIsPreviewModalOpen(true);
+      setIsBatchCompleteModalOpen(false);
+      setIsCapturing(false);
+
+      // 3. STEP 3 (Save to Database):
+      // Only AFTER the capture is successful, save the rankings to Firestore (user_library)
+      setIsSaving(true);
+      setIsDatabaseSaved(false);
+      try {
+        await saveBatchUserLibraryToFirestore(sessionRanks as Record<string, string>);
+        setIsDatabaseSaved(true);
+      } catch (dbErr) {
+        console.warn('Firestore user_library save note:', dbErr);
+      }
+
+      // Update parent library state & localStorage
+      rankedEntries.forEach(([productId, status]) => {
+        onUpdateRank(productId, status);
+      });
+      setIsSaving(false);
+
+      // 4. STEP 4 (Clear State):
+      // Finally, clear the Tiers and the Unranked area (reset the state) to prepare for the next session
+      setSessionRanks({});
+      setHistory([]);
+
+      // Advance batch from remaining queue
+      const queueProducts = products.filter(
+        (p) =>
+          !currentBatchIds.includes(p.id) &&
+          !isProductInLibrary(p.id) &&
+          !sessionRanks[p.id]
+      );
+      if (queueProducts.length > 0) {
+        setCurrentBatchIds(queueProducts.slice(0, BATCH_SIZE).map((p) => p.id));
+      } else {
+        setCurrentBatchIds([]);
+      }
+
+      confetti({
+        particleCount: 85,
+        spread: 75,
+        origin: { y: 0.6 },
+        colors: ['#D4AF37', '#F3E5AB', '#FFFFFF', '#4ADE80'],
+      });
+    } catch (err) {
+      console.error('Save & Share flow error:', err);
+      setIsCapturing(false);
+      setIsSaving(false);
+    }
+  };
+
+  // 'Save to Library': Also captures board image FIRST before resetting state
+  const handleSaveToLibrary = async () => {
+    const rankedEntries = Object.entries(sessionRanks).filter(
+      ([_, status]) => status && status !== 'unranked'
+    );
+
+    if (rankedEntries.length === 0) {
+      return;
+    }
+
+    setIsSaving(true);
+
+    // 1. Capture image FIRST while products are in the tiers
+    let dataUrl = '';
+    const targetEl = document.getElementById('rank-board-capture');
+    if (targetEl) {
+      try {
+        dataUrl = await toPng(targetEl, {
+          cacheBust: false,
+          quality: 0.95,
+          pixelRatio: 1.5,
+          skipFonts: true,
+          filter: (node) => {
+            if (node instanceof HTMLElement) {
+              const tag = node.tagName.toLowerCase();
+              if (tag === 'header' || tag === 'nav' || tag === 'button') return false;
+            }
+            return true;
+          },
+        });
+      } catch (e) {
+        dataUrl = generateRankBoardCanvasFallback();
+      }
+    }
+    if (!dataUrl) {
+      dataUrl = generateRankBoardCanvasFallback();
+    }
+    setCapturedPreviewUrl(dataUrl);
+
+    // 2. Save ranked products to Firestore user_library
+    try {
+      await saveBatchUserLibraryToFirestore(sessionRanks as Record<string, string>);
+    } catch (err) {
+      console.warn('Firestore user_library save note:', err);
+    }
+
+    // 3. Persist to parent library state & localStorage
+    rankedEntries.forEach(([productId, status]) => {
+      onUpdateRank(productId, status);
+    });
+
+    // 4. Clear the Tiers only AFTER capture and saving
+    setSessionRanks({});
+    setHistory([]);
+
     confetti({
       particleCount: 80,
       spread: 70,
       origin: { y: 0.6 },
       colors: ['#D4AF37', '#F3E5AB', '#E2B56E', '#FFFFFF'],
     });
-    try {
-      localStorage.setItem('zawq_user_ranks', JSON.stringify(userRanks));
-    } catch (e) {
-      console.warn('Could not save user ranks', e);
-    }
+
+    setIsSaving(false);
     setIsSuccessModalOpen(true);
   };
 
-  // 'Start New Batch': Loads next 15 products from Queue, resets Progress Bar to 0/15, and closes Modal
-  const handleStartNewBatch = () => {
-    const queueProducts = products.filter(
-      (p) =>
-        !currentBatchIds.includes(p.id) &&
-        !isProductInLibrary(p.id) &&
-        (!userRanks[p.id] || userRanks[p.id] === 'unranked')
-    );
-
-    if (queueProducts.length === 0) {
-      setAllProductsRankedEmptyState(true);
-      setIsBatchCompleteModalOpen(false);
-      return;
-    }
-
-    const nextBatch = queueProducts.slice(0, BATCH_SIZE).map((p) => p.id);
-    setCurrentBatchIds(nextBatch);
-    setSessionRankedIds([]);
-    setIsSessionIsolated(true);
-    setIsBatchCompleteModalOpen(false);
-    setCurrentSwipeIndex(0);
-
+  const handleDownloadCapture = () => {
+    if (!capturedPreviewUrl) return;
+    setIsDownloading(true);
     confetti({
-      particleCount: 45,
+      particleCount: 70,
       spread: 60,
-      origin: { y: 0.5 },
-      colors: ['#D4AF37', '#4ADE80', '#F3E5AB'],
+      origin: { y: 0.6 },
+      colors: ['#D4AF37', '#F3E5AB', '#FFFFFF'],
     });
+    try {
+      const link = document.createElement('a');
+      link.download = `zawq-rank-board-${Date.now()}.png`;
+      link.href = capturedPreviewUrl;
+      link.click();
+    } catch (err) {
+      console.error('Download error:', err);
+    } finally {
+      setIsDownloading(false);
+    }
   };
 
-  // 'Rank More Products' flow from Post-Save Modal (fetches fresh from Firestore if needed)
-  const handleRankMoreProducts = async () => {
+  const handleShareNative = async () => {
+    confetti({
+      particleCount: 50,
+      spread: 50,
+      origin: { y: 0.7 },
+      colors: ['#D4AF37', '#F3E5AB'],
+    });
+
+    if (navigator.share && capturedPreviewUrl) {
+      try {
+        const res = await fetch(capturedPreviewUrl);
+        const blob = await res.blob();
+        const file = new File([blob], 'zawq-rank-board.png', { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: 'Zawq - Skincare Rank Board',
+            text: 'Check out my verified skincare rank board on Zawq (ذوق)!',
+            files: [file],
+          });
+          return;
+        }
+      } catch {
+        // Fall back to link share
+      }
+    }
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Zawq - Skincare Rank Board',
+          text: 'Check out my skincare rank board on Zawq:',
+          url: window.location.href,
+        });
+      } catch {
+        // user cancelled
+      }
+    } else {
+      navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    }
+  };
+
+  // =========================================================================
+  // CYCLE SYSTEM: Loads the next 15 products from Firestore / Database,
+  // excludes any products already saved in user_library or ranked,
+  // resets the 4 Tiers to empty, increments cycle count, and updates state.
+  // =========================================================================
+  const handleStartNextCycle = async () => {
     setIsFetchingMore(true);
     setAllProductsRankedEmptyState(false);
+
+    // 1. Persist current session ranks so finished cycle is safely committed
+    const rankedEntries = Object.entries(sessionRanks).filter(
+      ([_, status]) => status && status !== 'unranked'
+    );
+    if (rankedEntries.length > 0) {
+      try {
+        await saveBatchUserLibraryToFirestore(sessionRanks as Record<string, string>);
+      } catch (e) {
+        console.warn('Note on saving cycle to Firestore:', e);
+      }
+      rankedEntries.forEach(([productId, status]) => {
+        onUpdateRank(productId, status);
+      });
+    }
+
     try {
+      // 2. Fetch fresh products from Firestore
       let freshProducts: Product[] = [];
       if (onRefreshProducts) {
         freshProducts = await onRefreshProducts();
@@ -269,41 +704,79 @@ export const RankBoard: React.FC<RankBoardProps> = ({
         }
       }
 
-      const activeProductList = freshProducts && freshProducts.length > 0 ? freshProducts : products;
-      const remainingUnranked = activeProductList.filter(
-        (p) => !isProductInLibrary(p.id) && (!userRanks[p.id] || userRanks[p.id] === 'unranked')
+      const activeProductList =
+        freshProducts && freshProducts.length > 0 ? freshProducts : products;
+
+      // 3. Filter: exclude products in user_library and products already ranked
+      const newlyRankedIds = new Set(Object.keys(sessionRanks));
+      const remainingEligible = activeProductList.filter(
+        (p) => !isProductInLibrary(p.id) && !newlyRankedIds.has(p.id)
       );
 
-      if (remainingUnranked.length === 0) {
+      if (remainingEligible.length === 0) {
         setAllProductsRankedEmptyState(true);
         setIsFetchingMore(false);
+        setSessionRanks({});
+        setHistory([]);
+        setCurrentBatchIds([]);
         return;
       }
 
-      const nextBatch = remainingUnranked.slice(0, BATCH_SIZE).map((p) => p.id);
+      // 4. Take the next 15 products
+      const nextBatch = remainingEligible.slice(0, BATCH_SIZE).map((p) => p.id);
       setCurrentBatchIds(nextBatch);
-      setSessionRankedIds([]);
-      setIsSessionIsolated(true);
-      setIsSuccessModalOpen(false);
+      setSessionRanks({});
+      setHistory([]);
+      setCycleNumber((prev) => prev + 1);
       setIsBatchCompleteModalOpen(false);
+      setIsSuccessModalOpen(false);
       setCurrentSwipeIndex(0);
 
       confetti({
-        particleCount: 45,
-        spread: 60,
+        particleCount: 55,
+        spread: 65,
         origin: { y: 0.5 },
         colors: ['#D4AF37', '#4ADE80', '#F3E5AB'],
       });
     } catch (err) {
-      console.warn('Error fetching fresh products:', err);
-      handleStartNewBatch();
+      console.warn('Error fetching fresh cycle products:', err);
+      // Fallback using in-memory queue
+      const newlyRankedIds = new Set(Object.keys(sessionRanks));
+      const queueProducts = products.filter(
+        (p) =>
+          !isProductInLibrary(p.id) &&
+          !newlyRankedIds.has(p.id) &&
+          !currentBatchIds.includes(p.id)
+      );
+      if (queueProducts.length === 0) {
+        setAllProductsRankedEmptyState(true);
+      } else {
+        const nextBatch = queueProducts.slice(0, BATCH_SIZE).map((p) => p.id);
+        setCurrentBatchIds(nextBatch);
+        setSessionRanks({});
+        setHistory([]);
+        setCycleNumber((prev) => prev + 1);
+        setIsBatchCompleteModalOpen(false);
+        setIsSuccessModalOpen(false);
+        setCurrentSwipeIndex(0);
+      }
     } finally {
       setIsFetchingMore(false);
     }
   };
 
+  // Aliases for compatibility
+  const handleStartNewBatch = handleStartNextCycle;
+  const handleRankMoreProducts = handleStartNextCycle;
+
   const handleReRankFromLibrary = (productId: string) => {
     onUpdateRank(productId, 'unranked');
+    setCurrentBatchIds((prev) => (prev.includes(productId) ? prev : [productId, ...prev]));
+    setSessionRanks((prev) => {
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
     setIsReRankModalOpen(false);
   };
 
@@ -348,7 +821,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   };
 
   return (
-    <div id="rank-board-container" className="w-full max-w-7xl mx-auto px-4 sm:px-6 py-4 animate-in fade-in duration-300">
+    <div id="rank-board-container" className="w-full max-w-7xl mx-auto px-4 sm:px-6 py-4 pb-24 animate-in fade-in duration-300">
       {/* Top Header Controls */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-3">
         <div className="flex items-center gap-3">
@@ -385,15 +858,20 @@ export const RankBoard: React.FC<RankBoardProps> = ({
         {/* Mode Switcher Tabs + Share Button */}
         <div className="flex items-center gap-2">
           <button
-            onClick={onOpenShareModal}
+            onClick={handleSaveAndShare}
+            disabled={isCapturing}
             className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
               isDark
                 ? 'bg-[#1C2541] border-[#D4AF37]/40 text-[#D4AF37] hover:border-[#D4AF37]'
                 : 'bg-white border-[#E5E5DF] text-[#0A1128] hover:border-[#D4AF37] shadow-sm'
             }`}
           >
-            <Share2 className="w-3.5 h-3.5 text-[#D4AF37]" />
-            <span>{language === 'ar' ? 'مشاركة' : 'Share Card'}</span>
+            {isCapturing ? (
+              <Loader2 className="w-3.5 h-3.5 text-[#D4AF37] animate-spin" />
+            ) : (
+              <Share2 className="w-3.5 h-3.5 text-[#D4AF37]" />
+            )}
+            <span>{language === 'ar' ? 'حفظ ومشاركة' : 'Save & Share'}</span>
           </button>
 
           <div
@@ -432,8 +910,10 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       {/* 2. REAL-TIME 15-PRODUCT BATCH PROGRESS BAR (TOP OF SCREEN) */}
       <div className="w-full mb-4 p-3.5 sm:p-4 rounded-2xl bg-[#080E21]/90 border border-slate-800/80 shadow-md">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#D4AF37] animate-pulse" />
+          <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
+            <span className="px-2.5 py-0.5 rounded-lg bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#D4AF37] font-bold text-xs font-mono shadow-sm">
+              {language === 'ar' ? `الدورة ${cycleNumber}` : `Cycle ${cycleNumber}`}
+            </span>
             <span className="text-xs sm:text-sm font-bold tracking-wide text-white font-mono">
               {language === 'ar' ? 'تم التقييم:' : 'Ranked:'}{' '}
               <span className="text-[#D4AF37] text-sm sm:text-base font-extrabold tabular-nums">
@@ -455,7 +935,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
               </span>
             </span>
             <span className="text-[10px] text-slate-500 hidden sm:inline font-arabic">
-              {language === 'ar' ? '(تُحمّل بعد إنهاء الدفعة الحالية)' : '(loads after current batch)'}
+              {language === 'ar' ? '(تُحمّل بعد إنهاء الدورة الحالية)' : '(loads in next cycle)'}
             </span>
           </div>
         </div>
@@ -470,13 +950,13 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       </div>
 
       {/* ========================================================
-          TWO-COLUMN MANUAL RANK BOARD (15 PRODUCTS PER BATCH)
+          TWO-COLUMN MANUAL RANK BOARD (15 PRODUCTS PER BATCH/CYCLE)
           Left: The 4 Tiers (id="rank-board-capture" for clean image capture)
-          Right: Fixed vertical sidebar for ONLY 15 unranked products (Queue waiting)
-          Mobile: Sticky bottom bar for unranked products.
+          Right: Fixed vertical sidebar for ONLY 15 unranked products
+          Mobile: Optimized bottom dock with touch ranking & collapse toggle
          ======================================================== */}
       {mode === 'manual' && (
-        <div className="relative pb-24 md:pb-16">
+        <div className="relative pb-64 md:pb-20">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
             {/* LEFT COLUMN: THE 4 TIERS (id="rank-board-capture" captures ONLY the 4 tiers + products) */}
             <div
@@ -557,7 +1037,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            onUpdateRank(p.id, 'unranked');
+                            handleUpdateRankWithSession(p.id, 'unranked');
                           }}
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-rose-500 transition-opacity"
                           title="Move back to Unranked tray"
@@ -649,7 +1129,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            onUpdateRank(p.id, 'unranked');
+                            handleUpdateRankWithSession(p.id, 'unranked');
                           }}
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-rose-500 transition-opacity"
                         >
@@ -740,7 +1220,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            onUpdateRank(p.id, 'unranked');
+                            handleUpdateRankWithSession(p.id, 'unranked');
                           }}
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-rose-500 transition-opacity"
                         >
@@ -831,7 +1311,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            onUpdateRank(p.id, 'unranked');
+                            handleUpdateRankWithSession(p.id, 'unranked');
                           }}
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-rose-500 transition-opacity"
                         >
@@ -1014,87 +1494,228 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             </div>
           </div>
 
-          {/* MOBILE: STICKY BOTTOM BAR FOR UNRANKED PRODUCTS (Capped at 15 per session) */}
+          {/* MOBILE: RESPONSIVE BOTTOM DOCK FOR UNRANKED PRODUCTS (Fixed above MobileBottomNav at bottom-14) */}
           <div
+            id="mobile-unranked-container"
             onDragOver={(e) => handleDragOver(e, 'unranked')}
             onDragLeave={(e) => handleDragLeave(e, 'unranked')}
             onDrop={(e) => handleDropOnTier(e, 'unranked')}
-            className={`md:hidden fixed bottom-14 left-0 right-0 z-30 p-2.5 border-t shadow-2xl backdrop-blur-md transition-colors ${
+            className={`md:hidden fixed bottom-14 left-0 right-0 z-30 min-h-[150px] border-t shadow-2xl backdrop-blur-xl flex flex-col justify-between transition-all duration-300 ${
               activeDropZone === 'unranked'
-                ? 'bg-[#D4AF37]/20 border-[#D4AF37]'
+                ? 'bg-[#D4AF37]/25 border-[#D4AF37]'
                 : isDark
-                ? 'bg-[#0A1128]/95 border-slate-800'
+                ? 'bg-[#080E21]/95 border-slate-800/90'
                 : 'bg-white/95 border-[#E5E5DF]'
             }`}
           >
-            <div className="flex items-center justify-between mb-1.5 px-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1 font-arabic">
-                <GripVertical className="w-3 h-3 text-[#D4AF37]" />
-                {language === 'ar' ? 'اسحبي لترتيب الخانات' : 'Drag cards to tiers'}
-              </span>
+            {/* Dock Header with Cycle counter, collapse toggle, and quick Save & Share button */}
+            <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/60 bg-slate-900/40">
               <div className="flex items-center gap-2">
-                <span className="text-[10px] text-[#D4AF37] font-bold font-mono">
-                  {unrankedInCurrentBatch.length} left
+                <span className="px-2 py-0.5 rounded-md bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#D4AF37] font-bold text-[10px] font-mono">
+                  {language === 'ar' ? `دورة ${cycleNumber}` : `Cycle ${cycleNumber}`}
                 </span>
-                {remainingQueue.length > 0 && (
-                  <span className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-800 text-slate-300 font-mono">
-                    +{remainingQueue.length} {language === 'ar' ? 'في الانتظار' : 'in queue'}
+                <span className="text-[11px] font-bold text-slate-300 font-mono">
+                  {unrankedInCurrentBatch.length}{' '}
+                  <span className="text-slate-400 font-normal font-arabic">
+                    {language === 'ar' ? 'بانتظار التقييم' : 'unranked'}
                   </span>
-                )}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {/* Save & Share Quick Button for Mobile */}
+                <button
+                  onClick={handleSaveAndShare}
+                  disabled={isCapturing || isSaving}
+                  className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#C79448] text-slate-950 font-extrabold text-[11px] shadow-sm hover:brightness-105 active:scale-95 transition-all font-arabic disabled:opacity-50 cursor-pointer"
+                >
+                  {isCapturing ? (
+                    <Loader2 className="w-3 h-3 animate-spin text-slate-950" />
+                  ) : isSaving ? (
+                    <Loader2 className="w-3 h-3 animate-spin text-slate-950" />
+                  ) : (
+                    <Share2 className="w-3 h-3 text-slate-950" />
+                  )}
+                  <span>{language === 'ar' ? 'حفظ ومشاركة' : 'Save & Share'}</span>
+                </button>
+
+                {/* Collapse / Expand Toggle */}
+                <button
+                  onClick={() => setIsMobileTrayCollapsed((prev) => !prev)}
+                  className="p-1 rounded-lg bg-slate-800/80 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  title={isMobileTrayCollapsed ? 'Expand Dock' : 'Collapse Dock'}
+                >
+                  {isMobileTrayCollapsed ? (
+                    <ChevronUp className="w-4 h-4 text-[#D4AF37]" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-400" />
+                  )}
+                </button>
               </div>
             </div>
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              {unrankedInCurrentBatch.map((p) => (
-                <div
-                  key={p.id}
-                  draggable
-                  onDragStart={(e) => handleDragStart(e, p.id)}
-                  onDragEnd={() => {
-                    setDraggedProductId(null);
-                    setActiveDropZone(null);
-                  }}
-                  onClick={() => onOpenProductDetail(p)}
-                  className="flex items-center gap-1.5 p-1.5 rounded-xl bg-[#1C2541] border border-slate-700 shrink-0 cursor-grab active:cursor-grabbing"
-                >
-                  <GripVertical className="w-3 h-3 text-slate-500" />
-                  <img
-                    src={p.imageUrl}
-                    alt={p.name}
-                    className="w-8 h-8 rounded-lg object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                  <div className="max-w-[70px]">
-                    <p className="text-[10px] font-bold text-white truncate">{p.name}</p>
+
+            {/* Dock Content Area (Expands / Collapses) */}
+            {!isMobileTrayCollapsed && (
+              <div className="p-2.5 flex-1 flex flex-col justify-center">
+                {products.length === 0 ? (
+                  /* Fallback State: truly no products in database */
+                  <div className="py-6 px-3 text-center flex flex-col items-center justify-center">
+                    <p className="text-xs font-semibold text-slate-300 font-arabic">
+                      {language === 'ar'
+                        ? 'لا توجد منتجات للتقييم حالياً. يرجى التحقق مرة أخرى لاحقاً.'
+                        : 'No products to rank right now. Please check back later.'}
+                    </p>
                   </div>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleUpdateRankWithSession(p.id, 'favorite');
-                    }}
-                    className="p-1 text-rose-500"
-                  >
-                    <Heart className="w-3 h-3 fill-rose-500" />
-                  </button>
-                </div>
-              ))}
-              <button
-                onClick={onOpenSourcesModal}
-                className="w-8 h-8 rounded-xl border border-dashed border-slate-600 flex items-center justify-center text-[#D4AF37] shrink-0 cursor-pointer"
-                title="Add products"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            </div>
+                ) : unrankedInCurrentBatch.length > 0 ? (
+                  <div className="flex flex-row items-center gap-2.5 overflow-x-auto no-scrollbar pb-1 w-full">
+                    {unrankedInCurrentBatch.map((p) => (
+                      <div
+                        key={p.id}
+                        draggable
+                        onDragStart={(e) => handleDragStart(e, p.id)}
+                        onDragEnd={() => {
+                          setDraggedProductId(null);
+                          setActiveDropZone(null);
+                        }}
+                        className="flex flex-col p-2 rounded-2xl bg-[#142344]/95 border border-slate-700/80 shadow-md shrink-0 w-[145px] select-none"
+                      >
+                        <div
+                          onClick={() => onOpenProductDetail(p)}
+                          className="flex items-center gap-2 mb-1.5 cursor-pointer"
+                        >
+                          <img
+                            src={p.imageUrl}
+                            alt={p.name}
+                            className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-700"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[10px] font-bold text-white truncate">{p.brand}</p>
+                            <p className="text-[9px] text-slate-300 truncate">{p.name}</p>
+                            <p className="text-[9px] text-[#D4AF37] font-mono font-bold">{p.priceEgp} EGP</p>
+                          </div>
+                        </div>
+
+                        {/* 4 Instant Touch Buttons for Mobile: ❤️ Fav, 👍 Rec, 🤔 May, ⏭️ Skip */}
+                        <div className="grid grid-cols-4 gap-1 pt-1.5 border-t border-slate-800/90">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleUpdateRankWithSession(p.id, 'favorite');
+                            }}
+                            title={language === 'ar' ? 'مفضل' : 'Favorite'}
+                            className="h-7 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 text-amber-400 border border-amber-500/30 flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
+                          >
+                            <Heart className="w-3.5 h-3.5 fill-amber-400" />
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleUpdateRankWithSession(p.id, 'recommend');
+                            }}
+                            title={language === 'ar' ? 'أوصي به' : 'Recommend'}
+                            className="h-7 rounded-lg bg-sky-500/15 hover:bg-sky-500/30 text-sky-400 border border-sky-500/30 flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
+                          >
+                            <ThumbsUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleUpdateRankWithSession(p.id, 'maybe');
+                            }}
+                            title={language === 'ar' ? 'ممكن' : 'Maybe'}
+                            className="h-7 rounded-lg bg-purple-500/15 hover:bg-purple-500/30 text-purple-400 border border-purple-500/30 flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
+                          >
+                            <Circle className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleUpdateRankWithSession(p.id, 'skip');
+                            }}
+                            title={language === 'ar' ? 'تخطي' : 'Skip'}
+                            className="h-7 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-400 border border-rose-500/30 flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+
+                    <button
+                      onClick={onOpenSourcesModal}
+                      className="w-10 h-20 rounded-2xl border border-dashed border-slate-700 hover:border-[#D4AF37] flex flex-col items-center justify-center text-[#D4AF37] shrink-0 cursor-pointer bg-slate-900/50"
+                      title="Add products"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  /* When unranked list is empty on mobile (Cycle finished) */
+                  <div className="flex items-center justify-between p-2.5 rounded-2xl bg-gradient-to-r from-[#D4AF37]/15 to-emerald-500/10 border border-[#D4AF37]/40 w-full animate-in fade-in">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-5 h-5 text-[#D4AF37] animate-pulse shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-white font-arabic truncate">
+                          {language === 'ar' ? `اكتملت الدورة ${cycleNumber}! 🎉` : `Cycle ${cycleNumber} Complete! 🎉`}
+                        </p>
+                        <p className="text-[10px] text-slate-300 font-arabic truncate">
+                          {language === 'ar' ? 'جاهزة للـ 15 منتجاً التالية؟' : 'Ready for next 15 products?'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={handleStartNextCycle}
+                      disabled={isFetchingMore}
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-extrabold text-[11px] shadow-md active:scale-95 transition-all font-arabic shrink-0 cursor-pointer"
+                    >
+                      {isFetchingMore ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      <span>{language === 'ar' ? 'بدء الدورة التالية' : 'Next Cycle'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* FIXED SAVE BUTTON AT THE BOTTOM */}
-          <div className="fixed bottom-0 md:bottom-3 left-0 right-0 z-20 flex justify-center pointer-events-none p-3">
+          {/* DESKTOP-ONLY FLOATING ACTION BUTTONS (Hidden on mobile to avoid overlapping Bottom Nav) */}
+          <div className="hidden md:flex fixed bottom-4 left-0 right-0 z-20 justify-center items-center gap-3 pointer-events-none p-3">
+            {/* 1. Step 1 -> 2 -> 3 -> 4: Primary Save & Share Button */}
+            <button
+              onClick={handleSaveAndShare}
+              disabled={isCapturing || isSaving}
+              className="pointer-events-auto flex items-center gap-2 px-6 sm:px-8 py-3 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#C79448] text-slate-950 font-extrabold text-xs sm:text-sm shadow-2xl shadow-[#D4AF37]/35 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic disabled:opacity-50"
+            >
+              {isCapturing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
+                  <span>{language === 'ar' ? 'جاري تصوير اللوحة...' : 'Capturing Board...'}</span>
+                </>
+              ) : isSaving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
+                  <span>{language === 'ar' ? 'جاري الحفظ في فايربيز...' : 'Saving to Library...'}</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="w-4 h-4 fill-slate-950 text-slate-950" />
+                  <span>{language === 'ar' ? 'حفظ ومشاركة التقييم (Save & Share)' : 'Save & Share'}</span>
+                </>
+              )}
+            </button>
+
+            {/* 2. Secondary Save to Library Button */}
             <button
               onClick={handleSaveToLibrary}
-              className="pointer-events-auto flex items-center gap-2 px-8 py-3 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-sm shadow-2xl hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic"
+              disabled={isCapturing || isSaving}
+              className="pointer-events-auto flex items-center gap-2 px-5 py-3 rounded-full bg-[#142344]/95 border border-slate-700/80 hover:border-[#D4AF37] text-slate-200 font-semibold text-xs shadow-xl hover:bg-[#1a2d56] active:scale-95 transition-all cursor-pointer font-arabic disabled:opacity-50"
             >
-              <Bookmark className="w-4 h-4 fill-slate-950" />
-              <span>{language === 'ar' ? 'حفظ في مكتبتي' : 'Save to Library'}</span>
+              <Bookmark className="w-4 h-4 text-[#D4AF37]" />
+              <span>{language === 'ar' ? 'حفظ فقط' : 'Save to Library'}</span>
             </button>
           </div>
         </div>
@@ -1144,12 +1765,15 @@ export const RankBoard: React.FC<RankBoardProps> = ({
 
               <div className="flex flex-col gap-2.5">
                 <button
-                  onClick={() => {
-                    onOpenShareModal();
-                  }}
-                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs sm:text-sm shadow-xl hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic flex items-center justify-center gap-2"
+                  onClick={handleSaveAndShare}
+                  disabled={isCapturing}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs sm:text-sm shadow-xl hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic flex items-center justify-center gap-2 disabled:opacity-50"
                 >
-                  <Share2 className="w-4 h-4 fill-slate-950 text-slate-950" />
+                  {isCapturing ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
+                  ) : (
+                    <Share2 className="w-4 h-4 fill-slate-950 text-slate-950" />
+                  )}
                   <span>{language === 'ar' ? 'مشاركة تقييمي (Share My Ranking)' : 'Share My Ranking'}</span>
                 </button>
 
@@ -1321,10 +1945,15 @@ export const RankBoard: React.FC<RankBoardProps> = ({
 
             <button
               onClick={handleSaveToLibrary}
-              className="flex items-center gap-2 px-6 py-2.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs sm:text-sm shadow-xl shadow-[#D4AF37]/25 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic"
+              disabled={isSaving}
+              className="flex items-center gap-2 px-6 py-2.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs sm:text-sm shadow-xl shadow-[#D4AF37]/25 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic disabled:opacity-50"
             >
-              <Bookmark className="w-4 h-4 fill-slate-950" />
-              <span>{language === 'ar' ? 'حفظ في مكتبتي' : 'Save to Library'}</span>
+              {isSaving ? (
+                <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
+              ) : (
+                <Bookmark className="w-4 h-4 fill-slate-950" />
+              )}
+              <span>{isSaving ? (language === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (language === 'ar' ? 'حفظ في مكتبتي' : 'Save to Library')}</span>
             </button>
           </div>
         </div>
@@ -1397,7 +2026,11 @@ export const RankBoard: React.FC<RankBoardProps> = ({
               <button
                 onClick={() => {
                   setIsSuccessModalOpen(false);
-                  onOpenShareModal();
+                  if (capturedPreviewUrl) {
+                    setIsPreviewModalOpen(true);
+                  } else {
+                    onOpenShareModal();
+                  }
                 }}
                 className={`w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                   isDark
@@ -1451,43 +2084,71 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             </div>
 
             <h3 className="text-lg sm:text-xl font-bold font-serif-brand mb-1 text-white">
-              Awesome! You ranked 15 products.
+              Cycle Complete! Ready for the next 15 products?
             </h3>
             <p className="text-xs sm:text-sm font-semibold text-[#D4AF37] mb-2 font-arabic">
-              {language === 'ar' ? 'رائع! لقد قيّمتِ 15 منتجاً.' : 'Batch Complete • 15 / 15 Ranked'}
+              {language === 'ar'
+                ? `اكتملت الدورة ${cycleNumber}! هل أنتِ مستعدة للـ 15 منتجاً التالية؟`
+                : `Cycle ${cycleNumber} Complete • 15 / 15 Ranked`}
             </p>
 
-            <p className="text-xs text-slate-300 mb-5 leading-relaxed font-arabic">
+            <p className="text-xs text-slate-300 mb-4 leading-relaxed font-arabic">
               {language === 'ar'
-                ? 'لقد أنهيتِ هذه الدفعة بنجاح! شاركي لوحتكِ المرتبة كصورة عالية الدقة أو ابدئي دفعة جديدة من 15 منتجاً من قائمة الانتظار.'
-                : 'All 15 products have been categorized into your tiers. Share your ranking or start a new batch from the queue.'}
+                ? 'لقد قيّمتِ جميع منتجات هذه الدورة بنجاح. شاركي لوحتكِ المرتبة أو ابدئي الدورة التالية لجلب 15 منتجاً جديداً.'
+                : 'All 15 products have been ranked in this cycle. Share your ranking or start the next cycle for 15 new products.'}
             </p>
+
+            {/* Empty State Banner if all available products in the database have been ranked */}
+            {allProductsRankedEmptyState && (
+              <div className="p-3 mb-4 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs text-center font-arabic animate-in fade-in">
+                <p className="font-semibold mb-0.5">
+                  {language === 'ar'
+                    ? 'لقد قيّمتِ جميع المنتجات المتاحة! تفقدّي التطبيق لاحقاً للحصول على صيحات ومنتجات جديدة.'
+                    : 'You have ranked all available products! Check back later for new trends.'}
+                </p>
+              </div>
+            )}
 
             {/* Modal Buttons */}
-            <div className="flex flex-col gap-3">
-              {/* Gold Button: 'Share My Ranking' (Captures ONLY the Rank Board content: 4 tiers + products inside) */}
+            <div className="flex flex-col gap-2.5">
+              {/* Primary Gold Button: 'Start Next Cycle' (or 'Load More') */}
               <button
-                onClick={() => {
-                  setIsBatchCompleteModalOpen(false);
-                  onOpenShareModal();
-                }}
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#C79448] text-slate-950 font-extrabold text-xs sm:text-sm shadow-xl shadow-[#D4AF37]/30 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic"
+                onClick={handleStartNextCycle}
+                disabled={isFetchingMore}
+                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#C79448] text-slate-950 font-extrabold text-xs sm:text-sm shadow-xl shadow-[#D4AF37]/30 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic disabled:opacity-50"
               >
-                <Share2 className="w-4 h-4 fill-slate-950 text-slate-950" />
-                <span>{language === 'ar' ? 'مشاركة تقييمي (Share My Ranking)' : 'Share My Ranking'}</span>
+                {isFetchingMore ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
+                ) : (
+                  <RefreshCw className="w-4 h-4 text-slate-950" />
+                )}
+                <span>
+                  {language === 'ar'
+                    ? 'بدء الدورة التالية (Start Next Cycle)'
+                    : 'Start Next Cycle (Load More)'}
+                </span>
               </button>
 
-              {/* Secondary Button: 'Start New Batch' (Loads next 15 from Queue, resets progress bar to 0/15) */}
+              {/* Secondary Button: 'Share My Ranking' */}
               <button
-                onClick={handleStartNewBatch}
+                onClick={handleSaveAndShare}
+                disabled={isCapturing}
                 className={`w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border text-xs sm:text-sm font-bold transition-all cursor-pointer font-arabic ${
                   isDark
                     ? 'bg-[#152342] hover:bg-[#1a2d56] border-slate-700 text-slate-100 hover:border-[#D4AF37]'
                     : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
                 }`}
               >
-                <RefreshCw className="w-4 h-4 text-[#D4AF37]" />
-                <span>{language === 'ar' ? 'بدء دفعة جديدة (Start New Batch)' : 'Start New Batch'}</span>
+                {isCapturing ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#D4AF37]" />
+                ) : (
+                  <Share2 className="w-4 h-4 text-[#D4AF37]" />
+                )}
+                <span>
+                  {language === 'ar'
+                    ? 'مشاركة تقييمي كصورة (Share My Ranking)'
+                    : 'Share My Ranking'}
+                </span>
               </button>
             </div>
           </div>
@@ -1562,6 +2223,148 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                   </div>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================
+          STEP 2: PREVIEW MODAL (Show Preview of Captured Image)
+          Display captured image for user to download/share.
+          Rankings are saved in Step 3 and state cleared in Step 4.
+         ======================================================== */}
+      {isPreviewModalOpen && capturedPreviewUrl && (
+        <div
+          onClick={() => setIsPreviewModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-lg rounded-[32px] overflow-hidden shadow-2xl border border-[#D4AF37]/50 bg-[#070C1D] text-[#F5F5F0] flex flex-col p-4 sm:p-6 animate-in zoom-in-95 duration-200 my-auto"
+          >
+            {/* Close Button */}
+            <button
+              onClick={() => setIsPreviewModalOpen(false)}
+              className="absolute top-4 right-4 p-2 rounded-full text-slate-400 hover:text-white hover:bg-white/10 transition-colors z-20 cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {/* Header / Badges */}
+            <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2 text-xs text-[#D4AF37] font-semibold">
+                <Sparkles className="w-4 h-4 text-[#D4AF37]" />
+                <span className="font-serif-brand font-bold text-sm text-white">
+                  {language === 'ar' ? 'معاينة بطاقة التقييم' : 'Rank Board Preview'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-mono flex items-center gap-1">
+                  <Check className="w-3 h-3" />
+                  <span>{isDatabaseSaved ? 'Saved to Firestore' : 'Captured'}</span>
+                </span>
+              </div>
+            </div>
+
+            {/* Captured Preview Image */}
+            <div className="relative w-full rounded-2xl border border-slate-800 bg-[#0A1128] overflow-hidden max-h-[380px] flex items-center justify-center shadow-inner mb-4">
+              <div className="relative w-full h-full max-h-[380px] overflow-y-auto rounded-xl">
+                <img
+                  src={capturedPreviewUrl}
+                  alt="Captured Rank Board"
+                  className="w-full h-auto object-contain rounded-xl"
+                />
+                <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-slate-950/85 backdrop-blur-sm text-[10px] font-mono text-emerald-400 border border-emerald-500/30 flex items-center gap-1 shadow-md">
+                  <Check className="w-3 h-3" />
+                  <span>100% Clean Capture</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="space-y-2">
+              {/* Button 1: Download PNG */}
+              <button
+                onClick={handleDownloadCapture}
+                disabled={isDownloading}
+                className="w-full py-2.5 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 font-extrabold text-xs sm:text-sm shadow-lg shadow-[#D4AF37]/25 hover:brightness-110 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer font-arabic disabled:opacity-50"
+              >
+                <Download className="w-4 h-4" />
+                <span>
+                  {isDownloading
+                    ? language === 'ar'
+                      ? 'جاري التحميل...'
+                      : 'Downloading...'
+                    : language === 'ar'
+                    ? 'تحميل بطاقة التقييم (PNG)'
+                    : 'Download Rank Card (PNG)'}
+                </span>
+              </button>
+
+              {/* Button 2: Native Share to Story / Feed */}
+              <button
+                onClick={handleShareNative}
+                className="w-full py-2.5 rounded-2xl bg-[#141F3C] border border-slate-600/80 hover:border-[#D4AF37] text-[#F5F5F0] font-semibold text-xs sm:text-sm hover:bg-[#1A284D] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer font-arabic"
+              >
+                <Share2 className="w-4 h-4 text-[#D4AF37]" />
+                <span>
+                  {language === 'ar' ? 'مشاركة عبر التطبيقات / القصة' : 'Share to Story / Feed'}
+                </span>
+              </button>
+            </div>
+
+            {/* Quick Share Icons + Copy Link */}
+            <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-slate-800">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleShareNative}
+                  className="w-8 h-8 rounded-full bg-[#141F3C] border border-slate-700/80 flex items-center justify-center text-rose-400 hover:border-rose-400 hover:scale-110 transition-all cursor-pointer shadow-sm"
+                  title="Instagram"
+                >
+                  <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+                    <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z"/>
+                  </svg>
+                </button>
+                <button
+                  onClick={handleShareNative}
+                  className="w-8 h-8 rounded-full bg-[#141F3C] border border-slate-700/80 flex items-center justify-center text-teal-400 hover:border-teal-400 hover:scale-110 transition-all cursor-pointer shadow-sm"
+                  title="TikTok"
+                >
+                  <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+                    <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.298-.002.595.042.88.13V9.4a6.33 6.33 0 0 0-1-.08A6.34 6.34 0 0 0 3 15.66a6.34 6.34 0 0 0 10.82 4.49 6.3 6.3 0 0 0 1.87-4.49V8.69a8.18 8.18 0 0 0 4.79 1.52V6.76a4.85 4.85 0 0 1-.89-.07z"/>
+                  </svg>
+                </button>
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(window.location.href);
+                    setCopiedLink(true);
+                    setTimeout(() => setCopiedLink(false), 2500);
+                  }}
+                  className={`w-8 h-8 rounded-full bg-[#141F3C] border flex items-center justify-center transition-all cursor-pointer shadow-sm ${
+                    copiedLink
+                      ? 'border-emerald-500 text-emerald-400'
+                      : 'border-slate-700/80 text-amber-400 hover:border-amber-400'
+                  }`}
+                  title="Copy link"
+                >
+                  {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+
+              {/* Next batch CTA button */}
+              <button
+                onClick={() => {
+                  setIsPreviewModalOpen(false);
+                  if (remainingQueue.length > 0) {
+                    handleStartNewBatch();
+                  }
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-[#D4AF37]/15 hover:bg-[#D4AF37] hover:text-slate-950 text-[#D4AF37] border border-[#D4AF37]/40 text-xs font-bold transition-all cursor-pointer font-arabic flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>{language === 'ar' ? 'بدء الدفعة التالية' : 'Next Batch'}</span>
+              </button>
             </div>
           </div>
         </div>

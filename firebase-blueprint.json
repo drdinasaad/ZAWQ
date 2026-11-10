@@ -58,6 +58,19 @@
         "comments": { "type": "array" }
       },
       "required": ["id", "userName", "productId", "likesCount"]
+    },
+    "UserLibraryItem": {
+      "title": "UserLibraryItem",
+      "description": "User library item storing product rank and status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "productId": { "type": "string" },
+        "status": { "type": "string" },
+        "tier": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "productId", "status"]
     }
   },
   "firestore": {
@@ -68,6 +81,10 @@
     "/feed_posts/{postId}": {
       "schema": "FeedPost",
       "description": "Community feed experience posts with real-time likes and comments"
+    },
+    "/user_library/{docId}": {
+      "schema": "UserLibraryItem",
+      "description": "User saved library items with tier ranking and tried status"
     }
   }
 }

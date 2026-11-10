@@ -1053,6 +1053,7 @@ export default function App() {
         currentTab={currentTab}
         onTabChange={setCurrentTab}
         onOpenNotifications={() => setIsNotificationsOpen(true)}
+        isNotificationsOpen={isNotificationsOpen}
         unreadNotificationsCount={3}
         language={language}
         theme={theme}

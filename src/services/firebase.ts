@@ -7,6 +7,7 @@ import {
   getDocs,
   onSnapshot,
   doc,
+  setDoc,
   getDocFromServer,
   QuerySnapshot,
   DocumentData,
@@ -122,8 +123,11 @@ export async function fetchProductsFromFirestore(): Promise<Product[]> {
     querySnapshot.forEach((docSnap) => {
       products.push(mapDocToProduct(docSnap.id, docSnap.data()));
     });
+    // Debug log to confirm data arrival from Firestore as requested
+    console.log('Fetched products from Firestore:', products);
     return products;
   } catch (error) {
+    console.error('Error in fetchProductsFromFirestore:', error);
     handleFirestoreError(error, OperationType.LIST, collectionPath);
   }
 }
@@ -143,6 +147,8 @@ export function subscribeToProductsFromFirestore(
       snapshot.forEach((docSnap) => {
         prods.push(mapDocToProduct(docSnap.id, docSnap.data()));
       });
+      // Debug log to confirm data arrival in real-time
+      console.log('Real-time products snapshot from Firestore:', prods);
       onUpdate(prods);
     },
     (error) => {
@@ -151,4 +157,46 @@ export function subscribeToProductsFromFirestore(
     }
   );
   return unsub;
+}
+
+/**
+ * Save user rank item to Firestore 'user_library' collection
+ */
+export async function saveUserLibraryItemToFirestore(
+  productId: string,
+  tier: string
+): Promise<void> {
+  const collectionPath = 'user_library';
+  const cleanId = `lib_${productId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  try {
+    await setDoc(
+      doc(db, collectionPath, cleanId),
+      {
+        id: cleanId,
+        productId,
+        status: 'tried',
+        tier,
+        updatedAt: new Date().toISOString(),
+        userId: auth.currentUser?.uid || 'guest-user',
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    console.warn(`Could not sync item ${productId} to Firestore user_library:`, error);
+  }
+}
+
+/**
+ * Save multiple user ranks to Firestore 'user_library'
+ */
+export async function saveBatchUserLibraryToFirestore(
+  ranks: Record<string, string>
+): Promise<void> {
+  const promises = Object.entries(ranks).map(([productId, tier]) => {
+    if (tier && tier !== 'unranked') {
+      return saveUserLibraryItemToFirestore(productId, tier);
+    }
+    return Promise.resolve();
+  });
+  await Promise.allSettled(promises);
 }

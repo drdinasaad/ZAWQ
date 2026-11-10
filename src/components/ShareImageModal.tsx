@@ -24,6 +24,7 @@ interface ShareImageModalProps {
   products?: Product[];
   userRanks?: Record<string, ProductStatus>;
   shelfTitle?: string;
+  preloadedImageDataUrl?: string | null;
 }
 
 export const ShareImageModal: React.FC<ShareImageModalProps> = ({
@@ -36,10 +37,11 @@ export const ShareImageModal: React.FC<ShareImageModalProps> = ({
   products = [],
   userRanks = {},
   shelfTitle,
+  preloadedImageDataUrl,
 }) => {
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
+  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(preloadedImageDataUrl || null);
   const [isCapturing, setIsCapturing] = useState(false);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [targetFound, setTargetFound] = useState(true);
@@ -247,11 +249,18 @@ export const ShareImageModal: React.FC<ShareImageModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setPreviewDataUrl(null);
-      setCaptureError(null);
-      captureTargetElement();
+      if (preloadedImageDataUrl) {
+        setPreviewDataUrl(preloadedImageDataUrl);
+        setCaptureError(null);
+        setTargetFound(true);
+        setIsCapturing(false);
+      } else {
+        setPreviewDataUrl(null);
+        setCaptureError(null);
+        captureTargetElement();
+      }
     }
-  }, [isOpen, targetContainerId, userRanks]);
+  }, [isOpen, preloadedImageDataUrl, targetContainerId, userRanks]);
 
   if (!isOpen) return null;
 

@@ -26,6 +26,13 @@ service cloud.firestore {
       }
     }
 
+    // User Library: saving ranked and wishlist items
+    match /user_library/{docId} {
+      allow read, get, list: if true;
+      allow create, update: if isValidId(docId);
+      allow delete: if request.auth != null;
+    }
+
     // Default deny for other collections
     match /{document=**} {
       allow read, write: if false;
