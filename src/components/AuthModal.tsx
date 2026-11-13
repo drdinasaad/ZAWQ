@@ -85,7 +85,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* Close Button */}
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 p-2 rounded-full text-slate-400 hover:text-white hover:bg-white/10 transition-colors z-20 cursor-pointer"
+          className={`absolute top-4 right-4 p-2 rounded-full transition-colors z-20 cursor-pointer ${
+            isDark
+              ? 'text-slate-400 hover:text-white hover:bg-white/10'
+              : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+          }`}
           aria-label="Close"
         >
           <X className="w-5 h-5" />
@@ -245,9 +249,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setMode('welcome')}
-                  className="text-slate-400 hover:text-white"
+                  className={`cursor-pointer transition-colors ${
+                    isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-950 font-medium'
+                  }`}
                 >
-                  الرجوع
+                  {language === 'ar' ? 'الرجوع' : 'Back'}
                 </button>
               </div>
             </form>

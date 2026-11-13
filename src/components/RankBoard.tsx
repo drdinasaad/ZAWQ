@@ -167,6 +167,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   const [isDatabaseSaved, setIsDatabaseSaved] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [pauseToast, setPauseToast] = useState(false);
 
   // 1. Data Fetching (Debug log as requested by user)
   useEffect(() => {
@@ -286,11 +287,28 @@ export const RankBoard: React.FC<RankBoardProps> = ({
     }));
   };
 
+  const assignProductTier = (productId: string, tier: ProductStatus) => {
+    const prev = sessionRanks[productId] || 'unranked';
+    setHistory((prevH) => [...prevH, { productId, previousStatus: prev }]);
+    handleUpdateRankWithSession(productId, tier);
+    if (tier === 'favorite') {
+      confetti({
+        particleCount: 30,
+        spread: 50,
+        origin: { y: 0.6 },
+        colors: ['#D4AF37', '#FF6B6B', '#F3E5AB'],
+      });
+    }
+  };
+
+  const [isSwipeDebouncing, setIsSwipeDebouncing] = useState(false);
+
   const handleSwipeAction = (tier: RankTier) => {
-    if (!currentProduct) return;
-    const prev = sessionRanks[currentProduct.id] || 'unranked';
-    setHistory((prevH) => [...prevH, { productId: currentProduct.id, previousStatus: prev }]);
-    handleUpdateRankWithSession(currentProduct.id, tier);
+    if (!currentProduct || isSwipeDebouncing) return;
+    setIsSwipeDebouncing(true);
+    setTimeout(() => setIsSwipeDebouncing(false), 200);
+
+    assignProductTier(currentProduct.id, tier);
 
     if (swipeableProducts.length <= 1) {
       setCurrentSwipeIndex(0);
@@ -298,6 +316,42 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       setCurrentSwipeIndex((prev) => prev % (swipeableProducts.length - 1));
     }
   };
+
+  const handleSkipWithoutRanking = () => {
+    if (swipeableProducts.length <= 1) return;
+    setCurrentSwipeIndex((prev) => (prev + 1) % swipeableProducts.length);
+  };
+
+  // Keyboard navigation for Quick Swipe mode
+  useEffect(() => {
+    if (mode !== 'swipe' || !currentProduct) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) {
+        return;
+      }
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleSwipeAction('favorite');
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleSwipeAction('skip');
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        handleSwipeAction('recommend');
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        handleSwipeAction('maybe');
+      } else if ((e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey)) || e.key === 'Backspace') {
+        e.preventDefault();
+        handleUndo();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mode, currentProduct, history]);
 
   const handleUndo = () => {
     if (history.length === 0) return;
@@ -806,15 +860,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
     e.preventDefault();
     const productId = e.dataTransfer.getData('text/plain') || draggedProductId;
     if (productId) {
-      handleUpdateRankWithSession(productId, tier);
-      if (tier === 'favorite') {
-        confetti({
-          particleCount: 35,
-          spread: 50,
-          origin: { y: 0.5 },
-          colors: ['#D4AF37', '#FF6B6B', '#F3E5AB'],
-        });
-      }
+      assignProductTier(productId, tier);
     }
     setDraggedProductId(null);
     setActiveDropZone(null);
@@ -855,25 +901,8 @@ export const RankBoard: React.FC<RankBoardProps> = ({
           </div>
         </div>
 
-        {/* Mode Switcher Tabs + Share Button */}
+        {/* Mode Switcher Tabs */}
         <div className="flex items-center gap-2">
-          <button
-            onClick={handleSaveAndShare}
-            disabled={isCapturing}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-              isDark
-                ? 'bg-[#1C2541] border-[#D4AF37]/40 text-[#D4AF37] hover:border-[#D4AF37]'
-                : 'bg-white border-[#E5E5DF] text-[#0A1128] hover:border-[#D4AF37] shadow-sm'
-            }`}
-          >
-            {isCapturing ? (
-              <Loader2 className="w-3.5 h-3.5 text-[#D4AF37] animate-spin" />
-            ) : (
-              <Share2 className="w-3.5 h-3.5 text-[#D4AF37]" />
-            )}
-            <span>{language === 'ar' ? 'حفظ ومشاركة' : 'Save & Share'}</span>
-          </button>
-
           <div
             className={`flex items-center p-1 rounded-xl border ${
               isDark ? 'bg-[#10192d] border-slate-800' : 'bg-[#EAEAE4] border-[#D5D5CE]'
@@ -988,13 +1017,18 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                     <div className="w-6 h-6 rounded-full bg-rose-500/20 border border-rose-500/50 flex items-center justify-center text-rose-500">
                       <Heart className="w-3.5 h-3.5 fill-rose-500" />
                     </div>
-                    <h4
-                      className={`font-bold text-xs font-arabic ${
-                        isDark ? 'text-[#E6C587]' : 'text-[#8C6D1F]'
-                      }`}
-                    >
-                      {language === 'ar' ? 'مفضل (Favorite)' : 'Favorite'}
-                    </h4>
+                    <div>
+                      <h4
+                        className={`font-bold text-xs font-arabic ${
+                          isDark ? 'text-[#E6C587]' : 'text-[#8C6D1F]'
+                        }`}
+                      >
+                        {language === 'ar' ? 'مفضل (Favorite)' : 'Favorite'}
+                      </h4>
+                      <p className="text-[10px] text-slate-400 font-arabic leading-tight">
+                        {language === 'ar' ? 'المنتجات الأساسية التي لا غنى عنها' : 'Must-haves & holy grails'}
+                      </p>
+                    </div>
                   </div>
                   <span className="text-[11px] font-mono tabular-nums text-slate-400">
                     {favoriteProducts.length} items
@@ -1037,7 +1071,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleUpdateRankWithSession(p.id, 'unranked');
+                            assignProductTier(p.id, 'unranked');
                           }}
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-rose-500 transition-opacity"
                           title="Move back to Unranked tray"
@@ -1080,13 +1114,18 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                     <div className="w-6 h-6 rounded-full bg-sky-500/20 border border-sky-500/50 flex items-center justify-center text-sky-400">
                       <ThumbsUp className="w-3.5 h-3.5 fill-sky-400" />
                     </div>
-                    <h4
-                      className={`font-bold text-xs font-arabic ${
-                        isDark ? 'text-sky-300' : 'text-sky-700'
-                      }`}
-                    >
-                      {language === 'ar' ? 'أوصي به (Recommend)' : 'Recommend'}
-                    </h4>
+                    <div>
+                      <h4
+                        className={`font-bold text-xs font-arabic ${
+                          isDark ? 'text-sky-300' : 'text-sky-700'
+                        }`}
+                      >
+                        {language === 'ar' ? 'أوصي به (Recommend)' : 'Recommend'}
+                      </h4>
+                      <p className="text-[10px] text-slate-400 font-arabic leading-tight">
+                        {language === 'ar' ? 'منتجات أثبتت فعاليتها وتنصحين بها' : 'Proven products you endorse'}
+                      </p>
+                    </div>
                   </div>
                   <span className="text-[11px] font-mono tabular-nums text-slate-400">
                     {recommendProducts.length} items
@@ -1129,9 +1168,10 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleUpdateRankWithSession(p.id, 'unranked');
+                            assignProductTier(p.id, 'unranked');
                           }}
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-rose-500 transition-opacity"
+                          title="Move back to Unranked tray"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -1171,13 +1211,18 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                     <div className="w-6 h-6 rounded-full bg-slate-700/50 border border-slate-500/50 flex items-center justify-center text-xs">
                       🤔
                     </div>
-                    <h4
-                      className={`font-bold text-xs font-arabic ${
-                        isDark ? 'text-slate-200' : 'text-slate-700'
-                      }`}
-                    >
-                      {language === 'ar' ? 'ممكن (Maybe)' : 'Maybe'}
-                    </h4>
+                    <div>
+                      <h4
+                        className={`font-bold text-xs font-arabic ${
+                          isDark ? 'text-slate-200' : 'text-slate-700'
+                        }`}
+                      >
+                        {language === 'ar' ? 'ممكن (Maybe)' : 'Maybe'}
+                      </h4>
+                      <p className="text-[10px] text-slate-400 font-arabic leading-tight">
+                        {language === 'ar' ? 'منتجات جيدة أو قيد التجربة' : 'Neutral or testing phase'}
+                      </p>
+                    </div>
                   </div>
                   <span className="text-[11px] font-mono tabular-nums text-slate-400">
                     {maybeProducts.length} items
@@ -1220,9 +1265,10 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleUpdateRankWithSession(p.id, 'unranked');
+                            assignProductTier(p.id, 'unranked');
                           }}
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-rose-500 transition-opacity"
+                          title="Move back to Unranked tray"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -1262,13 +1308,18 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                     <div className="w-6 h-6 rounded-full bg-rose-950/70 border border-rose-700/50 flex items-center justify-center text-rose-500">
                       <X className="w-3.5 h-3.5 stroke-[2.5]" />
                     </div>
-                    <h4
-                      className={`font-bold text-xs font-arabic ${
-                        isDark ? 'text-rose-300' : 'text-rose-700'
-                      }`}
-                    >
-                      {language === 'ar' ? 'تخطي (Skip)' : 'Skip'}
-                    </h4>
+                    <div>
+                      <h4
+                        className={`font-bold text-xs font-arabic ${
+                          isDark ? 'text-rose-300' : 'text-rose-700'
+                        }`}
+                      >
+                        {language === 'ar' ? 'تخطي (Skip)' : 'Skip'}
+                      </h4>
+                      <p className="text-[10px] text-slate-400 font-arabic leading-tight">
+                        {language === 'ar' ? 'منتجات لم تناسبك أو قررتِ تخطيها' : 'Did not work or skipped'}
+                      </p>
+                    </div>
                   </div>
                   <span className="text-[11px] font-mono tabular-nums text-slate-400">
                     {skipProducts.length} items
@@ -1311,9 +1362,10 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleUpdateRankWithSession(p.id, 'unranked');
+                            assignProductTier(p.id, 'unranked');
                           }}
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-rose-500 transition-opacity"
+                          title="Move back to Unranked tray"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -1428,9 +1480,9 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleUpdateRankWithSession(p.id, 'favorite');
+                              assignProductTier(p.id, 'favorite');
                             }}
-                            className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/30 text-rose-500"
+                            className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/30 text-rose-500 transition-transform active:scale-90"
                             title="Move to Favorite"
                           >
                             <Heart className="w-3.5 h-3.5 fill-rose-500" />
@@ -1438,9 +1490,9 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleUpdateRankWithSession(p.id, 'recommend');
+                              assignProductTier(p.id, 'recommend');
                             }}
-                            className="p-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/30 text-sky-400"
+                            className="p-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/30 text-sky-400 transition-transform active:scale-90"
                             title="Move to Recommend"
                           >
                             <ThumbsUp className="w-3.5 h-3.5 fill-sky-400" />
@@ -1522,33 +1574,53 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
-                {/* Save & Share Quick Button for Mobile */}
+              <div className="flex items-center gap-1.5">
+                {/* Primary Save Action for Mobile */}
                 <button
-                  onClick={handleSaveAndShare}
+                  onClick={handleSaveToLibrary}
                   disabled={isCapturing || isSaving}
                   className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#C79448] text-slate-950 font-extrabold text-[11px] shadow-sm hover:brightness-105 active:scale-95 transition-all font-arabic disabled:opacity-50 cursor-pointer"
                 >
-                  {isCapturing ? (
-                    <Loader2 className="w-3 h-3 animate-spin text-slate-950" />
-                  ) : isSaving ? (
+                  {isSaving ? (
                     <Loader2 className="w-3 h-3 animate-spin text-slate-950" />
                   ) : (
-                    <Share2 className="w-3 h-3 text-slate-950" />
+                    <Bookmark className="w-3 h-3 fill-slate-950 text-slate-950" />
                   )}
-                  <span>{language === 'ar' ? 'حفظ ومشاركة' : 'Save & Share'}</span>
+                  <span>{language === 'ar' ? 'حفظ التقييم' : 'Save'}</span>
+                </button>
+
+                {/* Secondary Share Action for Mobile */}
+                <button
+                  onClick={handleSaveAndShare}
+                  disabled={isCapturing || isSaving}
+                  title={language === 'ar' ? 'مشاركة كصورة' : 'Share Image'}
+                  className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
+                    isDark
+                      ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-white'
+                      : 'bg-white border-[#E5E5DF] text-slate-700 hover:text-slate-950 shadow-xs'
+                  }`}
+                >
+                  {isCapturing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                  ) : (
+                    <Share2 className="w-3.5 h-3.5 text-[#D4AF37]" />
+                  )}
                 </button>
 
                 {/* Collapse / Expand Toggle */}
                 <button
                   onClick={() => setIsMobileTrayCollapsed((prev) => !prev)}
-                  className="p-1 rounded-lg bg-slate-800/80 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                    isDark
+                      ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-white'
+                      : 'bg-white border-[#E5E5DF] text-slate-600 hover:text-slate-950 shadow-xs'
+                  }`}
                   title={isMobileTrayCollapsed ? 'Expand Dock' : 'Collapse Dock'}
                 >
                   {isMobileTrayCollapsed ? (
-                    <ChevronUp className="w-4 h-4 text-[#D4AF37]" />
+                    <ChevronUp className="w-3.5 h-3.5 text-[#D4AF37]" />
                   ) : (
-                    <ChevronDown className="w-4 h-4 text-slate-400" />
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                   )}
                 </button>
               </div>
@@ -1601,7 +1673,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleUpdateRankWithSession(p.id, 'favorite');
+                              assignProductTier(p.id, 'favorite');
                             }}
                             title={language === 'ar' ? 'مفضل' : 'Favorite'}
                             className="h-7 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 text-amber-400 border border-amber-500/30 flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
@@ -1611,27 +1683,27 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleUpdateRankWithSession(p.id, 'recommend');
+                              assignProductTier(p.id, 'recommend');
                             }}
                             title={language === 'ar' ? 'أوصي به' : 'Recommend'}
                             className="h-7 rounded-lg bg-sky-500/15 hover:bg-sky-500/30 text-sky-400 border border-sky-500/30 flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
                           >
-                            <ThumbsUp className="w-3.5 h-3.5" />
+                            <ThumbsUp className="w-3.5 h-3.5 fill-sky-400" />
                           </button>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleUpdateRankWithSession(p.id, 'maybe');
+                              assignProductTier(p.id, 'maybe');
                             }}
                             title={language === 'ar' ? 'ممكن' : 'Maybe'}
-                            className="h-7 rounded-lg bg-purple-500/15 hover:bg-purple-500/30 text-purple-400 border border-purple-500/30 flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
+                            className="h-7 rounded-lg bg-purple-500/15 hover:bg-purple-500/30 text-purple-400 border border-purple-500/30 flex items-center justify-center transition-transform active:scale-90 cursor-pointer text-xs"
                           >
-                            <Circle className="w-3.5 h-3.5" />
+                            🤔
                           </button>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleUpdateRankWithSession(p.id, 'skip');
+                              assignProductTier(p.id, 'skip');
                             }}
                             title={language === 'ar' ? 'تخطي' : 'Skip'}
                             className="h-7 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-400 border border-rose-500/30 flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
@@ -1684,38 +1756,41 @@ export const RankBoard: React.FC<RankBoardProps> = ({
 
           {/* DESKTOP-ONLY FLOATING ACTION BUTTONS (Hidden on mobile to avoid overlapping Bottom Nav) */}
           <div className="hidden md:flex fixed bottom-4 left-0 right-0 z-20 justify-center items-center gap-3 pointer-events-none p-3">
-            {/* 1. Step 1 -> 2 -> 3 -> 4: Primary Save & Share Button */}
+            {/* 1. Primary Action: Save Rankings to Library */}
             <button
-              onClick={handleSaveAndShare}
+              onClick={handleSaveToLibrary}
               disabled={isCapturing || isSaving}
               className="pointer-events-auto flex items-center gap-2 px-6 sm:px-8 py-3 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#C79448] text-slate-950 font-extrabold text-xs sm:text-sm shadow-2xl shadow-[#D4AF37]/35 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic disabled:opacity-50"
             >
-              {isCapturing ? (
+              {isSaving ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
-                  <span>{language === 'ar' ? 'جاري تصوير اللوحة...' : 'Capturing Board...'}</span>
-                </>
-              ) : isSaving ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
-                  <span>{language === 'ar' ? 'جاري الحفظ في فايربيز...' : 'Saving to Library...'}</span>
+                  <span>{language === 'ar' ? 'جاري الحفظ في مكتبتي...' : 'Saving to Library...'}</span>
                 </>
               ) : (
                 <>
-                  <Share2 className="w-4 h-4 fill-slate-950 text-slate-950" />
-                  <span>{language === 'ar' ? 'حفظ ومشاركة التقييم (Save & Share)' : 'Save & Share'}</span>
+                  <Bookmark className="w-4 h-4 fill-slate-950 text-slate-950" />
+                  <span>{language === 'ar' ? 'حفظ التقييم في مكتبتي' : 'Save Rankings to Library'}</span>
                 </>
               )}
             </button>
 
-            {/* 2. Secondary Save to Library Button */}
+            {/* 2. Secondary Action: Share Board as Image */}
             <button
-              onClick={handleSaveToLibrary}
+              onClick={handleSaveAndShare}
               disabled={isCapturing || isSaving}
-              className="pointer-events-auto flex items-center gap-2 px-5 py-3 rounded-full bg-[#142344]/95 border border-slate-700/80 hover:border-[#D4AF37] text-slate-200 font-semibold text-xs shadow-xl hover:bg-[#1a2d56] active:scale-95 transition-all cursor-pointer font-arabic disabled:opacity-50"
+              className={`pointer-events-auto flex items-center gap-2 px-5 py-3 rounded-full border text-xs font-semibold shadow-xl active:scale-95 transition-all cursor-pointer font-arabic disabled:opacity-50 ${
+                isDark
+                  ? 'bg-[#142344]/95 border-slate-700/80 hover:border-[#D4AF37] text-slate-200 hover:text-white hover:bg-[#1a2d56]'
+                  : 'bg-white/95 border-[#D5D5CE] hover:border-[#8C6D1F] text-slate-800 hover:text-slate-950 hover:bg-slate-50'
+              }`}
             >
-              <Bookmark className="w-4 h-4 text-[#D4AF37]" />
-              <span>{language === 'ar' ? 'حفظ فقط' : 'Save to Library'}</span>
+              {isCapturing ? (
+                <Loader2 className="w-4 h-4 text-[#D4AF37] animate-spin" />
+              ) : (
+                <Share2 className="w-4 h-4 text-[#D4AF37]" />
+              )}
+              <span>{language === 'ar' ? 'مشاركة كصورة' : 'Share as Image'}</span>
             </button>
           </div>
         </div>
@@ -1780,7 +1855,11 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                 {remainingQueue.length > 0 ? (
                   <button
                     onClick={handleStartNewBatch}
-                    className="w-full py-2.5 px-4 rounded-xl border border-slate-700 hover:border-[#D4AF37] text-slate-200 text-xs font-semibold hover:bg-white/5 transition-all cursor-pointer font-arabic flex items-center justify-center gap-2"
+                    className={`w-full py-2.5 px-4 rounded-xl border text-xs font-semibold transition-all cursor-pointer font-arabic flex items-center justify-center gap-2 ${
+                      isDark
+                        ? 'border-slate-700 hover:border-[#D4AF37] text-slate-200 hover:bg-white/5'
+                        : 'border-[#D5D5CE] hover:border-[#8C6D1F] text-slate-800 bg-white hover:bg-slate-50 shadow-xs'
+                    }`}
                   >
                     <RefreshCw className="w-3.5 h-3.5 text-[#D4AF37]" />
                     <span>{language === 'ar' ? 'بدء دفعة جديدة (15 منتج)' : 'Start New Batch (15 Products)'}</span>
@@ -1788,7 +1867,11 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                 ) : (
                   <button
                     onClick={handleSaveToLibrary}
-                    className="w-full py-2.5 px-4 rounded-xl border border-slate-700 hover:border-[#D4AF37] text-slate-200 text-xs font-semibold hover:bg-white/5 transition-all cursor-pointer font-arabic flex items-center justify-center gap-2"
+                    className={`w-full py-2.5 px-4 rounded-xl border text-xs font-semibold transition-all cursor-pointer font-arabic flex items-center justify-center gap-2 ${
+                      isDark
+                        ? 'border-slate-700 hover:border-[#D4AF37] text-slate-200 hover:bg-white/5'
+                        : 'border-[#D5D5CE] hover:border-[#8C6D1F] text-slate-800 bg-white hover:bg-slate-50 shadow-xs'
+                    }`}
                   >
                     <Bookmark className="w-4 h-4 text-[#D4AF37]" />
                     <span>{language === 'ar' ? 'حفظ في مكتبتي' : 'Save to Library'}</span>
@@ -1797,7 +1880,9 @@ export const RankBoard: React.FC<RankBoardProps> = ({
 
                 <button
                   onClick={onNavigateToLibrary}
-                  className="w-full py-2 px-4 text-xs text-slate-400 hover:text-white transition-colors cursor-pointer font-arabic"
+                  className={`w-full py-2 px-4 text-xs transition-colors cursor-pointer font-arabic ${
+                    isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-950'
+                  }`}
                 >
                   {language === 'ar' ? 'الانتقال إلى مكتبتي' : 'Go to Library'}
                 </button>
@@ -1850,24 +1935,24 @@ export const RankBoard: React.FC<RankBoardProps> = ({
 
               {/* CENTER CARD (Matching 6_d35dd700.png compact cohesive card with centered text and 8-12px gap) */}
               <div className="relative w-[240px] xs:w-[255px] sm:w-[270px] h-[330px] sm:h-[345px] flex items-center justify-center mx-auto">
-                {/* TOP: RECOMMEND PILL (Matching 6_d35dd700.png) */}
+                {/* TOP: RECOMMEND PILL (With clear ThumbsUp semantic action) */}
                 <div className="absolute -top-6 left-1/2 -translate-x-1/2 z-20">
                   <button
                     onClick={() => handleSwipeAction('recommend')}
-                    className="px-5 py-1.5 rounded-2xl bg-[#142344]/95 hover:bg-[#1a2d56] border border-slate-600/70 text-slate-200 text-xs font-semibold shadow-xl flex flex-col items-center justify-center cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
+                    className="px-5 py-1.5 rounded-2xl bg-[#142344]/95 hover:bg-[#1a2d56] border border-sky-500/40 text-sky-300 text-xs font-semibold shadow-xl flex flex-col items-center justify-center cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
                   >
-                    <ArrowUp className="w-3.5 h-3.5 text-slate-300 mb-0.5" />
+                    <ThumbsUp className="w-3.5 h-3.5 text-sky-400 mb-0.5 fill-sky-400/20" />
                     <span>{language === 'ar' ? 'أوصي به' : 'Recommend'}</span>
                   </button>
                 </div>
 
-                {/* BOTTOM: MAYBE PILL (Matching 6_d35dd700.png) */}
+                {/* BOTTOM: MAYBE PILL (With thinking affordance) */}
                 <div className="absolute -bottom-5 left-1/2 -translate-x-1/2 z-20">
                   <button
                     onClick={() => handleSwipeAction('maybe')}
-                    className="px-5 py-1.5 rounded-full bg-[#142344]/95 hover:bg-[#1a2d56] border border-slate-600/70 text-slate-200 text-xs font-semibold shadow-xl flex items-center gap-2 cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
+                    className="px-5 py-1.5 rounded-full bg-[#142344]/95 hover:bg-[#1a2d56] border border-purple-500/40 text-purple-300 text-xs font-semibold shadow-xl flex items-center gap-1.5 cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
                   >
-                    <Circle className="w-3.5 h-3.5 text-slate-300" />
+                    <span className="text-xs">🤔</span>
                     <span>{language === 'ar' ? 'ممكن' : 'Maybe'}</span>
                   </button>
                 </div>
@@ -1923,11 +2008,23 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                   )}
                 </div>
               </div>
+
+              {/* Skip for now without ranking button */}
+              {currentProduct && swipeableProducts.length > 1 && (
+                <div className="absolute -bottom-10 left-1/2 -translate-x-1/2 z-10">
+                  <button
+                    onClick={handleSkipWithoutRanking}
+                    className="text-[11px] text-slate-400 hover:text-[#D4AF37] transition-colors cursor-pointer font-arabic flex items-center gap-1 underline underline-offset-4 whitespace-nowrap"
+                  >
+                    <span>{language === 'ar' ? 'تخطي هذا المنتج بدون تقييم مؤقتاً' : 'Skip for now without ranking'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Bottom Undo / Save Controls */}
-          <div className="mt-8 flex items-center gap-3">
+          {/* Bottom Undo / Pause / Save Controls */}
+          <div className="mt-14 flex flex-wrap items-center justify-center gap-3">
             <button
               onClick={handleUndo}
               disabled={history.length === 0}
@@ -1944,6 +2041,20 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             </button>
 
             <button
+              onClick={() => {
+                setPauseToast(true);
+                setTimeout(() => setPauseToast(false), 3000);
+              }}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-full border text-xs font-medium transition-all cursor-pointer ${
+                isDark
+                  ? 'bg-slate-900/80 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'
+                  : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <span>{language === 'ar' ? 'حفظ مؤقت واستئناف لاحقاً' : 'Pause & Resume Later'}</span>
+            </button>
+
+            <button
               onClick={handleSaveToLibrary}
               disabled={isSaving}
               className="flex items-center gap-2 px-6 py-2.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs sm:text-sm shadow-xl shadow-[#D4AF37]/25 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic disabled:opacity-50"
@@ -1956,6 +2067,14 @@ export const RankBoard: React.FC<RankBoardProps> = ({
               <span>{isSaving ? (language === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (language === 'ar' ? 'حفظ في مكتبتي' : 'Save to Library')}</span>
             </button>
           </div>
+
+          {pauseToast && (
+            <div className="mt-3 max-w-md mx-auto px-4 py-2 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[#D4AF37] text-xs font-arabic animate-in fade-in duration-200 text-center">
+              {language === 'ar'
+                ? 'تم حفظ تقدمكِ تلقائياً في المتصفح. يمكنكِ العودة في أي وقت لإكمال التقييم!'
+                : 'Your ranking session is saved locally. You can resume anytime!'}
+            </div>
+          )}
         </div>
       )}
 
@@ -2073,7 +2192,11 @@ export const RankBoard: React.FC<RankBoardProps> = ({
           >
             <button
               onClick={() => setIsBatchCompleteModalOpen(false)}
-              className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/50 transition-colors cursor-pointer"
+              className={`absolute top-4 right-4 p-1.5 rounded-lg transition-colors cursor-pointer ${
+                isDark
+                  ? 'text-slate-400 hover:text-white hover:bg-slate-800/50'
+                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+              }`}
               aria-label="Close"
             >
               <X className="w-4 h-4" />
@@ -2083,7 +2206,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
               <Sparkles className="w-8 h-8 animate-pulse text-[#D4AF37]" />
             </div>
 
-            <h3 className="text-lg sm:text-xl font-bold font-serif-brand mb-1 text-white">
+            <h3 className={`text-lg sm:text-xl font-bold font-serif-brand mb-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
               Cycle Complete! Ready for the next 15 products?
             </h3>
             <p className="text-xs sm:text-sm font-semibold text-[#D4AF37] mb-2 font-arabic">
@@ -2092,7 +2215,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                 : `Cycle ${cycleNumber} Complete • 15 / 15 Ranked`}
             </p>
 
-            <p className="text-xs text-slate-300 mb-4 leading-relaxed font-arabic">
+            <p className={`text-xs mb-4 leading-relaxed font-arabic ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
               {language === 'ar'
                 ? 'لقد قيّمتِ جميع منتجات هذه الدورة بنجاح. شاركي لوحتكِ المرتبة أو ابدئي الدورة التالية لجلب 15 منتجاً جديداً.'
                 : 'All 15 products have been ranked in this cycle. Share your ranking or start the next cycle for 15 new products.'}
@@ -2167,7 +2290,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
               isDark ? 'bg-[#0E162E] border-[#D4AF37]/40 text-[#F5F5F0]' : 'bg-white border-[#E5E5DF] text-[#0A1128]'
             }`}
           >
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-3">
+            <div className={`flex items-center justify-between pb-3 border-b mb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
               <div className="flex items-center gap-2">
                 <Bookmark className="w-4 h-4 text-[#D4AF37]" />
                 <h3 className="text-sm font-bold font-arabic">
@@ -2176,13 +2299,17 @@ export const RankBoard: React.FC<RankBoardProps> = ({
               </div>
               <button
                 onClick={() => setIsReRankModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white transition-colors cursor-pointer"
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  isDark
+                    ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                }`}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-400 mb-3 font-arabic">
+            <p className={`text-xs mb-3 font-arabic ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               {language === 'ar'
                 ? 'اختاري المنتج الذي ترغبين بإعادته لقائمة "بانتظار التقييم" لتعديل مرتبته:'
                 : 'Select any product from your ranked library to move it back to Unranked for re-ranking:'}

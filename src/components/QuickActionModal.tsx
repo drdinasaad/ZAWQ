@@ -95,7 +95,9 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
             </div>
             <button
               onClick={onClose}
-              className="p-1 rounded-lg text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+              className={`p-1 rounded-lg transition-colors cursor-pointer ${
+                isDark ? 'text-slate-400 hover:text-white' : 'text-slate-400 hover:text-slate-900'
+              }`}
               aria-label="Close dialog"
             >
               <X className="w-4 h-4" />

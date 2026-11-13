@@ -64,6 +64,8 @@ interface ActiveIngredientInfo {
   idealForAr: string;
   cautionEn: string;
   cautionAr: string;
+  compatibilityEn: string;
+  compatibilityAr: string;
 }
 
 interface CuratedRoutineItem {
@@ -95,53 +97,61 @@ const INGREDIENTS_BY_CONCERN: Record<SkinConcernType, ActiveIngredientInfo> = {
     nameEn: 'Salicylic Acid 2% (BHA) + Zinc PCA',
     nameAr: 'حمض الساليسيليك 2% (BHA) + زنك بي سي إيه',
     category: 'Beta Hydroxy Acid & Sebum Regulator',
-    benefitEn: 'Penetrates deep inside oily pores to dissolve stubborn sebum, reduce inflammation, and prevent bacterial breakouts without stripping moisture.',
-    benefitAr: 'حمض ذائب في الدهون يتغلغل بعمق داخل المسام لإذابة الزهم المتراكم وتنظيف الرؤوس السوداء ومنع البكتيريا المسببة للحبوب بدون تجفيف البشرة.',
-    mechanismEn: 'Keratolytic lipid-soluble exfoliation that unglues dead skin cells inside pore walls and lowers inflammatory markers.',
-    mechanismAr: 'تقشير كيراتيني ذائب في الدهون يفكك التصاق خلايا الجلد الميتة داخل بطانة المسام ويقلل الإفراز الدهني المفرط.',
-    idealForEn: 'Oily, acne-prone, blackhead-troubled Egyptian skin in hot weather',
-    idealForAr: 'البشرة الدهنية والمعرضة للحبوب والرؤوس السوداء في حرارة الصيف المصري',
-    cautionEn: 'Use 2-3 times weekly at night. Always wear broad-spectrum SPF in the morning.',
-    cautionAr: 'يُفضل استخدامه 2-3 مرات أسبوعياً ليلاً مع الالتزام التام بواقي الشمس صباحاً.',
+    benefitEn: 'Penetrates inside oily pores to dissolve excess sebum, unclog micro-comedones, and refine skin texture without stripping barrier moisture.',
+    benefitAr: 'حمض دهني لطيف يتغلغل داخل المسام لإذابة الزهم المتراكم وتنظيف الرؤوس السوداء وتحسين ملمس البشرة بدون تجفيف الحاجز الواقي.',
+    mechanismEn: 'Oil-soluble exfoliation that loosens dead skin build-up within pore walls and normalizes surface shine.',
+    mechanismAr: 'تقشير سطحي لطيف ذائب في الدهون يزيل تراكم الخلايا الميتة وينظم لمعان البشرة الدهنية.',
+    idealForEn: 'Oily, combination, and congestion-prone skin',
+    idealForAr: 'البشرة الدهنية والمختلطة والمعرضة للرؤوس السوداء والمسام الواسعة',
+    cautionEn: 'Use 2-3 evenings weekly. Always apply broad-spectrum sunscreen in the morning.',
+    cautionAr: 'يُستخدم 2-3 مرات أسبوعياً مساءً مع الالتزام اليومي بواقي الشمس صباحاً.',
+    compatibilityEn: 'Synergy: Hyaluronic Acid, Niacinamide, Ceramides. Incompatibility: Avoid layering with strong Retinol or high-strength AHAs on the same night.',
+    compatibilityAr: 'التوافق: ممتاز مع الهيالورونيك والنياسيناميد والسيراميد. تجنبي الخلط المباشر في نفس المساء مع الريتينول المركز أو المقشرات القوية.',
   },
   pigmentation: {
-    nameEn: 'Alpha Arbutin 2% + Glycolic Acid (AHA) & Vit C',
-    nameAr: 'ألفا أربوتين 2% + حمض الجليكوليك وفيتامين سي',
-    category: 'Tyrosinase Inhibitor & Cellular Turnover Accelerator',
-    benefitEn: 'Directly suppresses melanin overproduction, fading stubborn post-acne marks, sun spots, and melasma for a radiant, uniform complexion.',
-    benefitAr: 'يثبط إنزيم التيروزيناز المسؤول عن تصبغ الميلانين، فيفتح آثار الحبوب القديمة والبقع الشمسية والكلف لتوحيد لون البشرة بفاعلية آمنة.',
-    mechanismEn: 'Blocks tyrosinase enzyme cascade and accelerates cellular renewal of pigmented stratum corneum layers.',
-    mechanismAr: 'يوقف نشاط إنزيم التيروزيناز مع تجديد خلايا الطبقة القرنية السطحية المتصبغة بسرعة وأمان.',
-    idealForEn: 'Post-inflammatory hyperpigmentation (PIH), dullness, uneven skin tone',
-    idealForAr: 'تصبغات ما بعد الحبوب، البقع الداكنة، وبهتان البشرة وعدم تجانس اللون',
-    cautionEn: 'Must be combined with daily SPF 50+. Avoid mixing with strong retinoids on the same evening.',
-    cautionAr: 'ضرورة استخدام واقي شمس SPF 50+ يومياً وتجنب الخلط مع الريتينول القوي في نفس المساء.',
+    nameEn: 'Alpha Arbutin 2% + Glycolic Acid & Vitamin C Derivative',
+    nameAr: 'ألفا أربوتين 2% + حمض الجليكوليك ومشتق فيتامين سي',
+    category: 'Brightening Complex & Surface Renewal',
+    benefitEn: 'Helps balance surface tone, visibly fading post-blemish marks and sun spots for a luminous, even-toned complexion.',
+    benefitAr: 'يساعد على توحيد لون البشرة وتفتيح مظهر البقع الشمسية وآثار الحبوب السطحية لمنح الوجه نضارة وإشراقة طبيعية.',
+    mechanismEn: 'Assists in evening out melanin distribution while gently promoting fresh surface cellular turnover.',
+    mechanismAr: 'يساعد في تقليل ظهور التصبغات السطحية مع تحفيز تجدد خلايا البشرة الخارجية بلطف.',
+    idealForEn: 'Uneven tone, sun spots, and post-blemish discoloration',
+    idealForAr: 'تفاوت لون البشرة، البقع الداكنة السطحية، والبهتان بعد التعرض للشمس',
+    cautionEn: 'Mandatory daily broad-spectrum SPF 50+. Patch test before first application.',
+    cautionAr: 'ضرورة استخدام واقي شمس SPF 50+ يومياً صباحاً، واختبار المنتج على مساحة صغيرة أولاً.',
+    compatibilityEn: 'Synergy: Niacinamide, Hyaluronic Acid, Daily Sunscreen. Incompatibility: Do not combine pure L-Ascorbic Acid and aggressive exfoliating acids simultaneously if skin is reactive.',
+    compatibilityAr: 'التوافق: يتناغم بامتياز مع النياسيناميد وواقي الشمس. يُفضل عدم خلطه مع مقشرات كيميائية حارقة لتجنب التهيج.',
   },
   hairloss: {
-    nameEn: 'Pure Rosemary Extract + Multi-Peptides & Caffeine',
-    nameAr: 'مستخلص الروزماري النقي + مركب الببتيدات والكافيين',
-    category: 'Microcirculation & Follicle Densifier',
-    benefitEn: 'Stimulates micro-capillary blood flow to the hair follicles, blocks local DHT conversion, and anchors the hair root for visible density.',
-    benefitAr: 'ينشط الدورة الدموية الشعرية في فروة الرأس، ويقلل تحول هرمون DHT المسبب لضعف البصيلات، ليقوي جذور الشعر ويقلل التساقط ويزيد الكثافة.',
-    mechanismEn: 'Increases vascular endothelial growth factor (VEGF), extending the hair growth (anagen) phase.',
-    mechanismAr: 'يرفع تدفق الدم الحامل للأكسجين والمغذيات للبصيلة ويمدد مرحلة نمو الشعرة (Anagen phase).',
-    idealForEn: 'Diffuse shedding, thinning crown, weak roots, and postpartum hair loss',
-    idealForAr: 'التساقط الموسمي، فراغات مقدمة الرأس، وضعف الجذور وتساقط ما بعد الإجهاد',
-    cautionEn: 'Massage onto clean scalp for 3 minutes. Consistent use for 6-8 weeks yields clinical density.',
-    cautionAr: 'يُدلك بلطف على فروة الرأس لمدة 3 دقائق يومياً، والالتزام 6-8 أسابيع يعطي نتائج واضحة.',
+    nameEn: 'Rosemary Extract + Multi-Peptides & Caffeine',
+    nameAr: 'مستخلص الروزماري + مركب الببتيدات والكافيين',
+    category: 'Scalp Revitalizer & Follicle Tonic',
+    benefitEn: 'Nourishes the scalp environment, invigorates micro-circulation, and reinforces root anchorage for healthier-looking density.',
+    benefitAr: 'يغذي بيئة فروة الرأس وينشط الدورة الدموية السطحية ويقوي مظهر الجذور ليمنح الشعر كثافة وحيوية صحية.',
+    mechanismEn: 'Delivers peptide nutrients and botanical caffeine directly to the scalp to refresh and support hair strands.',
+    mechanismAr: 'يمد بصيلات الشعر بالمغذيات الببتيدية وخلاصة الكافيين لتعزيز مظهر الشعر وكثافته اليومية.',
+    idealForEn: 'Seasonal shedding, weak roots, and thinning appearance',
+    idealForAr: 'التساقط الموسمي، ضعف مظهر الجذور، والشعر المجهد',
+    cautionEn: 'Gently massage onto clean, towel-dry scalp for 2-3 minutes. Leave in without rinsing.',
+    cautionAr: 'يُدلك بلطف على فروة رأس نظيفة لمدة 2-3 دقائق بدون شطف.',
+    compatibilityEn: 'Synergy: Scalp serums, gentle sulfate-free shampoos. Incompatibility: Avoid applying heavy styling waxes directly to the scalp pores.',
+    compatibilityAr: 'التوافق: آمن مع معظم شامبوهات العناية اللطيفة وسيرومات الترطيب. تجنبي وضع واكس أو كريمات تصفيف ثقيلة على مسام الفروة مباشرة.',
   },
   dryness: {
-    nameEn: 'Essential Ceramides (1, 3, 6-II) + Multi-Hyaluronic Acid',
-    nameAr: 'السيراميدات الثلاثية الأساسية + حمض الهيالورونيك متعدد الجزيئات',
-    category: 'Skin Barrier Lipid Cement & Moisture Reservoir',
-    benefitEn: 'Reconstructs the lipid matrix of the damaged skin barrier, locking in water and instantly halting transepidermal water loss (TEWL).',
-    benefitAr: 'يعيد بناء الإسمنت الدهني لحاجز البشرة الواقي، ويحبس الرطوبة داخل الطبقات العميقة لمنع الجفاف والتحسس والتقشر تماماً.',
-    mechanismEn: 'Biomimetic lamellar lipid integration mimicking natural skin stratum corneum structure.',
-    mechanismAr: 'تكامل دهني بيولوجي مطابق لطبقات الجلد الطبيعية يمنع تسرب الرطوبة ويصلح التهتك الميكانيكي.',
-    idealForEn: 'Dehydrated, barrier-compromised, flaking, or overly sensitive skin',
-    idealForAr: 'البشرة شديدة الجفاف، متضررة الحاجز، المتقشرة أو المتهيجة من المقشرات القوية',
-    cautionEn: 'Apply on slightly damp skin to maximize hyaluronic moisture retention.',
-    cautionAr: 'يُفضل وضعه على بشرة مبللة قليلاً بعد الغسول لامتصاص الهيالورونيك أقصى قدر من الماء.',
+    nameEn: 'Ceramides Complex (1, 3, 6-II) + Multi-Hyaluronic Acid',
+    nameAr: 'مركب السيراميدات المتعددة + حمض الهيالورونيك',
+    category: 'Moisture Barrier Support & Hydration Buffer',
+    benefitEn: 'Replenishes essential moisture lipids, soothes feeling of tightness, and locks in hydration for a supple, calm barrier.',
+    benefitAr: 'يعزز دهون الترطيب الطبيعية، ويهدئ الإحساس بالشد، ويحبس الماء داخل البشرة لمظهر نضر ومريح.',
+    mechanismEn: 'Mimics skin surface lipid structure to prevent transepidermal moisture loss.',
+    mechanismAr: 'يتكامل مع الطبقة القرنية السطحية لحبس الرطوبة ومنع جفاف البشرة المجهدة.',
+    idealForEn: 'Dry, tight, peeling, or weather-exposed barrier skin',
+    idealForAr: 'البشرة الجافة، المشدودة، أو المتهيجة بسبب تغيرات الطقس والمقشرات',
+    cautionEn: 'Apply over slightly damp skin right after cleansing to maximize water-binding efficacy.',
+    cautionAr: 'يُوضع على بشرة رطبة بعد الغسول مباشرة لتحقيق أقصى امتصاص وترطيب.',
+    compatibilityEn: 'Synergy: Compatible with all active ingredients as a protective barrier buffer. Incompatibility: None.',
+    compatibilityAr: 'التوافق: متوافق مع كافة الروتينات التجميلية ويعمل كحاجز حماية مهدئ عند استخدام الأحماض.',
   },
 };
 
@@ -240,23 +250,23 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
     // Store for quick discovery box action
     setLastRecommendedProducts(matched);
 
-    // Format with clinical rationale "Why I chose this for you"
+    // Format with cosmetic routine rationale "Why I chose this for you"
     return matched.map((prod) => {
       let whyEn = '';
       let whyAr = '';
 
       if (concern === 'acne') {
-        whyEn = `Clinically chosen because its concentrated Salicylic/Niacinamide controls sebum and unclogs micro-comedones without drying sensitive cheeks.`;
-        whyAr = `اخترتهولك صيدلانياً لأن تركيبته الغنية بالساليسيليك والزنك بتنظف المسام من العمق وبتمنع الحبوب بدون جفاف أو قشور.`;
+        whyEn = `Chosen for your cosmetic routine because its balanced Salicylic/Zinc formula clarifies congested pores and reduces surface shine gently without over-drying.`;
+        whyAr = `اخترته لكِ لروتينكِ التجميلي لأن تركيبته المتوازنة بالساليسيليك والزنك بتنظف المسام بلطف وتقلل اللمعان بدون جفاف.`;
       } else if (concern === 'pigmentation') {
-        whyEn = `Chosen because of its pure Tyrosinase inhibitors that fade persistent brown acne scars and Egyptian sun spots safely.`;
-        whyAr = `اخترتهولك صيدلانياً لأنه بيوقف إنزيم التصبغ فبيفتح آثار الحبوب القديمة والبقع الشمسية ويوحد لون البشرة بسرعة.`;
+        whyEn = `Chosen because of its brightening actives that help visibly even out skin tone and fade surface post-sun marks.`;
+        whyAr = `اخترته لكِ لروتينكِ التجميلي لأنه غني بمكونات التفتيح التي تساعد على توحيد لون البشرة وتفتيح مظهر البقع السطحية.`;
       } else if (concern === 'hairloss') {
-        whyEn = `Contains active peptides and circulation boosters that strengthen the hair follicle anchor, reducing seasonal and stress shedding.`;
-        whyAr = `اخترتهولك صيدلانياً لأن الببتيدات ومستخلصات الفروة بتغذي البصيلة من الجذور وتوقف التساقط وتزيد كثافة الشعر.`;
+        whyEn = `Formulated with nourishing peptides and scalp conditioners that revitalize hair roots and support thicker-looking strands.`;
+        whyAr = `اخترته لكِ لروتين العناية بالشعر لأنه مدعم بالببتيدات ومغذيات الفروة التي تدعم قوة الخصلات ومظهر الكثافة.`;
       } else {
-        whyEn = `Contains clinical-grade Ceramides and Hyaluronic molecules that repair cracked barrier lipids, delivering lasting barrier hydration.`;
-        whyAr = `اخترتهولك صيدلانياً لأنه بيحتوي على سيراميدات حيوية بترمم حاجز البشرة التالف فورياً وتمنع فقدان الرطوبة.`;
+        whyEn = `Infused with essential Ceramides and Hyaluronic hydration to nurture barrier moisture and restore silky softness.`;
+        whyAr = `اخترته لكِ لروتين الترطيب اليومي لاحتوائه على سيراميدات حيوية وهيالورونيك للمحافظة على ترطيب البشرة ونعومتها.`;
       }
 
       return {
@@ -275,15 +285,15 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
     });
   };
 
-  // Initial welcome message from Pharmacist AI "خبيرة زوق"
+  // Initial welcome message from Zawq Beauty Advisor "خبيرة زوق"
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([
     {
       id: 'msg-welcome',
       sender: 'expert',
       text:
         language === 'ar'
-          ? `أهلاً بيكي يا فندم! 🌸 أنا د. نورهان - "خبيرة زوق" (Zawq Beauty Expert)، استشارية الصيدلة والعناية السريرية بالبشرة والشعر.\n\nهدفي أوصلك للعلاج الطبي الصحيح بدون ما تضيعي آلاف الجنيهات في عبوات كاملة قد لا تناسبكِ.\n\nقوليلي، إيه المشكلة الأساسية اللي مسببالك إزعاج حالياً؟`
-          : `Welcome! 🌸 I am Dr. Nourhan - "Zawq Beauty Expert", clinical pharmacist and skincare advisor.\n\nMy role is to diagnose your primary skin/hair concern, recommend the exact active ingredient, and match you with safe 2ml discovery samples before committing to expensive full bottles.\n\nWhat is your main concern right now?`,
+          ? `أهلاً بيكي! 🌸 أنا خبيرة زوق للعناية بالبشرة والشعر (Zawq Beauty Advisor).\n\nمهمتي مساعدتكِ في اختيار المكونات الفعالة والمنتجات التجميلية الأنسب لروتينكِ اليومي، واقتراح عينات تجربة 2ml لاختبار ملاءمتها لبشرتكِ بأمان قبل شراء العبوات الكاملة.\n\nقوليلي، إيه الهدف أو التحدي الأساسي لروتينكِ حالياً؟`
+          : `Welcome! 🌸 I am your Zawq Beauty Advisor.\n\nMy role is to help you select effective cosmetic active ingredients, harmonize your routine, and match you with safe 2ml discovery samples to test before committing to full bottles.\n\nWhat is your main cosmetic skincare or haircare goal today?`,
       chips: [
         language === 'ar' ? 'حب الشباب والمسام (Acne)' : 'Acne & Pores',
         language === 'ar' ? 'التصبغات والبقع (Pigmentation)' : 'Pigmentation & Spots',
@@ -325,15 +335,15 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
 
     setChatHistory((prev) => [...prev, userMsg]);
 
-    // Step 1: Pharmacist explains and highlights the ACTIVE INGREDIENT first
+    // Step 1: Beauty Advisor explains the ACTIVE INGREDIENT first
     setTimeout(() => {
       const activeIngredientMsg: ChatMessage = {
         id: `expert-ingredient-${Date.now()}`,
         sender: 'expert',
         text:
           language === 'ar'
-            ? `تشخيص ممتاز يا فندم! 🩺 صيدلانياً، الحل الجذري مش بكثرة الكريمات التجارية، بل باستهداف **المادة الفعالة المعتمدة طبياً** لمشكلتكِ.\n\nالمادة الفعالة الأساسية التي أوصي بها لكِ هي: **${ingInfo.nameAr}**.\n\nشاهدي شرح آلية عمل المادة وتأثيرها على خلايا الجلد بالأسفل:`
-            : `Accurate clinical diagnosis! 🩺 The real medical solution starts with identifying the proven **Active Ingredient** that directly targets your cellular concern.\n\nThe active ingredient I prescribe for you is: **${ingInfo.nameEn}**.\n\nReview the clinical mechanism below:`,
+            ? `اختيار موفق! ✨ في روتين العناية التجميلية، الحل يكمن في اختيار **المادة الفعالة المناسبة** لطبيعة بشرتكِ واستخدامها بانتظام.\n\nالمكون الفعال الرئيسي الذي أقترحه لروتينكِ هو: **${ingInfo.nameAr}**.\n\nشاهدي شرح الفوائد والتوافق التجميلي بالأسفل:`
+            : `Great choice! ✨ In a healthy cosmetic routine, the best results come from targeted, proven **Active Ingredients** paired safely.\n\nThe active ingredient recommended for your routine is: **${ingInfo.nameEn}**.\n\nReview the cosmetic benefits and compatibility below:`,
         activeIngredientCard: ingInfo,
         timestamp: 'Just now',
       };
@@ -348,14 +358,14 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
           sender: 'expert',
           text:
             language === 'ar'
-              ? `دلوقتي، بحثتلك في قاعدة بيانات "زوق" عن أفضل المنتجات الأصلية المتوفرة في مصر التي تحتوي على تركيز معتمد من **${ingInfo.nameAr}**.\n\nتقدري تطلبي عينات تجربة 2ml تبدأ من 35-50 جنيه فقط لتجربتها على بشرتكِ بأمان قبل شراء العبوة الكاملة:`
-              : `Now, I have matched the top authenticated formulas in our Egyptian database containing verified concentrations of **${ingInfo.nameEn}**.\n\nYou can order 2ml discovery samples starting from just 35-50 EGP to patch-test safely before buying full bottles:`,
+              ? `بحثت لكِ في قاعدة بيانات "زوق" عن المنتجات التجميلية الموثوقة التي تحتوي على **${ingInfo.nameAr}**.\n\nتقدري تطلبي عينات تجربة 2ml تبدأ من 35-50 جنيه لتجربتها على بشرتكِ بأمان قبل شراء العبوة الكاملة:`
+              : `I have matched authenticated products from our database formulated with **${ingInfo.nameEn}**.\n\nYou can order 2ml discovery samples starting from 35-50 EGP to patch-test safely before buying full bottles:`,
           recommendations,
           chips: [
             language === 'ar'
               ? 'أضيفي بوكس العينات الثلاثي للحقيبة (135 ج.م)'
               : 'Add 3-Sample Box to Cart (135 EGP)',
-            language === 'ar' ? 'تشخيص مشكلة تانية' : 'Diagnose Another Concern',
+            language === 'ar' ? 'استشارة هدف آخر' : 'Explore Another Concern',
             language === 'ar' ? 'كيف أحصل على نقاط تدوير (+50)؟' : 'How to get Eco Points (+50)?',
           ],
           timestamp: 'Just now',
@@ -401,8 +411,8 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
           sender: 'expert',
           text:
             language === 'ar'
-              ? 'أنا معاكي! إيه المشكلة التانية اللي حابة تستشيري خبيرة زوق فيها؟'
-              : 'Certainly! Which other concern would you like Dr. Nourhan to diagnose?',
+              ? 'أنا معاكي! إيه الهدف أو الاستفسار التاني اللي حابة تستشيري خبيرة زوق فيه؟'
+              : 'Certainly! Which other concern or goal would you like to explore with Zawq Beauty Advisor?',
           chips: [
             language === 'ar' ? 'حب الشباب والمسام (Acne)' : 'Acne & Pores',
             language === 'ar' ? 'التصبغات والبقع (Pigmentation)' : 'Pigmentation & Spots',
@@ -435,6 +445,53 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
     const lower = textToSend.toLowerCase();
 
     setTimeout(() => {
+      // 1. Ingredient synergy & incompatibility questions
+      if (
+        (lower.includes('ريتينول') || lower.includes('retinol')) &&
+        (lower.includes('فيتامين') || lower.includes('vitamin c') || lower.includes('ساليسيليك') || lower.includes('bha') || lower.includes('aha') || lower.includes('أحماض'))
+      ) {
+        setChatHistory((prev) => [
+          ...prev,
+          {
+            id: `reply-compat-${Date.now()}`,
+            sender: 'expert',
+            text:
+              language === 'ar'
+                ? `سؤال ذكي جداً ومهم لحماية حاجز بشرتكِ! 🛡️\n\n**قاعدة التوافق التجميلي الأساسية:**\n• لا تخلطي الريتينول مع فيتامين سي النقي أو مقشرات AHA/BHA في نفس الروتين المسائي منعاً للتهيج والاحمرار.\n• **الروتين الأفضل:** استخدمي فيتامين سي صباحاً متبوعاً بواقي الشمس، والريتينول ليلاً (2-3 مرات أسبوعياً فقط).\n• بينهما، احرصي على ترطيب مكثف بالسيراميد أو الهيالورونيك لدعم الحاجز الواقي.`
+                : `An excellent question for skin barrier safety! 🛡️\n\n**Cosmetic Compatibility Rule:**\n• Never layer strong Retinol with pure Vitamin C or direct AHA/BHA acids in the same evening routine to prevent irritation.\n• **Best Routine Harmony:** Apply Vitamin C in the morning followed by SPF 50+, and reserve Retinol for alternate evenings (2-3x weekly).\n• Always buffer with Ceramides or Hyaluronic Acid to nurture your moisture barrier.`,
+            chips: [
+              language === 'ar' ? 'الجفاف وترميم الحاجز (Dryness)' : 'Dryness & Barrier',
+              language === 'ar' ? 'التصبغات والبقع (Pigmentation)' : 'Pigmentation & Spots',
+              language === 'ar' ? 'حب الشباب والمسام (Acne)' : 'Acne & Pores',
+            ],
+            timestamp: 'Just now',
+          },
+        ]);
+        return;
+      }
+
+      // 2. Sunscreen / UV protection queries
+      if (lower.includes('واقي') || lower.includes('شمس') || lower.includes('sunscreen') || lower.includes('spf')) {
+        setChatHistory((prev) => [
+          ...prev,
+          {
+            id: `reply-spf-${Date.now()}`,
+            sender: 'expert',
+            text:
+              language === 'ar'
+                ? `واقي الشمس هو الخطوة التجميلية الأهم رقم #1 في مناخ مصر المشمس! ☀️\n\nأي روتين تفتيح أو معالجة للآثار بدون واقي شمس يومي واسع المجال (SPF 50+) يفقد 80% من فعاليته لأن الأشعة فوق البنفسجية تعيد تحفيز التصبغات وتكسر الكولاجين.\n\nهل ترغبين في استكشاف واقيات الشمس الخفيفة المناسبة للبشرة الدهنية أو المختلطة؟`
+                : `Sunscreen is the #1 foundational step in our sunny climate! ☀️\n\nAny cosmetic brightening routine without broad-spectrum SPF 50+ loses most of its benefits because UV rays re-trigger melanin oxidation and break down collagen.\n\nWould you like recommendations for light, non-comedogenic sunscreens?`,
+            chips: [
+              language === 'ar' ? 'التصبغات والبقع' : 'Pigmentation & Spots',
+              language === 'ar' ? 'حب الشباب والمسام' : 'Acne & Pores',
+            ],
+            timestamp: 'Just now',
+          },
+        ]);
+        return;
+      }
+
+      // 3. Main concerns
       if (lower.includes('حبوب') || lower.includes('مسام') || lower.includes('acne') || lower.includes('oily')) {
         handleDiagnoseConcern('acne');
       } else if (lower.includes('تصبغ') || lower.includes('بقع') || lower.includes('كلف') || lower.includes('pigment')) {
@@ -451,8 +508,8 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
             sender: 'expert',
             text:
               language === 'ar'
-                ? `فهمت استفسارك بخصوص "${textToSend}". كصيدلانية، أنصحكِ دائماً بالتركيز على المشكلة الأبرز لبشرتكِ أولاً لتحديد المادة الفعالة المناسبة وتجنب تضارب الأحماض.\n\nاختاري الحالة الأقرب لوصف مشكلتكِ لتقديم بروتوكول العينات المناسب:`
-                : `I noted your question about "${textToSend}". As a pharmacist, I advise focusing on the primary active ingredient first to avoid conflicting actives.\n\nPlease select the primary concern closest to what you are experiencing:`,
+                ? `استفسارك بخصوص "${textToSend}" وصلني باهتمام. كخبيرة تجميل، أنصحكِ دائماً بالتركيز على المكون الفعال الأنسب لاحتياج بشرتكِ الأساسي أولاً، والبدء بعينة تجربة 2ml.\n\nاختاري الهدف الأقرب لمظهر بشرتكِ حالياً لنعرض لكِ المكونات المناسبة:`
+                : `Thank you for asking about "${textToSend}". As a cosmetic advisor, I recommend targeting your primary skin focus first with proven actives, starting with a 2ml discovery sample.\n\nPlease select your primary focus:`,
             chips: [
               language === 'ar' ? 'حب الشباب والمسام' : 'Acne & Pores',
               language === 'ar' ? 'التصبغات والبقع' : 'Pigmentation',
@@ -604,7 +661,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
               <div className="relative">
                 <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] p-0.5 flex items-center justify-center shadow-md">
                   <div className="w-full h-full rounded-full bg-slate-950 flex items-center justify-center text-[#D4AF37]">
-                    <Stethoscope className="w-5 h-5" />
+                    <Sparkles className="w-5 h-5" />
                   </div>
                 </div>
                 <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-slate-950" />
@@ -618,17 +675,17 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                   >
                     <span>{language === 'ar' ? 'خبيرة زوق' : 'Zawq Beauty Expert'}</span>
                     <span className="text-[#D4AF37] text-xs font-sans ml-1.5 font-bold">
-                      (Pharmacist AI)
+                      (Beauty Advisor)
                     </span>
                   </h3>
                   <span className="px-2 py-0.5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/30 text-[#D4AF37] text-[10px] font-bold">
-                    CLINICAL
+                    COSMETIC EXPERT
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 font-arabic">
                   {language === 'ar'
-                    ? 'د. نورهان • صيدلانية واستشارية عناية بالبشرة والشعر'
-                    : 'Dr. Nourhan • Skincare Pharmacist & Discovery Consultant'}
+                    ? 'خبيرة زوق • استشارية التجميل والعناية الروتينية بالبشرة'
+                    : 'Zawq Advisor • Cosmetic Skincare & Routine Consultant'}
                 </p>
               </div>
             </div>
@@ -637,6 +694,16 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping inline-block" />
               <span>{language === 'ar' ? 'متصلة الآن' : 'Online'}</span>
             </div>
+          </div>
+
+          {/* Medical Disclaimer Banner */}
+          <div className="my-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2 text-xs">
+            <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-amber-200/90 font-arabic leading-relaxed text-[11px]">
+              {language === 'ar'
+                ? 'تنبيه: جميع التوجيهات والمقترحات المقدمة هي إرشادات تجميلية روتينية للعناية اليومية بالبشرة والشعر، ولا تُعد تشخيصاً طبياً أو علاجاً سريرياً أو بديلاً عن استشارة طبيب الأمراض الجلدية المختص.'
+                : 'Notice: All recommendations and guidance are cosmetic daily routine suggestions and do not constitute clinical diagnoses, medical treatments, or a substitute for professional dermatological consultation.'}
+            </p>
           </div>
 
           {/* Shelf Scanner Vision AI Banner */}
@@ -784,13 +851,13 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                 >
                   {msg.sender === 'expert' && (
                     <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#D4AF37] mb-1.5 font-arabic">
-                      <Stethoscope className="w-3.5 h-3.5" />
-                      <span>{language === 'ar' ? 'د. نورهان • خبيرة زوق الصيدلانية' : 'Dr. Nourhan • Skincare Pharmacist'}</span>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{language === 'ar' ? 'خبيرة زوق • استشارية العناية التجميلية' : 'Zawq Advisor • Beauty Expert'}</span>
                     </div>
                   )}
                   <p className="font-arabic whitespace-pre-line text-[12px]">{msg.text}</p>
 
-                  {/* ACTIVE INGREDIENT HIGHLIGHT CARD (Pharmacist Prescription) */}
+                  {/* ACTIVE INGREDIENT HIGHLIGHT CARD (Cosmetic Guidance) */}
                   {msg.activeIngredientCard && (
                     <div className="mt-3 p-3.5 rounded-2xl bg-gradient-to-br from-[#121B3A] to-[#0A1024] border-2 border-[#D4AF37]/60 shadow-xl text-left">
                       <div className="flex items-center justify-between pb-2 border-b border-[#D4AF37]/30 mb-2">
@@ -800,7 +867,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                           </div>
                           <div>
                             <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                              {language === 'ar' ? 'المادة الفعالة الموصى بها طبياً' : 'Prescribed Active Ingredient'}
+                              {language === 'ar' ? 'المكون الفعال التجميلي الأنسب' : 'Key Cosmetic Active Ingredient'}
                             </span>
                             <h4 className="text-sm font-bold text-[#F3E5AB]">
                               {language === 'ar'
@@ -810,14 +877,14 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                           </div>
                         </div>
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-mono">
-                          CLINICAL GRADE
+                          COSMETIC GRADE
                         </span>
                       </div>
 
                       <div className="space-y-2 text-[11px]">
                         <div>
                           <span className="font-bold text-[#D4AF37] block font-arabic mb-0.5">
-                            {language === 'ar' ? 'آلية العمل الدوائية في البشرة:' : 'Pharmacological Mechanism:'}
+                            {language === 'ar' ? 'الفوائد التجميلية وآلية التأثير:' : 'Cosmetic Benefits & Action:'}
                           </span>
                           <p className="text-slate-200 font-arabic leading-relaxed">
                             {language === 'ar'
@@ -826,8 +893,23 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                           </p>
                         </div>
 
+                        {/* Synergies & Incompatibilities */}
+                        {(msg.activeIngredientCard.compatibilityAr || msg.activeIngredientCard.compatibilityEn) && (
+                          <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-700/80 text-[10px] font-arabic space-y-1">
+                            <span className="font-bold text-[#D4AF37] block uppercase tracking-wider flex items-center gap-1">
+                              <ShieldCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
+                              <span>{language === 'ar' ? 'التوافق والتعارض التجميلي:' : 'Compatibility & Layering:'}</span>
+                            </span>
+                            <p className="text-slate-300 leading-relaxed">
+                              {language === 'ar'
+                                ? msg.activeIngredientCard.compatibilityAr
+                                : msg.activeIngredientCard.compatibilityEn}
+                            </p>
+                          </div>
+                        )}
+
                         <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 font-arabic text-[10px]">
-                          <strong>{language === 'ar' ? 'نصيحة الصيدلانية للاستخدام:' : 'Pharmacist Usage Tip:'} </strong>
+                          <strong>{language === 'ar' ? 'إرشادات الاستخدام الآمن:' : 'Safe Application Guidelines:'} </strong>
                           {language === 'ar'
                             ? msg.activeIngredientCard.cautionAr
                             : msg.activeIngredientCard.cautionEn}

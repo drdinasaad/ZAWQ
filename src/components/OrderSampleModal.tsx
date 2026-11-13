@@ -64,7 +64,9 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
       >
         <button
           onClick={onClose}
-          className="absolute top-5 right-5 p-1.5 rounded-lg text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+          className={`absolute top-5 right-5 p-1.5 rounded-lg transition-colors cursor-pointer ${
+            isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+          }`}
         >
           <X className="w-5 h-5" />
         </button>

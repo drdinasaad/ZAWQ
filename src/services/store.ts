@@ -401,6 +401,16 @@ class ZawqStore {
     this.saveState();
   }
 
+  public updateShelf(shelfId: string, updates: Partial<Pick<CustomShelf, 'name' | 'description' | 'coverImage'>>) {
+    this.shelves = this.shelves.map((s) => {
+      if (s.id === shelfId) {
+        return { ...s, ...updates };
+      }
+      return s;
+    });
+    this.saveState();
+  }
+
   public deleteShelf(shelfId: string) {
     this.shelves = this.shelves.filter((s) => s.id !== shelfId);
     this.saveState();

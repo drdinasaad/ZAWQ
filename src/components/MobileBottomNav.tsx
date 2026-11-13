@@ -34,8 +34,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       {/* 1. Home */}
       <button
         onClick={() => onTabChange('home')}
-        className={`flex flex-col items-center gap-0.5 p-1 transition-all cursor-pointer relative ${
-          currentTab === 'home'
+        className={`flex-1 min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 transition-all cursor-pointer relative ${
+          currentTab === 'home' || currentTab === 'brand'
             ? 'text-[#D4AF37]'
             : isDark
             ? 'text-slate-400 hover:text-slate-200'
@@ -45,17 +45,17 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       >
         <Home
           className={`w-5 h-5 transition-transform ${
-            currentTab === 'home' ? 'scale-110 stroke-[#D4AF37] fill-[#D4AF37]/20' : ''
+            currentTab === 'home' || currentTab === 'brand' ? 'scale-110 stroke-[#D4AF37] fill-[#D4AF37]/20' : ''
           }`}
         />
         <span
-          className={`text-[9px] font-arabic leading-tight ${
-            currentTab === 'home' ? 'font-bold' : 'font-medium'
+          className={`text-[11px] font-arabic leading-tight ${
+            currentTab === 'home' || currentTab === 'brand' ? 'font-bold' : 'font-medium'
           }`}
         >
           {language === 'ar' ? 'الرئيسية' : 'Home'}
         </span>
-        {currentTab === 'home' && (
+        {(currentTab === 'home' || currentTab === 'brand') && (
           <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] mt-0.5 animate-in zoom-in-75 duration-200" />
         )}
       </button>
@@ -63,7 +63,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       {/* 2. Rank Board */}
       <button
         onClick={() => onTabChange('rank')}
-        className={`flex flex-col items-center gap-0.5 p-1 transition-all cursor-pointer relative ${
+        className={`flex-1 min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 transition-all cursor-pointer relative ${
           currentTab === 'rank'
             ? 'text-[#D4AF37]'
             : isDark
@@ -78,7 +78,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         />
         <span
-          className={`text-[9px] font-arabic leading-tight ${
+          className={`text-[11px] font-arabic leading-tight ${
             currentTab === 'rank' ? 'font-bold' : 'font-medium'
           }`}
         >
@@ -89,10 +89,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         )}
       </button>
 
-      {/* 3. Library (مكتبتي) - Primary Tab in Mobile Bottom Navigation */}
+      {/* 3. Library (مكتبتي) */}
       <button
         onClick={() => onTabChange('library')}
-        className={`flex flex-col items-center gap-0.5 p-1 transition-all cursor-pointer relative ${
+        className={`flex-1 min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 transition-all cursor-pointer relative ${
           currentTab === 'library'
             ? 'text-[#D4AF37]'
             : isDark
@@ -107,7 +107,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         />
         <span
-          className={`text-[9px] font-arabic leading-tight ${
+          className={`text-[11px] font-arabic leading-tight ${
             currentTab === 'library' ? 'font-bold' : 'font-medium'
           }`}
         >
@@ -118,10 +118,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         )}
       </button>
 
-      {/* 4. Community / Social Feed */}
+      {/* 4. Community */}
       <button
         onClick={() => onTabChange('community')}
-        className={`flex flex-col items-center gap-0.5 p-1 transition-all cursor-pointer relative ${
+        className={`flex-1 min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1 px-1 transition-all cursor-pointer relative ${
           currentTab === 'community'
             ? 'text-[#D4AF37]'
             : isDark
@@ -136,7 +136,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         />
         <span
-          className={`text-[9px] font-arabic leading-tight ${
+          className={`text-[11px] font-arabic leading-tight ${
             currentTab === 'community' ? 'font-bold' : 'font-medium'
           }`}
         >
@@ -147,10 +147,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         )}
       </button>
 
-      {/* 5. Social Notifications (Dedicated to Comments, Likes, New Followers) */}
+      {/* 5. Social Notifications */}
       <button
         onClick={onOpenNotifications}
-        className={`relative flex flex-col items-center gap-0.5 p-1 transition-all cursor-pointer ${
+        className={`flex-1 min-h-[48px] relative flex flex-col items-center justify-center gap-0.5 py-1 px-1 transition-all cursor-pointer ${
           isNotificationsOpen
             ? 'text-[#D4AF37]'
             : isDark
@@ -167,13 +167,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             }`}
           />
           {unreadNotificationsCount > 0 && (
-            <span className="absolute -top-1 -right-1.5 min-w-[15px] h-[15px] px-0.5 bg-[#D4AF37] text-slate-950 text-[9px] font-black rounded-full flex items-center justify-center shadow-md animate-pulse">
+            <span className="absolute -top-1 -right-1.5 min-w-[15px] h-[15px] px-0.5 bg-[#D4AF37] text-slate-950 text-[10px] font-black rounded-full flex items-center justify-center shadow-md animate-pulse">
               {unreadNotificationsCount}
             </span>
           )}
         </div>
         <span
-          className={`text-[9px] font-arabic leading-tight ${
+          className={`text-[11px] font-arabic leading-tight ${
             isNotificationsOpen ? 'font-bold' : 'font-medium'
           }`}
         >

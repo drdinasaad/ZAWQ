@@ -71,6 +71,24 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "productId", "status"]
+    },
+    "SharedLibrary": {
+      "title": "SharedLibrary",
+      "description": "Publicly shared beauty library profile with custom slug and shared tiers",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "bio": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "isPublic": { "type": "boolean" },
+        "shareWishlist": { "type": "boolean" },
+        "shareShelves": { "type": "boolean" },
+        "ranks": { "type": "object" },
+        "shelves": { "type": "array" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["username", "displayName", "isPublic"]
     }
   },
   "firestore": {
@@ -85,6 +103,10 @@
     "/user_library/{docId}": {
       "schema": "UserLibraryItem",
       "description": "User saved library items with tier ranking and tried status"
+    },
+    "/shared_libraries/{username}": {
+      "schema": "SharedLibrary",
+      "description": "Publicly shareable user beauty libraries with personal rankings and shelves"
     }
   }
 }

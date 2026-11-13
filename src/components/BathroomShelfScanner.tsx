@@ -15,6 +15,10 @@ import {
   Layers,
   ArrowRight,
   X,
+  Trash2,
+  Check,
+  HelpCircle,
+  Info,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus } from '../types';
@@ -75,6 +79,11 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
   const [scanResult, setScanResult] = useState<ShelfScanResult | null>(null);
   const [addedProductIds, setAddedProductIds] = useState<string[]>([]);
   const [allDetectedAdded, setAllDetectedAdded] = useState<boolean>(false);
+
+  // User manual correction and selection states
+  const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
+  const [itemStatuses, setItemStatuses] = useState<Record<number, ProductStatus>>({});
+  const [showConfirmModal, setShowConfirmModal] = useState<boolean>(false);
 
   // Stop camera stream cleanly
   const stopCamera = () => {
@@ -209,23 +218,33 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
 
       clearInterval(stepInterval);
 
+      let finalResult: ShelfScanResult;
       if (response.ok) {
-        const data: ShelfScanResult = await response.json();
-        setScanResult(data);
-        confetti({
-          particleCount: 70,
-          spread: 60,
-          origin: { y: 0.5 },
-          colors: ['#D4AF37', '#10B981', '#FFFFFF'],
-        });
+        finalResult = await response.json();
       } else {
         throw new Error('Server returned error');
       }
+
+      setScanResult(finalResult);
+      const indices = finalResult.detectedItems.map((_, i) => i);
+      setSelectedIndices(indices);
+      const statuses: Record<number, ProductStatus> = {};
+      indices.forEach((i) => {
+        statuses[i] = 'favorite';
+      });
+      setItemStatuses(statuses);
+
+      confetti({
+        particleCount: 70,
+        spread: 60,
+        origin: { y: 0.5 },
+        colors: ['#D4AF37', '#10B981', '#FFFFFF'],
+      });
     } catch (err) {
       clearInterval(stepInterval);
       console.warn('Shelf scan API error, using smart fallback:', err);
       // Fallback
-      setScanResult({
+      const fallbackResult: ShelfScanResult = {
         detectedItems: [
           { name: 'Foaming Facial Cleanser', brand: 'CeraVe', category: 'Cleanser', activeIngredient: 'Ceramides + Niacinamide' },
           { name: 'Niacinamide 10% + Zinc 1%', brand: 'The Ordinary', category: 'Serum', activeIngredient: 'Niacinamide 10%' },
@@ -245,13 +264,48 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
         ],
         diagnosisSummary:
           language === 'ar'
-            ? 'رصدنا بنجاح: غسول CeraVe وسيرومات النياسيناميد والهيالورونيك على رفكِ! لديكِ أساس تنظيف وترطيب ممتاز، لكنكِ تفتقرين إلى واقي شمس يومي ومرطب لترميم الحاجز الدهني.'
-            : 'Successfully identified CeraVe Cleanser, Niacinamide & Hyaluronic Acid! Great hydration base, but your routine has an urgent gap in daily UV protection and barrier repair.',
+            ? 'رصدنا باحتمالية تقديرية: غسول CeraVe وسيرومات النياسيناميد والهيالورونيك على رفكِ. يرجى مراجعة وتأكيد المستحضرات بالأسفل قبل حفظها في مكتبتكِ.'
+            : 'Estimated detections: CeraVe Cleanser, Niacinamide & Hyaluronic Acid. Please review and confirm the detected items below before saving to your library.',
         recommendedProductIds: ['lrp-cicaplast-baume', 'boj-glow-serum', 'skinceuticals-ce-ferulic', 'cosrx-snail-96'],
+      };
+
+      setScanResult(fallbackResult);
+      const indices = fallbackResult.detectedItems.map((_, i) => i);
+      setSelectedIndices(indices);
+      const statuses: Record<number, ProductStatus> = {};
+      indices.forEach((i) => {
+        statuses[i] = 'favorite';
       });
+      setItemStatuses(statuses);
     } finally {
       setIsAnalyzing(false);
     }
+  };
+
+  // Toggle selection for an individual detected item
+  const handleToggleSelectItem = (idx: number) => {
+    setSelectedIndices((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+    );
+  };
+
+  // Discard falsely recognized item
+  const handleRemoveDetectedItem = (idx: number) => {
+    if (!scanResult) return;
+    const updated = scanResult.detectedItems.filter((_, i) => i !== idx);
+    setScanResult({
+      ...scanResult,
+      detectedItems: updated,
+    });
+    setSelectedIndices((prev) => prev.filter((i) => i !== idx).map((i) => (i > idx ? i - 1 : i)));
+  };
+
+  // Change tier classification for an item
+  const handleChangeItemStatus = (idx: number, status: ProductStatus) => {
+    setItemStatuses((prev) => ({
+      ...prev,
+      [idx]: status,
+    }));
   };
 
   // Add individual product to user library
@@ -268,18 +322,21 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     });
   };
 
-  // Add all detected items to user library at once
-  const handleAddAllDetectedToLibrary = () => {
-    if (!scanResult) return;
-    // Map detected items to catalog products or add points
-    scanResult.detectedItems.forEach((item) => {
+  // Explicit confirmation workflow: save only verified user-checked items
+  const handleConfirmSaveSelected = () => {
+    if (!scanResult || selectedIndices.length === 0) return;
+
+    selectedIndices.forEach((idx) => {
+      const item = scanResult.detectedItems[idx];
+      if (!item) return;
+      const targetStatus = itemStatuses[idx] || 'favorite';
       const match = products.find(
         (p) =>
           p.name.toLowerCase().includes(item.name.toLowerCase()) ||
           p.brand.toLowerCase().includes(item.brand.toLowerCase())
       );
       if (match && onAddToLibrary) {
-        onAddToLibrary(match.id, 'favorite');
+        onAddToLibrary(match.id, targetStatus);
       }
     });
 
@@ -288,6 +345,8 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     }
 
     setAllDetectedAdded(true);
+    setShowConfirmModal(false);
+
     confetti({
       particleCount: 90,
       spread: 80,
@@ -304,6 +363,9 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     setCameraError(null);
     setAddedProductIds([]);
     setAllDetectedAdded(false);
+    setSelectedIndices([]);
+    setItemStatuses({});
+    setShowConfirmModal(false);
   };
 
   // Filter recommendations matching catalog
@@ -352,7 +414,11 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
         {onClose && (
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+            className={`p-2 rounded-xl transition-colors cursor-pointer ${
+              isDark
+                ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+            }`}
           >
             <X className="w-5 h-5" />
           </button>
@@ -372,6 +438,28 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
       {/* STEP 1: CAMERA VIEWFINDER & CAPTURE CONTROLS */}
       {!capturedImage && !isAnalyzing && (
         <div className="space-y-6">
+          {/* Scanning Guidance & Best Practices Banner */}
+          <div className="p-3.5 rounded-2xl bg-[#0F172A]/80 border border-slate-700/80 text-xs font-arabic">
+            <div className="flex items-center gap-2 text-[#D4AF37] font-bold mb-1.5 text-xs">
+              <Sparkles className="w-4 h-4" />
+              <span>{language === 'ar' ? 'إرشادات للحصول على أدق نتيجة مسح:' : 'Tips for Best Scanning Accuracy:'}</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-300">
+              <div className="flex items-center gap-2 p-1.5 rounded-lg bg-black/20">
+                <span className="w-4 h-4 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] flex items-center justify-center font-bold text-[10px]">1</span>
+                <span>{language === 'ar' ? 'إضاءة واضحة ومباشرة' : 'Bright, even lighting'}</span>
+              </div>
+              <div className="flex items-center gap-2 p-1.5 rounded-lg bg-black/20">
+                <span className="w-4 h-4 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] flex items-center justify-center font-bold text-[10px]">2</span>
+                <span>{language === 'ar' ? 'توجيه واجهة العبوات للكاميرا' : 'Front labels facing camera'}</span>
+              </div>
+              <div className="flex items-center gap-2 p-1.5 rounded-lg bg-black/20">
+                <span className="w-4 h-4 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] flex items-center justify-center font-bold text-[10px]">3</span>
+                <span>{language === 'ar' ? 'مراجعة النتائج قبل الحفظ' : 'Review before saving'}</span>
+              </div>
+            </div>
+          </div>
+
           {/* Viewfinder Window */}
           <div
             className={`relative w-full max-w-xl mx-auto h-[320px] sm:h-[380px] rounded-3xl overflow-hidden border-2 flex flex-col items-center justify-center p-4 transition-all ${
@@ -565,63 +653,201 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
             </button>
           </div>
 
-          {/* SECTION A: DETECTED OWNED PRODUCTS ON SHELF */}
+          {/* Uncertainty Disclaimer Banner */}
+          <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5 text-xs">
+            <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-amber-200/90 font-arabic leading-relaxed text-[11px]">
+              {language === 'ar'
+                ? 'تنبيه: التعرف البصري بالذكاء الاصطناعي قد لا يتعرف على جميع العبوات بدقة 100%. يرجى مراجعة وتأكيد المستحضرات المرصودة أدناه، وحذف أي منتج غير مطابق قبل حفظها في مكتبتكِ.'
+                : 'Notice: AI visual recognition is an assistive tool and may not identify all bottles with 100% precision. Please review, select, and adjust the detected items below before confirming to save.'}
+            </p>
+          </div>
+
+          {/* SECTION A: DETECTED OWNED PRODUCTS ON SHELF WITH MANUAL REVIEW */}
           <div>
-            <div className="flex items-center justify-between mb-3">
-              <h4
-                className={`text-sm font-bold font-serif-brand flex items-center gap-2 ${
-                  isDark ? 'text-white' : 'text-[#0A1128]'
-                }`}
-              >
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span>{language === 'ar' ? 'مستحضرات تم رصدها على رفكِ (تمتلكينها)' : 'Detected On Your Shelf (You Already Own)'}</span>
-              </h4>
-
-              <button
-                onClick={handleAddAllDetectedToLibrary}
-                disabled={allDetectedAdded}
-                className={`text-xs font-bold px-3 py-1 rounded-xl transition-all font-arabic cursor-pointer ${
-                  allDetectedAdded
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-default'
-                    : 'bg-[#D4AF37]/20 hover:bg-[#D4AF37]/30 text-[#D4AF37] border border-[#D4AF37]/40'
-                }`}
-              >
-                {allDetectedAdded
-                  ? language === 'ar'
-                    ? '✓ تمت الإضافة للمكتبة (+50 نقطة)'
-                    : '✓ Added to Library (+50 pts)'
-                  : language === 'ar'
-                  ? '+ إضافة الكل لمكتبتي'
-                  : '+ Add All to My Library'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-              {scanResult.detectedItems.map((item, idx) => (
-                <div
-                  key={`detected-${idx}`}
-                  className={`p-3 rounded-2xl border flex items-center gap-3 ${
-                    isDark
-                      ? 'bg-[#0A1128]/90 border-slate-800'
-                      : 'bg-white border-[#E5E5DF] shadow-xs'
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+              <div>
+                <h4
+                  className={`text-sm font-bold font-serif-brand flex items-center gap-2 ${
+                    isDark ? 'text-white' : 'text-[#0A1128]'
                   }`}
                 >
-                  <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-                    <CheckCircle2 className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <span className="text-[10px] font-bold text-[#D4AF37] uppercase tracking-wider block truncate">
-                      {item.brand}
-                    </span>
-                    <h5 className="text-xs font-bold text-white truncate">{item.name}</h5>
-                    <p className="text-[10px] text-slate-400 truncate">
-                      {item.category} • {item.activeIngredient || 'Verified Active'}
-                    </p>
-                  </div>
-                </div>
-              ))}
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  <span>{language === 'ar' ? 'مراجعة وتأكيد المستحضرات المرصودة' : 'Review & Confirm Detected Products'}</span>
+                </h4>
+                <p className="text-[11px] text-slate-400 font-arabic">
+                  {language === 'ar'
+                    ? `حددي المستحضرات الصحيحة واختاري تصنيف الرف (${selectedIndices.length} محددة)`
+                    : `Check accurate items and pick your shelf tier (${selectedIndices.length} selected)`}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    if (selectedIndices.length === scanResult.detectedItems.length) {
+                      setSelectedIndices([]);
+                    } else {
+                      setSelectedIndices(scanResult.detectedItems.map((_, i) => i));
+                    }
+                  }}
+                  className={`text-[11px] font-medium px-2.5 py-1 rounded-lg border transition-all cursor-pointer font-arabic ${
+                    isDark ? 'border-slate-700 text-slate-300 hover:text-white' : 'border-slate-300 text-slate-700'
+                  }`}
+                >
+                  {selectedIndices.length === scanResult.detectedItems.length
+                    ? language === 'ar' ? 'إلغاء تحديد الكل' : 'Deselect All'
+                    : language === 'ar' ? 'تحديد الكل' : 'Select All'}
+                </button>
+
+                <button
+                  onClick={() => setShowConfirmModal(true)}
+                  disabled={allDetectedAdded || selectedIndices.length === 0}
+                  className={`text-xs font-bold px-3.5 py-1.5 rounded-xl transition-all font-arabic cursor-pointer flex items-center gap-1.5 ${
+                    allDetectedAdded
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-default'
+                      : selectedIndices.length === 0
+                      ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
+                      : 'bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] text-slate-950 shadow-md hover:brightness-105 active:scale-95'
+                  }`}
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>
+                    {allDetectedAdded
+                      ? language === 'ar'
+                        ? '✓ تم الحفظ بالمكتبة (+50 نقطة)'
+                        : '✓ Saved to Library (+50 pts)'
+                      : language === 'ar'
+                      ? `تأكيد وحفظ المحدد (${selectedIndices.length})`
+                      : `Confirm & Save (${selectedIndices.length})`}
+                  </span>
+                </button>
+              </div>
             </div>
+
+            {scanResult.detectedItems.length === 0 ? (
+              <div className="p-4 rounded-xl border border-slate-800 text-center text-xs text-slate-400 font-arabic">
+                {language === 'ar' ? 'لم يتم العثور على مستحضرات أو قمتِ بحذف جميع العناصر.' : 'No items remaining. All items discarded.'}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                {scanResult.detectedItems.map((item, idx) => {
+                  const isChecked = selectedIndices.includes(idx);
+                  const currentStatus = itemStatuses[idx] || 'favorite';
+
+                  return (
+                    <div
+                      key={`detected-${idx}`}
+                      className={`p-3 rounded-2xl border transition-all flex flex-col justify-between gap-2.5 ${
+                        isChecked
+                          ? isDark
+                            ? 'bg-[#0E1736] border-[#D4AF37]/50 shadow-md'
+                            : 'bg-amber-50/50 border-[#D4AF37] shadow-sm'
+                          : isDark
+                          ? 'bg-[#070D1E]/80 border-slate-800 opacity-60'
+                          : 'bg-slate-50 border-slate-200 opacity-60'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => handleToggleSelectItem(idx)}
+                            className="mt-1 w-4 h-4 rounded text-[#D4AF37] accent-[#D4AF37] cursor-pointer"
+                            aria-label={`Select ${item.name}`}
+                          />
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-bold text-[#D4AF37] uppercase tracking-wider block truncate">
+                              {item.brand}
+                            </span>
+                            <h5 className="text-xs font-bold text-white truncate">{item.name}</h5>
+                            <p className="text-[10px] text-slate-400 truncate">
+                              {item.category} • {item.activeIngredient || 'Active'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => handleRemoveDetectedItem(idx)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          title={language === 'ar' ? 'حذف من القائمة' : 'Discard item'}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Tier Selector */}
+                      <div className="pt-2 border-t border-slate-700/50 flex items-center justify-between gap-2 text-[10px] font-arabic">
+                        <span className="text-slate-400">{language === 'ar' ? 'التصنيف:' : 'Tier:'}</span>
+                        <select
+                          value={currentStatus}
+                          onChange={(e) => handleChangeItemStatus(idx, e.target.value as ProductStatus)}
+                          disabled={!isChecked}
+                          className={`px-2 py-1 rounded-lg border text-[11px] font-medium outline-hidden cursor-pointer ${
+                            isDark
+                              ? 'bg-[#0A1128] border-slate-700 text-slate-200'
+                              : 'bg-white border-slate-300 text-slate-800'
+                          }`}
+                        >
+                          <option value="favorite">{language === 'ar' ? 'المفضلة (Favorite)' : 'Favorite'}</option>
+                          <option value="recommend">{language === 'ar' ? 'أنصح به (Recommend)' : 'Recommend'}</option>
+                          <option value="maybe">{language === 'ar' ? 'ربما (Maybe)' : 'Maybe'}</option>
+                          <option value="skip">{language === 'ar' ? 'تخطي (Skip)' : 'Skip'}</option>
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
+
+          {/* Explicit Save Confirmation Modal */}
+          {showConfirmModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-200">
+              <div
+                className={`max-w-md w-full p-5 rounded-3xl border shadow-2xl space-y-4 text-center font-arabic ${
+                  isDark ? 'bg-[#0E162E] border-[#D4AF37]/50 text-white' : 'bg-white border-slate-300 text-slate-900'
+                }`}
+              >
+                <div className="w-12 h-12 rounded-2xl bg-[#D4AF37]/20 text-[#D4AF37] flex items-center justify-center mx-auto">
+                  <ShieldCheck className="w-6 h-6" />
+                </div>
+
+                <div>
+                  <h4 className="text-base font-bold mb-1">
+                    {language === 'ar' ? 'تأكيد حفظ المستحضرات في مكتبتكِ' : 'Confirm Saving Products to Library'}
+                  </h4>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {language === 'ar'
+                      ? `أنتِ على وشك حفظ (${selectedIndices.length}) مستحضرات محددة في مكتبتكِ بالتصنيفات المختارة، وسيتم إضافة +50 نقطة تدوير لحسابكِ.`
+                      : `You are about to save (${selectedIndices.length}) verified products to your personal library and receive +50 Eco Points.`}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    onClick={() => setShowConfirmModal(false)}
+                    className={`px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+                      isDark
+                        ? 'border-slate-700 text-slate-300 hover:text-white'
+                        : 'border-[#D5D5CE] text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    {language === 'ar' ? 'مراجعة وتعديل' : 'Review & Edit'}
+                  </button>
+
+                  <button
+                    onClick={handleConfirmSaveSelected}
+                    className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] text-slate-950 font-bold text-xs shadow-md hover:brightness-105 active:scale-95 cursor-pointer"
+                  >
+                    {language === 'ar' ? 'تأكيد الحفظ الآن' : 'Confirm & Save Now'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* SECTION B: CLINICAL ROUTINE GAPS IDENTIFIED */}
           <div

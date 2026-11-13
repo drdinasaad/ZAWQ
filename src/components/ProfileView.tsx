@@ -45,6 +45,8 @@ interface ProfileViewProps {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onBack: () => void;
+  onShareLibrary?: () => void;
+  onViewPublicLibrary?: (username: string) => void;
   defaultTab?: 'clubs' | 'library' | 'messages' | 'saved' | 'reviews' | 'settings';
 }
 
@@ -153,6 +155,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   theme,
   onToggleTheme,
   onBack,
+  onShareLibrary,
+  onViewPublicLibrary,
   defaultTab = 'clubs',
 }) => {
   const isDark = theme === 'dark';
@@ -295,17 +299,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {/* Eco Points Quick Badge */}
             <button
               onClick={onOpenEcoPoints}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1C2541] border border-[#D4AF37]/30 text-xs text-[#D4AF37] font-mono cursor-pointer hover:border-[#D4AF37]"
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-mono cursor-pointer transition-all ${
+                isDark
+                  ? 'bg-[#1C2541] border border-[#D4AF37]/30 text-[#D4AF37] hover:border-[#D4AF37]'
+                  : 'bg-[#F5F5F0] border border-[#D4AF37]/50 text-[#8C6D1F] hover:border-[#8C6D1F]'
+              }`}
               title="Eco Points Balance"
             >
-              <Star className="w-3.5 h-3.5 fill-[#D4AF37]" />
+              <Star className="w-3.5 h-3.5 fill-current" />
               <span>{userProfile.points}</span>
             </button>
 
             {/* Language Switch */}
             <button
               onClick={onToggleLanguage}
-              className="px-2 py-1 rounded-xl bg-slate-900 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-[#D4AF37] cursor-pointer"
+              className={`px-2 py-1 rounded-xl text-[11px] font-bold cursor-pointer transition-all ${
+                isDark
+                  ? 'bg-slate-900 border border-slate-800 text-slate-300 hover:text-[#D4AF37]'
+                  : 'bg-white border border-[#E5E5DF] text-slate-700 hover:text-[#8C6D1F] shadow-xs'
+              }`}
               title="Toggle Language"
             >
               {language.toUpperCase()}
@@ -317,7 +329,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               className={`p-1.5 sm:p-2 rounded-xl border transition-all cursor-pointer ${
                 profileTab === 'settings'
                   ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37]'
-                  : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-white'
+                  : isDark
+                  ? 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-white'
+                  : 'bg-white border-[#E5E5DF] text-slate-600 hover:text-slate-950 shadow-xs'
               }`}
               title="Settings"
             >
@@ -609,8 +623,56 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
            ======================================================== */}
         {profileTab === 'library' && (
           <div className="pt-4 space-y-4 animate-in fade-in duration-200">
+            {/* Branded Canonical Short URL Share Banner */}
+            <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+              isDark ? 'bg-[#090F24] border-[#D4AF37]/35' : 'bg-slate-50 border-[#E5E5DF] shadow-xs'
+            }`}>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-[#D4AF37]" />
+                  <span className={`text-xs font-bold font-arabic ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
+                    {language === 'ar' ? 'رابط مكتبتكِ المعتمدة' : 'Your Branded Public Library'}
+                  </span>
+                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold font-arabic ${
+                    userProfile.isLibraryPublic !== false
+                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                      : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                  }`}>
+                    {userProfile.isLibraryPublic !== false
+                      ? (language === 'ar' ? '🌐 عامة' : '🌐 Public')
+                      : (language === 'ar' ? '🔒 خاصة' : '🔒 Private')}
+                  </span>
+                </div>
+                <p className="text-xs font-mono text-[#D4AF37]">
+                  zawq.app/library/{userProfile.username || 'sarah_a'}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                {onViewPublicLibrary && (
+                  <button
+                    onClick={() => onViewPublicLibrary(userProfile.username || 'sarah_a')}
+                    className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors ${
+                      isDark ? 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white' : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    {language === 'ar' ? 'معاينة كزائر' : 'Preview'}
+                  </button>
+                )}
+                {onShareLibrary && (
+                  <button
+                    onClick={onShareLibrary}
+                    className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-arabic shadow-sm hover:brightness-105 active:scale-95 transition-all"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>{language === 'ar' ? 'مشاركة' : 'Share'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-white font-arabic">
+              <h4 className={`text-sm font-bold font-arabic ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
                 {language === 'ar' ? 'رفوف مكتبتي الخاصة' : 'My Curated Shelves'}
               </h4>
               <button

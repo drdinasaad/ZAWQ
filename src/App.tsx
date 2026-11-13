@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Sparkles, ArrowRight, Dna, Share2, ArrowUpDown } from 'lucide-react';
+import { Sparkles, ArrowRight, Dna, Share2, ArrowUpDown, Search, RotateCcw, X, SlidersHorizontal } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus, FilterState, UserProfile } from './types';
 import { INITIAL_PRODUCTS, INITIAL_USER_RANKS } from './data/products';
@@ -14,7 +14,6 @@ import { LibraryView } from './components/LibraryView';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { LibrarySourcesModal } from './components/LibrarySourcesModal';
 import { EcoPointsModal } from './components/EcoPointsModal';
-import { AIAssistantModal } from './components/AIAssistantModal';
 import { OrderSampleModal } from './components/OrderSampleModal';
 import { ScentSkinDNAProfileModal } from './components/ScentSkinDNAProfileModal';
 import { SocialNotificationsModal } from './components/SocialNotificationsModal';
@@ -24,6 +23,8 @@ import { ProfileView } from './components/ProfileView';
 import { PartnerWithZawq } from './components/PartnerWithZawq';
 import { AIAgentScreen } from './components/AIAgentScreen';
 import { ShareImageModal } from './components/ShareImageModal';
+import { ShareLibraryModal } from './components/ShareLibraryModal';
+import { PublicLibraryView } from './components/PublicLibraryView';
 import { AuthModal } from './components/AuthModal';
 import { AddToShelfModal } from './components/AddToShelfModal';
 import { AdminDashboard } from './admin/AdminDashboard';
@@ -31,10 +32,28 @@ import { AdminLogin } from './admin/AdminLogin';
 import { zawqStore, CustomShelf } from './services/store';
 import { Toast } from './components/Toast';
 import { fetchProductsFromFirestore, subscribeToProductsFromFirestore, testFirestoreConnection } from './services/firebase';
+import { publishSharedLibrary, updateLibraryPrivacy } from './services/sharedLibraryService';
 import { CommunityFeed } from './components/CommunityFeed';
 import { CompareModal } from './components/CompareModal';
 import { CompareFloatingBar } from './components/CompareFloatingBar';
 import { TrendingNowSection } from './components/TrendingNowSection';
+
+// Helper to parse shared library username from pathname (e.g. /library/dina, /@dina/library, ?library=dina)
+const parseSharedLibraryUsername = (path: string): string | null => {
+  try {
+    const cleanPath = path.trim();
+    const libMatch = cleanPath.match(/^\/library\/([a-zA-Z0-9_-]+)/i);
+    if (libMatch && libMatch[1]) return libMatch[1].toLowerCase();
+
+    const atMatch = cleanPath.match(/^\/@([a-zA-Z0-9_-]+)(?:\/library)?/i);
+    if (atMatch && atMatch[1]) return atMatch[1].toLowerCase();
+
+    const queryParams = new URLSearchParams(window.location.search);
+    const sharedParam = queryParams.get('shared_library') || queryParams.get('library');
+    if (sharedParam) return sharedParam.toLowerCase();
+  } catch {}
+  return null;
+};
 
 export default function App() {
   // Admin Route State (Separate, Protected /admin route)
@@ -49,6 +68,11 @@ export default function App() {
     return sessionStorage.getItem('zawq_admin_auth') === 'true';
   });
 
+  // Branded Shared Library Route State (/library/:username or /@:username)
+  const [sharedLibraryUsername, setSharedLibraryUsername] = useState<string | null>(() => {
+    return parseSharedLibraryUsername(window.location.pathname);
+  });
+
   useEffect(() => {
     const handlePopState = () => {
       setIsAdminRoute(
@@ -56,6 +80,7 @@ export default function App() {
         window.location.pathname.startsWith('/admin') ||
         window.location.search.includes('admin=true')
       );
+      setSharedLibraryUsername(parseSharedLibraryUsername(window.location.pathname));
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -78,13 +103,40 @@ export default function App() {
     };
   }, []);
 
+  const handleNavigateToPublicLibrary = (username: string) => {
+    const clean = username.trim().toLowerCase();
+    window.history.pushState(null, '', `/library/${clean}`);
+    setSharedLibraryUsername(clean);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleClosePublicLibrary = () => {
+    window.history.pushState(null, '', '/');
+    setSharedLibraryUsername(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const [currentTab, setCurrentTab] = useState<TabType>('home');
   const [selectedBrand, setSelectedBrand] = useState<string>('The Ordinary');
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [shareTargetContainerId, setShareTargetContainerId] = useState<string>('top-picks-container');
   const [shareTargetTitle, setShareTargetTitle] = useState<string>('My Top Picks');
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [language, setLanguage] = useState<'en' | 'ar'>('en');
+  const [language, setLanguage] = useState<'en' | 'ar'>(() => {
+    try {
+      const saved = localStorage.getItem('zawq_language');
+      if (saved === 'en' || saved === 'ar') return saved;
+    } catch {}
+    return 'ar';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('zawq_language', language);
+      document.documentElement.lang = language;
+      document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
+    } catch {}
+  }, [language]);
 
   // Theme State: Dark (#0A1128) vs Light (#F5F5F0)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -228,23 +280,81 @@ export default function App() {
   }, []);
 
   // User Profile & Eco Points
-  const [userProfile, setUserProfile] = useState<UserProfile>({
-    name: 'Sarah A.',
-    email: 'sarah.beauty@gmail.com',
-    points: 120,
-    isGuest: false,
-    joinedDate: 'October 2026',
-    redeemedVouchers: [
-      { code: 'ZAWQ-ECO10', discountEgp: 10, date: 'Oct 20, 2026' },
-    ],
+  const [userProfile, setUserProfile] = useState<UserProfile>(() => {
+    try {
+      const saved = localStorage.getItem('zawq_user_profile');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return {
+      name: 'Sarah A.',
+      username: 'sarah_a',
+      bio: 'Clean beauty enthusiast & skincare curator in Cairo. Testing 2ml discovery vials to find barrier holy-grails!',
+      avatarUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=240&q=80',
+      email: 'sarah.beauty@gmail.com',
+      points: 120,
+      isGuest: false,
+      isLibraryPublic: true,
+      shareWishlist: true,
+      shareShelves: true,
+      joinedDate: 'October 2026',
+      redeemedVouchers: [
+        { code: 'ZAWQ-ECO10', discountEgp: 10, date: 'Oct 20, 2026' },
+      ],
+    };
   });
+
+  const [isShareLibraryModalOpen, setIsShareLibraryModalOpen] = useState(false);
+
+  const handleUpdateProfilePrivacy = async (
+    isPublic: boolean,
+    options: { shareWishlist: boolean; shareShelves: boolean }
+  ) => {
+    setUserProfile((prev) => {
+      const updated: UserProfile = {
+        ...prev,
+        isLibraryPublic: isPublic,
+        shareWishlist: options.shareWishlist,
+        shareShelves: options.shareShelves,
+      };
+      try {
+        localStorage.setItem('zawq_user_profile', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+
+    try {
+      const activeUsername = userProfile.username || 'sarah_a';
+      await updateLibraryPrivacy(activeUsername, isPublic, options);
+    } catch (err) {
+      console.warn('Error updating library privacy:', err);
+    }
+  };
+
+  // Sync user's library to shared collection in Firestore and localStorage whenever ranks/shelves update
+  useEffect(() => {
+    if (userProfile.isLibraryPublic !== false) {
+      const activeUsername = userProfile.username || 'sarah_a';
+      publishSharedLibrary({
+        username: activeUsername,
+        displayName: userProfile.name,
+        bio: userProfile.bio || 'Clean beauty enthusiast. Testing 2ml discovery vials in Cairo.',
+        avatarUrl: userProfile.avatarUrl || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=240&q=80',
+        isPublic: true,
+        shareWishlist: userProfile.shareWishlist !== false,
+        shareShelves: userProfile.shareShelves !== false,
+        ranks: userRanks,
+        shelves,
+        updatedAt: new Date().toISOString(),
+        ecoPoints: userProfile.points,
+      }).catch((err) => console.warn('Background sync shared library:', err));
+    }
+  }, [userRanks, shelves, userProfile.name, userProfile.bio, userProfile.isLibraryPublic, userProfile.shareWishlist, userProfile.shareShelves, userProfile.points]);
 
   // Modals state
   const [quickActionProduct, setQuickActionProduct] = useState<Product | null>(null);
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [isSourcesModalOpen, setIsSourcesModalOpen] = useState(false);
   const [isEcoPointsOpen, setIsEcoPointsOpen] = useState(false);
-  const [isAIAssistantOpen, setIsAIAssistantOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isScentDNAOpen, setIsScentDNAOpen] = useState(false);
   const [sampleProductsToOrder, setSampleProductsToOrder] = useState<Product[]>([]);
@@ -484,7 +594,24 @@ export default function App() {
 
       {/* MAIN VIEW CONTENT */}
       <main className="flex-1">
-        {/* TAB 1: HOME DISCOVERY VIEW */}
+        {sharedLibraryUsername ? (
+          <PublicLibraryView
+            username={sharedLibraryUsername}
+            allProducts={products}
+            onOpenProductDetail={(p) => setDetailProduct(p)}
+            onOrderSample={handleOrderSingleSample}
+            onNavigateHome={handleClosePublicLibrary}
+            onNavigateToMyLibrary={() => {
+              handleClosePublicLibrary();
+              setCurrentTab('library');
+            }}
+            currentUsername={userProfile.username || 'sarah_a'}
+            language={language}
+            theme={theme}
+          />
+        ) : (
+          <>
+            {/* TAB 1: HOME DISCOVERY VIEW */}
         {currentTab === 'home' && (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8 animate-in fade-in duration-300">
             {/* Hero Campaign Banner */}
@@ -498,66 +625,68 @@ export default function App() {
 
             {/* Quick Engagement Banner Strip: AI Concierge & Scent/Skin DNA */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Card 1: AI Concierge Routine */}
+              {/* Card 1: AI Concierge Routine Advisor */}
               <div
                 onClick={() => setCurrentTab('ai-agent')}
-                className={`group p-4 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${
+                className={`group p-4 rounded-2xl border cursor-pointer transition-all duration-200 flex items-center justify-between ${
                   isDark
-                    ? 'bg-[#1C2541] hover:bg-[#253256] border-[#D4AF37]/30 hover:border-[#D4AF37] shadow-lg shadow-black/20'
+                    ? 'bg-[#1C2541] hover:bg-[#222e50] border-[#D4AF37]/30 hover:border-[#D4AF37] shadow-lg shadow-black/20'
                     : 'bg-white hover:bg-white border-[#E5E5DF] hover:border-[#D4AF37] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
                 }`}
               >
                 <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] p-0.5 flex items-center justify-center text-slate-950 font-bold group-hover:scale-105 transition-transform shadow-md">
-                    <Sparkles className="w-5 h-5" />
+                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] p-0.5 flex items-center justify-center text-slate-950 font-bold group-hover:scale-105 transition-transform shadow-sm shrink-0">
+                    <Sparkles className="w-5 h-5 text-slate-950" />
                   </div>
                   <div>
                     <h4
-                      className={`text-sm font-bold group-hover:text-[#D4AF37] transition-colors font-arabic ${
+                      className={`text-sm font-bold group-hover:text-[#D4AF37] transition-colors font-arabic leading-snug ${
                         isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
                       }`}
                     >
-                      {language === 'ar' ? 'كونسيرج ذوق للمستحضرات والعينات' : 'Zawq Concierge • Personal Beauty Advisor'}
+                      {language === 'ar' ? 'مستشارة العناية الذكية (AI Concierge)' : 'AI Routine Advisor • Concierge'}
                     </h4>
-                    <p className="text-xs text-slate-400 font-arabic">
+                    <p className={`text-xs font-arabic leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                       {language === 'ar'
-                        ? 'استشيري خبير ذوق للحصول على روتين دقيق مع توضيح سبب اختيار كل عينة'
-                        : 'Consult your dedicated advisor for tailored 2ml-5ml routine samples'}
+                        ? 'استشيري الخبيرة لتحليل روتينك واقتراح عينات مخصصة لحاجز بشرتك'
+                        : 'Interactive routine builder with clinical ingredient compatibility'}
                     </p>
                   </div>
                 </div>
-                <ArrowRight className="w-4 h-4 text-[#D4AF37] group-hover:translate-x-1 transition-transform" />
+                <ArrowRight className="w-4 h-4 text-[#D4AF37] group-hover:translate-x-1 transition-transform shrink-0" />
               </div>
 
               {/* Card 2: Scent & Skin DNA Profile */}
               <div
                 onClick={() => setIsScentDNAOpen(true)}
-                className={`group p-4 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${
+                className={`group p-4 rounded-2xl border cursor-pointer transition-all duration-200 flex items-center justify-between ${
                   isDark
-                    ? 'bg-[#1C2541] hover:bg-[#253256] border-slate-700 hover:border-[#D4AF37]/60 shadow-lg shadow-black/20'
+                    ? 'bg-[#1C2541] hover:bg-[#222e50] border-slate-700/80 hover:border-[#D4AF37]/60 shadow-lg shadow-black/20'
                     : 'bg-white hover:bg-white border-[#E5E5DF] hover:border-[#D4AF37] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
                 }`}
               >
                 <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-2xl bg-[#D4AF37]/20 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] group-hover:scale-105 transition-transform">
+                  <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center group-hover:scale-105 transition-transform shrink-0 ${
+                    isDark ? 'bg-[#D4AF37]/15 border-[#D4AF37]/40 text-[#D4AF37]' : 'bg-amber-50 border-amber-200 text-[#9A7B1C]'
+                  }`}>
                     <Dna className="w-5 h-5" />
                   </div>
                   <div>
                     <h4
-                      className={`text-sm font-bold group-hover:text-[#D4AF37] transition-colors font-arabic ${
+                      className={`text-sm font-bold group-hover:text-[#D4AF37] transition-colors font-arabic leading-snug ${
                         isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
                       }`}
                     >
-                      {language === 'ar' ? 'بصمتكِ الجمالية (Scent & Skin DNA)' : 'Your Scent & Skin DNA Profile'}
+                      {language === 'ar' ? 'بصمتكِ الجمالية (Skin & Scent DNA)' : 'Skin & Scent DNA Profile'}
                     </h4>
-                    <p className="text-xs text-slate-400 font-arabic">
+                    <p className={`text-xs font-arabic leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                       {language === 'ar'
-                        ? 'ملف تفاعلي يحلل مكوناتكِ المفضلة ونتائج تقييماتك'
-                        : 'Dynamic skin profile synthesized from your taste rankings'}
+                        ? 'تحليل المكونات والعطور الأكثر توافقاً معكِ بناءً على تقييماتك'
+                        : 'Ingredient affinities & scent profile synthesized from your taste ratings'}
                     </p>
                   </div>
                 </div>
-                <ArrowRight className="w-4 h-4 text-[#D4AF37] group-hover:translate-x-1 transition-transform" />
+                <ArrowRight className="w-4 h-4 text-[#D4AF37] group-hover:translate-x-1 transition-transform shrink-0" />
               </div>
             </div>
 
@@ -594,19 +723,19 @@ export default function App() {
                   >
                     <span>{language === 'ar' ? 'مختارات مميزة لكِ' : 'Top Picks for You'}</span>
                     <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/30 font-sans font-medium">
-                      {filteredProducts.length} items
+                      {filteredProducts.length} {language === 'ar' ? 'مستحضر' : 'items'}
                     </span>
                     {isFirestoreConnected && (
                       <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-sans font-medium flex items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                        <span>{language === 'ar' ? 'محدث من فايربيز' : 'Firestore Live'}</span>
+                        <span>{language === 'ar' ? 'محدث مباشرة' : 'Firestore Live'}</span>
                       </span>
                     )}
                   </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
+                  <p className="text-xs text-slate-400 mt-0.5 font-arabic">
                     {language === 'ar'
-                      ? 'مستحضرات وعينات موثقة مباشرة من قاعدة بيانات فايربيز'
-                      : 'Real-time verified sample boxes and full sizes from Firestore database'}
+                      ? 'مستحضرات وعينات موثقة متوفرة للتجربة والطلب في مصر'
+                      : 'Verified discovery samples & full sizes available in Egypt'}
                   </p>
                 </div>
 
@@ -654,7 +783,7 @@ export default function App() {
                     title="Share Top Picks Section"
                   >
                     <Share2 className="w-3.5 h-3.5" />
-                    <span>{language === 'ar' ? 'مشاركة المختارات' : 'Share Top Picks'}</span>
+                    <span className="font-arabic">{language === 'ar' ? 'مشاركة' : 'Share'}</span>
                   </button>
 
                   <button
@@ -667,29 +796,155 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Product Cards Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-                {sortedTopPicks.map((product) => (
-                  <ProductCard
-                    key={product.id}
-                    product={product}
-                    status={userRanks[product.id] || 'unranked'}
-                    onOpenQuickAction={(p, e) => {
-                      e.stopPropagation();
-                      setQuickActionProduct(p);
+              {/* Active Search & Filters Indicator Bar */}
+              {(Boolean(searchQuery.trim()) || filters.skinType !== 'All' || filters.brand !== 'all' || filters.priceRange !== 'all') && (
+                <div className={`flex flex-wrap items-center justify-between gap-2 p-2.5 mb-4 rounded-xl text-xs font-arabic animate-in fade-in duration-150 border ${
+                  isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-100/90 border-slate-200 shadow-xs'
+                }`}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                      {language === 'ar' ? 'الفلاتر النشطة:' : 'Active Filters:'}
+                    </span>
+                    {searchQuery.trim() && (
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border ${
+                        isDark ? 'bg-[#D4AF37]/20 text-[#D4AF37] border-[#D4AF37]/40' : 'bg-amber-100 text-[#8C6D1F] border-amber-300'
+                      }`}>
+                        <span>"{searchQuery.trim()}"</span>
+                        <button
+                          onClick={() => setSearchQuery('')}
+                          className={`cursor-pointer transition-colors ${isDark ? 'hover:text-white' : 'hover:text-slate-950'}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {filters.skinType !== 'All' && (
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border ${
+                        isDark ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-white text-slate-700 border-slate-300'
+                      }`}>
+                        <span>{language === 'ar' ? `بشرة: ${filters.skinType}` : `Skin: ${filters.skinType}`}</span>
+                        <button
+                          onClick={() => setFilters({ ...filters, skinType: 'All' })}
+                          className={`cursor-pointer transition-colors ${isDark ? 'hover:text-white' : 'hover:text-slate-950'}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {filters.brand !== 'all' && (
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border ${
+                        isDark ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-white text-slate-700 border-slate-300'
+                      }`}>
+                        <span>{filters.brand}</span>
+                        <button
+                          onClick={() => setFilters({ ...filters, brand: 'all' })}
+                          className={`cursor-pointer transition-colors ${isDark ? 'hover:text-white' : 'hover:text-slate-950'}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {filters.priceRange !== 'all' && (
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border ${
+                        isDark ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-white text-slate-700 border-slate-300'
+                      }`}>
+                        <span>{filters.priceRange}</span>
+                        <button
+                          onClick={() => setFilters({ ...filters, priceRange: 'all' })}
+                          className={`cursor-pointer transition-colors ${isDark ? 'hover:text-white' : 'hover:text-slate-950'}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => {
+                      setSearchQuery('');
+                      setFilters({
+                        category: 'all',
+                        skinType: 'All',
+                        brand: 'all',
+                        priceRange: 'all',
+                        searchQuery: '',
+                      });
                     }}
-                    onCardClick={(p) => setDetailProduct(p)}
-                    onAddToShelf={(p, e) => {
-                      e.stopPropagation();
-                      setShelfProduct(p);
+                    className="flex items-center gap-1 text-[#D4AF37] hover:underline cursor-pointer text-xs"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>{language === 'ar' ? 'إلغاء الكل' : 'Clear all'}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Loading Skeleton State */}
+              {isSyncingFromFirestore && products.length === 0 ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6 py-4">
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                    <div key={n} className="rounded-2xl border border-slate-800 bg-[#1C2541]/40 p-4 animate-pulse">
+                      <div className="w-full aspect-square rounded-xl bg-slate-800/60 mb-3" />
+                      <div className="w-16 h-3 bg-slate-800 rounded mb-2" />
+                      <div className="w-3/4 h-4 bg-slate-800 rounded mb-2" />
+                      <div className="w-1/2 h-3 bg-slate-800 rounded" />
+                    </div>
+                  ))}
+                </div>
+              ) : sortedTopPicks.length === 0 ? (
+                /* Empty Search / Filter State */
+                <div className="py-16 px-4 text-center rounded-2xl border border-dashed border-slate-700/60 max-w-md mx-auto my-6">
+                  <div className="w-12 h-12 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center text-[#D4AF37] mx-auto mb-3">
+                    <Search className="w-6 h-6" />
+                  </div>
+                  <h4 className="text-base font-bold font-arabic mb-1 text-slate-100">
+                    {language === 'ar' ? 'لم نجد مستحضرات مطابقة للبحث أو الفلاتر' : 'No products match your current filters'}
+                  </h4>
+                  <p className="text-xs text-slate-400 font-arabic mb-4 max-w-sm mx-auto leading-relaxed">
+                    {language === 'ar'
+                      ? 'جربي البحث باسم ماركة مثل "The Ordinary" أو "COSRX"، أو اضغطي الزر بالأسفل لإعادة ضبط الفلاتر.'
+                      : 'Try searching for brands like The Ordinary or COSRX, or reset your filters to see all available discoveries.'}
+                  </p>
+                  <button
+                    onClick={() => {
+                      setSearchQuery('');
+                      setFilters({
+                        category: 'all',
+                        skinType: 'All',
+                        brand: 'all',
+                        priceRange: 'all',
+                        searchQuery: '',
+                      });
                     }}
-                    isComparing={compareProductIds.includes(product.id)}
-                    onToggleCompare={handleToggleCompare}
-                    language={language}
-                    theme={theme}
-                  />
-                ))}
-              </div>
+                    className="btn-gold font-arabic text-xs py-2 px-5 inline-flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{language === 'ar' ? 'عرض كل المستحضرات (إعادة ضبط)' : 'Reset Filters & Show All'}</span>
+                  </button>
+                </div>
+              ) : (
+                /* Product Cards Grid */
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+                  {sortedTopPicks.map((product) => (
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      status={userRanks[product.id] || 'unranked'}
+                      onOpenQuickAction={(p, e) => {
+                        e.stopPropagation();
+                        setQuickActionProduct(p);
+                      }}
+                      onCardClick={(p) => setDetailProduct(p)}
+                      onAddToShelf={(p, e) => {
+                        e.stopPropagation();
+                        setShelfProduct(p);
+                      }}
+                      isComparing={compareProductIds.includes(product.id)}
+                      onToggleCompare={handleToggleCompare}
+                      language={language}
+                      theme={theme}
+                    />
+                  ))}
+                </div>
+              )}
             </section>
           </div>
         )}
@@ -728,17 +983,13 @@ export default function App() {
             onCardClick={(p) => setDetailProduct(p)}
             onExploreTrends={() => setCurrentTab('home')}
             onStartRanking={() => setCurrentTab('rank')}
-            onShareLibrary={() =>
-              handleTriggerShare(
-                'library-container',
-                language === 'ar' ? 'مكتبتي الخاصة' : 'My Library'
-              )
-            }
+            onShareLibrary={() => setIsShareLibraryModalOpen(true)}
             onOpenAddToShelf={(p) => setShelfProduct(p)}
             onShelfUpdated={() => setShelves(zawqStore.getShelves())}
             onToggleCompare={handleToggleCompare}
             comparingProductIds={compareProductIds}
             onOpenCompare={() => setIsCompareModalOpen(true)}
+            onUpdateRank={handleUpdateRank}
             language={language}
             theme={theme}
           />
@@ -790,6 +1041,8 @@ export default function App() {
             theme={theme}
             onToggleTheme={toggleTheme}
             onBack={() => setCurrentTab('home')}
+            onShareLibrary={() => setIsShareLibraryModalOpen(true)}
+            onViewPublicLibrary={(u) => handleNavigateToPublicLibrary(u)}
           />
         )}
 
@@ -849,6 +1102,8 @@ export default function App() {
             theme={theme}
           />
         )}
+          </>
+        )}
       </main>
 
       {/* QUICK ACTION MENU MODAL */}
@@ -885,6 +1140,9 @@ export default function App() {
           const newStatus = userRanks[pId] === 'wishlist' ? 'unranked' : 'wishlist';
           handleUpdateRank(pId, newStatus);
         }}
+        onUpdateRank={handleUpdateRank}
+        allProducts={products}
+        onSelectProduct={(p) => setDetailProduct(p)}
         language={language}
         theme={theme}
       />
@@ -920,22 +1178,6 @@ export default function App() {
         theme={theme}
       />
 
-      {/* AI BEAUTY ASSISTANT MODAL */}
-      <AIAssistantModal
-        isOpen={isAIAssistantOpen}
-        onClose={() => setIsAIAssistantOpen(false)}
-        products={products}
-        onOrderBox={handleOrderSampleBox}
-        onLoadIntoRankBoard={() => {
-          setCurrentTab('rank');
-          setToast({
-            message: 'Routine loaded into Rank Board! 🌟',
-            submessage: 'Swipe or organize your personalized steps.',
-          });
-        }}
-        language={language}
-        theme={theme}
-      />
 
       {/* ORDER SAMPLE MODAL */}
       <OrderSampleModal
@@ -969,6 +1211,22 @@ export default function App() {
         theme={theme}
       />
 
+      {/* SHARE PERSONAL LIBRARY MODAL (Branded short URL & Privacy Controls) */}
+      <ShareLibraryModal
+        isOpen={isShareLibraryModalOpen}
+        onClose={() => setIsShareLibraryModalOpen(false)}
+        userProfile={userProfile}
+        userRanks={userRanks}
+        shelves={shelves}
+        onUpdateProfilePrivacy={handleUpdateProfilePrivacy}
+        onViewPublicLibrary={(username) => {
+          setIsShareLibraryModalOpen(false);
+          handleNavigateToPublicLibrary(username);
+        }}
+        language={language}
+        theme={theme}
+      />
+
       {/* AUTH MODAL (Sign Up / Guest Mode matching 1__00290797.png right) */}
       <AuthModal
         isOpen={isAuthModalOpen}
@@ -997,13 +1255,15 @@ export default function App() {
       )}
 
       {/* FLOATING COMPARE BAR */}
-      <CompareFloatingBar
-        selectedProducts={selectedCompareProducts}
-        onOpenCompare={() => setIsCompareModalOpen(true)}
-        onClear={handleClearCompare}
-        onRemoveProduct={handleRemoveFromCompare}
-        language={language}
-      />
+      {currentTab !== 'rank' && (
+        <CompareFloatingBar
+          selectedProducts={selectedCompareProducts}
+          onOpenCompare={() => setIsCompareModalOpen(true)}
+          onClear={handleClearCompare}
+          onRemoveProduct={handleRemoveFromCompare}
+          language={language}
+        />
+      )}
 
       {/* COMPARE MODAL (Side-by-side comparison) */}
       <CompareModal

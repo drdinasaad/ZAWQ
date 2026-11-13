@@ -33,6 +33,13 @@ service cloud.firestore {
       allow delete: if request.auth != null;
     }
 
+    // Shared Libraries: publicly accessible personal beauty libraries and shelves
+    match /shared_libraries/{username} {
+      allow read, get, list: if true;
+      allow create, update: if isValidId(username);
+      allow delete: if request.auth != null;
+    }
+
     // Default deny for other collections
     match /{document=**} {
       allow read, write: if false;

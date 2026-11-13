@@ -1,6 +1,27 @@
 import React, { useState } from 'react';
-import { Search, Heart, ThumbsUp, Bookmark, X, Sparkles, Share2, ArrowRight, Plus, FolderPlus, Layers, Trash2, Check, ExternalLink, ArrowRightLeft } from 'lucide-react';
-import { Product, ProductStatus } from '../types';
+import {
+  Search,
+  Heart,
+  ThumbsUp,
+  Bookmark,
+  X,
+  Sparkles,
+  Share2,
+  ArrowRight,
+  Plus,
+  FolderPlus,
+  Layers,
+  Trash2,
+  Check,
+  ExternalLink,
+  ArrowRightLeft,
+  Edit3,
+  Copy,
+  AlertTriangle,
+  RotateCcw,
+} from 'lucide-react';
+import confetti from 'canvas-confetti';
+import { Product, ProductStatus, RankTier } from '../types';
 import { CustomShelf, zawqStore } from '../services/store';
 import { ProductCard } from './ProductCard';
 
@@ -18,6 +39,7 @@ interface LibraryViewProps {
   onToggleCompare?: (product: Product, e?: React.MouseEvent) => void;
   comparingProductIds?: string[];
   onOpenCompare?: () => void;
+  onUpdateRank?: (productId: string, status: ProductStatus) => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -39,12 +61,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onToggleCompare,
   comparingProductIds = [],
   onOpenCompare,
+  onUpdateRank,
   language,
   theme,
 }) => {
   const isDark = theme === 'dark';
   const [mainTab, setMainTab] = useState<MainLibraryTab>('tried');
   const [tierFilter, setTierFilter] = useState<TierFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedShelf, setSelectedShelf] = useState<CustomShelf | null>(null);
 
@@ -53,24 +77,57 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [newShelfTitle, setNewShelfTitle] = useState('');
   const [newShelfDescription, setNewShelfDescription] = useState('');
 
+  // Edit shelf modal state
+  const [editingShelf, setEditingShelf] = useState<CustomShelf | null>(null);
+  const [editShelfTitle, setEditShelfTitle] = useState('');
+  const [editShelfDescription, setEditShelfDescription] = useState('');
+
+  // Delete shelf confirmation modal state
+  const [shelfToDelete, setShelfToDelete] = useState<CustomShelf | null>(null);
+
+  // Feedback notifications / toasts
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [copiedShelfLink, setCopiedShelfLink] = useState(false);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage(null);
+    }, 3200);
+  };
+
   // 1. "Tried" Products (Ranked as Favorite, Recommend, Maybe, or Skip)
   const triedProducts = products.filter((p) => {
     const status = userRanks[p.id];
     return status === 'favorite' || status === 'recommend' || status === 'maybe' || status === 'skip';
   });
 
+  // 2. "Want to Try" Products (Wishlist)
+  const wantToTryProducts = products.filter((p) => userRanks[p.id] === 'wishlist');
+
+  // Derive unique categories present in the active pool
+  const currentPool = mainTab === 'tried' ? triedProducts : wantToTryProducts;
+  const availableCategories = ['all', ...Array.from(new Set(currentPool.map((p) => p.category)))];
+
+  // Filtered Tried Products
   const filteredTriedProducts = triedProducts.filter((p) => {
     if (tierFilter !== 'all' && userRanks[p.id] !== tierFilter) return false;
+    if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
-    return p.name.toLowerCase().includes(q) || p.brand.toLowerCase().includes(q);
+    const matchName = p.name.toLowerCase().includes(q) || (p.nameAr && p.nameAr.includes(q));
+    const matchBrand = p.brand.toLowerCase().includes(q);
+    return matchName || matchBrand;
   });
 
-  // 2. "Want to Try" Products (Wishlist)
-  const wantToTryProducts = products.filter((p) => userRanks[p.id] === 'wishlist').filter((p) => {
+  // Filtered Want to Try Products
+  const filteredWantToTryProducts = wantToTryProducts.filter((p) => {
+    if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
-    return p.name.toLowerCase().includes(q) || p.brand.toLowerCase().includes(q);
+    const matchName = p.name.toLowerCase().includes(q) || (p.nameAr && p.nameAr.includes(q));
+    const matchBrand = p.brand.toLowerCase().includes(q);
+    return matchName || matchBrand;
   });
 
   // 3. Products in Selected Custom Shelf
@@ -82,37 +139,147 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     e.preventDefault();
     if (!newShelfTitle.trim()) return;
     const firstImg = products[0]?.imageUrl || '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg';
-    zawqStore.createShelf(newShelfTitle.trim(), newShelfDescription.trim(), firstImg);
+    const newShelf = zawqStore.createShelf(newShelfTitle.trim(), newShelfDescription.trim(), firstImg);
     setNewShelfTitle('');
     setNewShelfDescription('');
     setIsCreatingShelf(false);
     onShelfUpdated();
+    setSelectedShelf(newShelf);
+    showToast(
+      language === 'ar'
+        ? `تم إنشاء مجموعة "${newShelf.name}" بنجاح!`
+        : `Shelf "${newShelf.name}" created successfully!`
+    );
   };
 
-  const handleDeleteShelf = (shelfId: string, e: React.MouseEvent) => {
+  const handleStartEditShelf = (shelf: CustomShelf, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (confirm(language === 'ar' ? 'هل أنت متأكدة من حذف هذه المجموعة؟' : 'Delete this custom shelf?')) {
-      zawqStore.deleteShelf(shelfId);
-      if (selectedShelf?.id === shelfId) setSelectedShelf(null);
-      onShelfUpdated();
+    setEditingShelf(shelf);
+    setEditShelfTitle(shelf.name);
+    setEditShelfDescription(shelf.description || '');
+  };
+
+  const handleSaveEditShelf = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingShelf || !editShelfTitle.trim()) return;
+    zawqStore.updateShelf(editingShelf.id, {
+      name: editShelfTitle.trim(),
+      description: editShelfDescription.trim(),
+    });
+    const updated = {
+      ...editingShelf,
+      name: editShelfTitle.trim(),
+      description: editShelfDescription.trim(),
+    };
+    if (selectedShelf?.id === editingShelf.id) {
+      setSelectedShelf(updated);
     }
+    setEditingShelf(null);
+    onShelfUpdated();
+    showToast(
+      language === 'ar'
+        ? 'تم تحديث بيانات المجموعة بنجاح'
+        : 'Shelf updated successfully'
+    );
+  };
+
+  const handleConfirmDeleteShelf = () => {
+    if (!shelfToDelete) return;
+    const deletedName = shelfToDelete.name;
+    zawqStore.deleteShelf(shelfToDelete.id);
+    if (selectedShelf?.id === shelfToDelete.id) {
+      setSelectedShelf(null);
+    }
+    setShelfToDelete(null);
+    onShelfUpdated();
+    showToast(
+      language === 'ar'
+        ? `تم حذف مجموعة "${deletedName}" مع الاحتفاظ بمنتجاتك في المكتبة.`
+        : `Shelf "${deletedName}" deleted. Products remain in your library.`
+    );
   };
 
   const handleRemoveFromShelf = (productId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (selectedShelf) {
+      // CRITICAL: Only modifies shelf.productIds, never deletes from userRanks
       zawqStore.removeProductFromShelf(selectedShelf.id, productId);
-      // update local view
       setSelectedShelf({
         ...selectedShelf,
         productIds: selectedShelf.productIds.filter((id) => id !== productId),
       });
       onShelfUpdated();
+      showToast(
+        language === 'ar'
+          ? 'تمت إزالة المنتج من المجموعة (مع بقائه محفوظاً في مكتبتكِ العامة)'
+          : 'Removed from shelf (still kept in your main library)'
+      );
+    }
+  };
+
+  const handleRemoveFromLibrary = (productId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (onUpdateRank) {
+      onUpdateRank(productId, 'unranked');
+      showToast(
+        language === 'ar'
+          ? 'تمت إزالة المنتج من مكتبتكِ'
+          : 'Product removed from your library'
+      );
+    }
+  };
+
+  const handleShareCustomShelf = async () => {
+    if (!selectedShelf) return;
+    confetti({
+      particleCount: 40,
+      spread: 60,
+      origin: { y: 0.6 },
+      colors: ['#D4AF37', '#F3E5AB'],
+    });
+
+    const shareUrl = `${window.location.origin}/#shelf-${selectedShelf.id}`;
+    const shareText = language === 'ar'
+      ? `شاهدي مجموعتي الخاصة "${selectedShelf.name}" على ذوق (Zawq) للعناية بالبشرة:`
+      : `Check out my curated shelf "${selectedShelf.name}" on Zawq:`;
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Zawq Shelf: ${selectedShelf.name}`,
+          text: shareText,
+          url: shareUrl,
+        });
+        return;
+      } catch {
+        // Fallback to clipboard
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(`${shareText}\n${shareUrl}`);
+      setCopiedShelfLink(true);
+      showToast(
+        language === 'ar'
+          ? 'تم نسخ رابط المجموعة لمشاركته مع صديقاتكِ!'
+          : 'Shelf link copied to clipboard!'
+      );
+      setTimeout(() => setCopiedShelfLink(false), 2500);
+    } catch {
+      showToast(shareUrl);
     }
   };
 
   return (
     <div id="library-container" className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 animate-in fade-in duration-300">
+      {/* Toast Feedback Banner */}
+      {toastMessage && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl bg-[#0A1128]/95 border border-[#D4AF37] text-[#D4AF37] text-xs font-semibold shadow-2xl backdrop-blur-md animate-in slide-in-from-top-4 duration-200 font-arabic text-center flex items-center gap-2">
+          <Sparkles className="w-4 h-4 text-[#D4AF37]" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
       {/* Header Bar */}
       <div
         className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-5 border-b ${
@@ -120,7 +287,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         }`}
       >
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <h2
               className={`text-2xl sm:text-3xl font-bold font-serif-brand ${
                 isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
@@ -132,10 +299,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               {triedProducts.length + wantToTryProducts.length} items
             </span>
           </div>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <p className="text-xs text-slate-400 mt-0.5 font-arabic">
             {language === 'ar'
-              ? 'صنفي تجاربكِ في مستويات مستقلة ونظمي روتيناتكِ في مجموعات مخصصة'
-              : 'Independent Status (Tried/Want to Try) & Custom Organization (My Shelves)'}
+              ? 'تصنيف تجاربكِ الشخصية (جربتها / أريد تجربتها) وتنظيم مجموعاتكِ المخصصة'
+              : 'Track products you tested, wishlist future trials, and organize custom shelves.'}
           </p>
         </div>
 
@@ -171,7 +338,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             title="Share your Dynamic Skincare Shelf"
           >
             <Share2 className="w-4 h-4 text-[#D4AF37]" />
-            <span className="font-arabic">{language === 'ar' ? 'مشاركة الرف' : 'Share Shelf'}</span>
+            <span className="font-arabic">{language === 'ar' ? 'مشاركة المكتبة' : 'Share Library'}</span>
           </button>
 
           <button
@@ -203,7 +370,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               setMainTab('tried');
               setSelectedShelf(null);
             }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 font-arabic ${
               mainTab === 'tried'
                 ? 'bg-[#D4AF37] text-slate-950 shadow-md shadow-[#D4AF37]/20'
                 : isDark
@@ -212,8 +379,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>{language === 'ar' ? 'تمت تجربتها (Tried)' : 'Tried (Tiers)'}</span>
-            <span className="text-[10px] opacity-80">({triedProducts.length})</span>
+            <span>{language === 'ar' ? 'جربتها وصنفتها' : 'Tried & Ranked'}</span>
+            <span className="text-[10px] opacity-80 font-mono">({triedProducts.length})</span>
           </button>
 
           {/* Tab 2: Want to Try (Status) */}
@@ -222,7 +389,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               setMainTab('want_to_try');
               setSelectedShelf(null);
             }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 font-arabic ${
               mainTab === 'want_to_try'
                 ? 'bg-[#D4AF37] text-slate-950 shadow-md shadow-[#D4AF37]/20'
                 : isDark
@@ -232,13 +399,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           >
             <Bookmark className="w-3.5 h-3.5" />
             <span>{language === 'ar' ? 'أرغب بتجربتها' : 'Want to Try'}</span>
-            <span className="text-[10px] opacity-80">({wantToTryProducts.length})</span>
+            <span className="text-[10px] opacity-80 font-mono">({wantToTryProducts.length})</span>
           </button>
 
           {/* Tab 3: My Shelves (Organization) */}
           <button
             onClick={() => setMainTab('my_shelves')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 font-arabic ${
               mainTab === 'my_shelves'
                 ? 'bg-[#D4AF37] text-slate-950 shadow-md shadow-[#D4AF37]/20'
                 : isDark
@@ -247,8 +414,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>{language === 'ar' ? 'مجموعاتي (My Shelves)' : 'My Shelves'}</span>
-            <span className="text-[10px] opacity-80">({shelves.length})</span>
+            <span>{language === 'ar' ? 'مجموعاتي المخصصة' : 'My Shelves'}</span>
+            <span className="text-[10px] opacity-80 font-mono">({shelves.length})</span>
           </button>
         </div>
 
@@ -260,7 +427,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={language === 'ar' ? 'ابحثي في مكتبتك...' : 'Filter in library...'}
+              placeholder={language === 'ar' ? 'ابحثي بالاسم أو الماركة...' : 'Filter by name or brand...'}
               className={`w-full py-2 pl-9 pr-3 rounded-xl text-xs border focus:outline-none focus:border-[#D4AF37] ${
                 isDark ? 'bg-[#121B38] border-slate-700 text-white' : 'bg-white border-[#E5E5DF] text-black'
               }`}
@@ -269,14 +436,40 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         )}
       </div>
 
-      {/* SUB-VIEW 1: TRIED (Status with Tiers chips) */}
+      {/* Category filter strip for Tried and Want to Try */}
+      {mainTab !== 'my_shelves' && availableCategories.length > 2 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-3 no-scrollbar text-xs">
+          <span className="text-[11px] text-slate-400 shrink-0 mr-1 font-arabic">
+            {language === 'ar' ? 'القسم:' : 'Category:'}
+          </span>
+          {availableCategories.map((cat) => (
+            <button
+              key={cat}
+              onClick={() => setCategoryFilter(cat)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                categoryFilter === cat
+                  ? 'bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/50 font-bold'
+                  : isDark
+                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  : 'text-slate-600 hover:text-black hover:bg-slate-100'
+              }`}
+            >
+              {cat === 'all'
+                ? language === 'ar' ? 'الكل' : 'All'
+                : cat}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* SUB-VIEW 1: TRIED & CLASSIFIED (Status with Tiers chips) */}
       {mainTab === 'tried' && (
         <div className="space-y-6 animate-in fade-in duration-200">
           {/* Tier Filter Chips */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
             <button
               onClick={() => setTierFilter('all')}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all border ${
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all border whitespace-nowrap ${
                 tierFilter === 'all'
                   ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37]'
                   : isDark
@@ -284,11 +477,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   : 'bg-white text-slate-700 border-[#E5E5DF]'
               }`}
             >
-              All Tiers ({triedProducts.length})
+              {language === 'ar' ? 'جميع المستويات' : 'All Tiers'} ({triedProducts.length})
             </button>
+
             <button
               onClick={() => setTierFilter('favorite')}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all border flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all border flex items-center gap-1.5 whitespace-nowrap ${
                 tierFilter === 'favorite'
                   ? 'bg-amber-400 text-slate-950 border-amber-400'
                   : isDark
@@ -297,24 +491,26 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               }`}
             >
               <Heart className="w-3.5 h-3.5 fill-current" />
-              <span>Favorite</span>
+              <span>{language === 'ar' ? 'مفضل (Favorite)' : 'Favorite'}</span>
             </button>
+
             <button
               onClick={() => setTierFilter('recommend')}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all border flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all border flex items-center gap-1.5 whitespace-nowrap ${
                 tierFilter === 'recommend'
-                  ? 'bg-blue-400 text-slate-950 border-blue-400'
+                  ? 'bg-sky-400 text-slate-950 border-sky-400'
                   : isDark
-                  ? 'bg-[#141F3C] text-blue-300 border-blue-500/30'
-                  : 'bg-white text-blue-600 border-blue-300'
+                  ? 'bg-[#141F3C] text-sky-300 border-sky-500/30'
+                  : 'bg-white text-sky-600 border-sky-300'
               }`}
             >
               <ThumbsUp className="w-3.5 h-3.5 fill-current" />
-              <span>Recommend</span>
+              <span>{language === 'ar' ? 'أوصي به (Recommend)' : 'Recommend'}</span>
             </button>
+
             <button
               onClick={() => setTierFilter('maybe')}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all border ${
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all border flex items-center gap-1.5 whitespace-nowrap ${
                 tierFilter === 'maybe'
                   ? 'bg-purple-400 text-slate-950 border-purple-400'
                   : isDark
@@ -322,11 +518,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   : 'bg-white text-purple-600 border-purple-300'
               }`}
             >
-              🤔 Maybe
+              <span>🤔</span>
+              <span>{language === 'ar' ? 'ممكن (Maybe)' : 'Maybe'}</span>
             </button>
+
             <button
               onClick={() => setTierFilter('skip')}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all border ${
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all border flex items-center gap-1.5 whitespace-nowrap ${
                 tierFilter === 'skip'
                   ? 'bg-rose-400 text-slate-950 border-rose-400'
                   : isDark
@@ -334,7 +532,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   : 'bg-white text-rose-600 border-rose-300'
               }`}
             >
-              ❌ Skip
+              <X className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>{language === 'ar' ? 'تخطي (Skip)' : 'Skip'}</span>
             </button>
           </div>
 
@@ -346,21 +545,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               }`}
             >
               <Sparkles className="w-10 h-10 text-[#D4AF37] mx-auto mb-3 opacity-60" />
-              <h4 className="text-base font-bold font-serif-brand">No tried products in this tier</h4>
-              <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-                Rank products from the Home catalog or Quick Swipe board to build your taste tiers.
+              <h4 className="text-base font-bold font-serif-brand">
+                {language === 'ar' ? 'لا توجد منتجات مجربة في هذا التصنيف' : 'No tried products in this tier'}
+              </h4>
+              <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto font-arabic">
+                {language === 'ar'
+                  ? 'يمكنكِ تقييم المنتجات من الكتالوج العام أو لوحة التقييم السريع لبناء ذوقكِ الخاص.'
+                  : 'Rank products from the catalog or Quick Swipe board to build your taste tiers.'}
               </p>
               <button
                 onClick={onStartRanking}
-                className="mt-4 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs"
+                className="mt-4 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs cursor-pointer font-arabic"
               >
-                Start Ranking Products
+                {language === 'ar' ? 'بدء تقييم المنتجات' : 'Start Ranking Products'}
               </button>
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
               {filteredTriedProducts.map((p) => (
-                <div key={p.id} className="relative group">
+                <div key={p.id} className="relative group flex flex-col">
                   <ProductCard
                     product={p}
                     status={userRanks[p.id] || 'unranked'}
@@ -371,18 +574,29 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     language={language}
                     theme={theme}
                   />
-                  {/* Secondary Action: Add to Shelf Button */}
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenAddToShelf(p);
-                    }}
-                    className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-lg bg-black/70 hover:bg-[#D4AF37] hover:text-slate-950 text-white text-[10px] font-semibold flex items-center gap-1 backdrop-blur-sm transition-all border border-slate-700 shadow-sm cursor-pointer"
-                    title="Add to Custom Shelf"
-                  >
-                    <Bookmark className="w-3 h-3" />
-                    <span>+ Shelf</span>
-                  </button>
+
+                  {/* Card Action Controls: Add to Shelf + Remove from Library */}
+                  <div className="absolute top-3 left-3 z-20 flex items-center gap-1">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenAddToShelf(p);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-black/75 hover:bg-[#D4AF37] hover:text-slate-950 text-white text-[10px] font-semibold flex items-center gap-1 backdrop-blur-sm transition-all border border-slate-700 shadow-sm cursor-pointer"
+                      title={language === 'ar' ? 'إضافة إلى مجموعة مخصصة' : 'Add to Custom Shelf'}
+                    >
+                      <Bookmark className="w-3 h-3" />
+                      <span>+ Shelf</span>
+                    </button>
+
+                    <button
+                      onClick={(e) => handleRemoveFromLibrary(p.id, e)}
+                      className="p-1 rounded-lg bg-black/75 hover:bg-rose-500/80 text-slate-400 hover:text-white backdrop-blur-sm transition-all border border-slate-700 shadow-sm cursor-pointer opacity-0 group-hover:opacity-100"
+                      title={language === 'ar' ? 'إزالة من المكتبة' : 'Remove from library'}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -393,28 +607,32 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {/* SUB-VIEW 2: WANT TO TRY (Wishlist Status) */}
       {mainTab === 'want_to_try' && (
         <div className="space-y-6 animate-in fade-in duration-200">
-          {wantToTryProducts.length === 0 ? (
+          {filteredWantToTryProducts.length === 0 ? (
             <div
               className={`text-center py-16 rounded-3xl border ${
                 isDark ? 'bg-[#0E162E] border-slate-800' : 'bg-white border-[#E5E5DF]'
               }`}
             >
               <Bookmark className="w-10 h-10 text-[#D4AF37] mx-auto mb-3 opacity-60" />
-              <h4 className="text-base font-bold font-serif-brand">Your Want to Try list is empty</h4>
-              <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-                Explore trending serums and click "Want to Try" to save what you plan to sample.
+              <h4 className="text-base font-bold font-serif-brand">
+                {language === 'ar' ? 'قائمة "أرغب بتجربتها" فارغة' : 'Your Want to Try list is empty'}
+              </h4>
+              <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto font-arabic">
+                {language === 'ar'
+                  ? 'تصفحي المنتجات الرائجة واضغطي على "نفسي أجربه" لحفظ ما ترغبين في طلبه كعينة تجربة.'
+                  : 'Explore trending products and click "Want to Try" to save what you plan to sample.'}
               </p>
               <button
                 onClick={onExploreTrends}
-                className="mt-4 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs"
+                className="mt-4 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs cursor-pointer font-arabic"
               >
-                Explore Trending Serums
+                {language === 'ar' ? 'استكشاف المنتجات' : 'Explore Trending Serums'}
               </button>
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-              {wantToTryProducts.map((p) => (
-                <div key={p.id} className="relative group">
+              {filteredWantToTryProducts.map((p) => (
+                <div key={p.id} className="relative group flex flex-col">
                   <ProductCard
                     product={p}
                     status={userRanks[p.id] || 'unranked'}
@@ -425,18 +643,29 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     language={language}
                     theme={theme}
                   />
-                  {/* Secondary Action: Add to Shelf Button */}
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenAddToShelf(p);
-                    }}
-                    className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-lg bg-black/70 hover:bg-[#D4AF37] hover:text-slate-950 text-white text-[10px] font-semibold flex items-center gap-1 backdrop-blur-sm transition-all border border-slate-700 shadow-sm cursor-pointer"
-                    title="Add to Custom Shelf"
-                  >
-                    <Bookmark className="w-3 h-3" />
-                    <span>+ Shelf</span>
-                  </button>
+
+                  {/* Card Action Controls: Add to Shelf + Remove from Library */}
+                  <div className="absolute top-3 left-3 z-20 flex items-center gap-1">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenAddToShelf(p);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-black/75 hover:bg-[#D4AF37] hover:text-slate-950 text-white text-[10px] font-semibold flex items-center gap-1 backdrop-blur-sm transition-all border border-slate-700 shadow-sm cursor-pointer"
+                      title={language === 'ar' ? 'إضافة إلى مجموعة مخصصة' : 'Add to Custom Shelf'}
+                    >
+                      <Bookmark className="w-3 h-3" />
+                      <span>+ Shelf</span>
+                    </button>
+
+                    <button
+                      onClick={(e) => handleRemoveFromLibrary(p.id, e)}
+                      className="p-1 rounded-lg bg-black/75 hover:bg-rose-500/80 text-slate-400 hover:text-white backdrop-blur-sm transition-all border border-slate-700 shadow-sm cursor-pointer opacity-0 group-hover:opacity-100"
+                      title={language === 'ar' ? 'إزالة من قائمة الرغبات' : 'Remove from Wishlist'}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -444,11 +673,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       )}
 
-      {/* SUB-VIEW 3: MY SHELVES (Independent Organization) */}
+      {/* SUB-VIEW 3: MY SHELVES (Independent Custom Organization) */}
       {mainTab === 'my_shelves' && (
         <div className="space-y-6 animate-in fade-in duration-200">
           {/* Subview Header with "+ Create New Shelf" */}
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3
                 className={`text-lg font-bold font-serif-brand ${
@@ -457,28 +686,59 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               >
                 {selectedShelf ? selectedShelf.name : language === 'ar' ? 'مجموعاتي المخصصة' : 'Custom Shelves'}
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-400 font-arabic">
                 {selectedShelf
                   ? selectedShelf.description
                   : language === 'ar'
-                  ? 'نظمي منتجاتكِ حسب المواسم، الروتين الصباحي، أو أهداف البشرة'
-                  : 'Group serums by Season, Morning Routine, or Skincare Goals'}
+                  ? 'نظمي منتجاتكِ حسب المواسم، الروتين الصباحي، أو أهداف البشرة المستقلة'
+                  : 'Group products by Season, Morning Routine, or Skincare Goals'}
               </p>
             </div>
 
             <div className="flex items-center gap-2">
               {selectedShelf && (
-                <button
-                  onClick={() => setSelectedShelf(null)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-700 text-xs text-slate-300 hover:text-white cursor-pointer"
-                >
-                  {language === 'ar' ? 'عرض جميع المجموعات' : 'All Shelves'}
-                </button>
+                <>
+                  <button
+                    onClick={() => setSelectedShelf(null)}
+                    className={`px-3 py-1.5 rounded-xl border text-xs cursor-pointer font-arabic transition-colors ${
+                      isDark
+                        ? 'border-slate-700 text-slate-300 hover:text-white'
+                        : 'border-[#D5D5CE] text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    {language === 'ar' ? 'عرض جميع المجموعات' : 'All Shelves'}
+                  </button>
+
+                  <button
+                    onClick={handleShareCustomShelf}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs cursor-pointer font-arabic transition-colors ${
+                      isDark
+                        ? 'border-[#D4AF37]/50 text-[#D4AF37] hover:bg-[#D4AF37]/10'
+                        : 'border-[#8C6D1F]/50 text-[#8C6D1F] hover:bg-[#8C6D1F]/10 bg-white'
+                    }`}
+                    title="Share Shelf"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>{language === 'ar' ? 'مشاركة المجموعة' : 'Share Shelf'}</span>
+                  </button>
+
+                  <button
+                    onClick={(e) => handleStartEditShelf(selectedShelf, e)}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs cursor-pointer font-arabic transition-colors ${
+                      isDark
+                        ? 'border-slate-700 text-slate-300 hover:text-white'
+                        : 'border-[#D5D5CE] text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-[#D4AF37]" />
+                    <span>{language === 'ar' ? 'تعديل' : 'Edit'}</span>
+                  </button>
+                </>
               )}
 
               <button
                 onClick={() => setIsCreatingShelf(true)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs shadow-md shadow-[#D4AF37]/20 hover:brightness-110 cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs shadow-md shadow-[#D4AF37]/20 hover:brightness-110 cursor-pointer font-arabic"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{language === 'ar' ? 'إنشاء مجموعة جديدة' : '+ Create New Shelf'}</span>
@@ -490,7 +750,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           {isCreatingShelf && (
             <div
               onClick={() => setIsCreatingShelf(false)}
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
@@ -501,13 +761,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <h4 className="text-base font-bold font-serif-brand mb-1">
                   {language === 'ar' ? 'إنشاء مجموعة مخصصة' : 'Create Custom Shelf'}
                 </h4>
-                <p className="text-xs text-slate-400 mb-4">
+                <p className="text-xs text-slate-400 mb-4 font-arabic">
                   {language === 'ar'
-                    ? 'اكتبي اسماً للمجموعة مثل: "روتين الصيف" أو "تفتيح ونضارة"'
+                    ? 'اكتبي اسماً للمجموعة مثل: "روتين الصباح"، "مفضلات الساحل"، أو "ترميم الحاجز"'
                     : 'Give your shelf a name like "Summer Routine" or "Brightening Products"'}
                 </p>
 
-                <form onSubmit={handleCreateNewShelf} className="space-y-3">
+                <form onSubmit={handleCreateNewShelf} className="space-y-3 font-arabic">
                   <div>
                     <label className="block text-xs font-semibold mb-1">
                       {language === 'ar' ? 'اسم المجموعة *' : 'Shelf Name *'}
@@ -517,7 +777,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       required
                       value={newShelfTitle}
                       onChange={(e) => setNewShelfTitle(e.target.value)}
-                      placeholder="e.g. Summer Glow Routine"
+                      placeholder={language === 'ar' ? 'مثال: روتين العناية الصباحي' : 'e.g. Summer Glow Routine'}
                       className={`w-full py-2.5 px-3 rounded-xl text-xs border focus:outline-none focus:border-[#D4AF37] ${
                         isDark ? 'bg-[#141F3C] border-slate-700 text-white' : 'bg-[#F8FAFC] border-[#E5E5DF] text-black'
                       }`}
@@ -532,7 +792,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       rows={2}
                       value={newShelfDescription}
                       onChange={(e) => setNewShelfDescription(e.target.value)}
-                      placeholder="Products I use during beach trips in Sahel..."
+                      placeholder={language === 'ar' ? 'المنتجات التي أستخدمها صباحاً للحصول على نضارة طبيعية...' : 'Products I use in the morning for a glowing barrier...'}
                       className={`w-full py-2 px-3 rounded-xl text-xs border focus:outline-none focus:border-[#D4AF37] ${
                         isDark ? 'bg-[#141F3C] border-slate-700 text-white' : 'bg-[#F8FAFC] border-[#E5E5DF] text-black'
                       }`}
@@ -543,18 +803,139 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsCreatingShelf(false)}
-                      className="px-4 py-2 rounded-xl text-xs text-slate-400 hover:text-white"
+                      className={`px-4 py-2 rounded-xl text-xs cursor-pointer transition-colors ${
+                        isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                      }`}
                     >
                       {language === 'ar' ? 'إلغاء' : 'Cancel'}
                     </button>
                     <button
                       type="submit"
-                      className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs shadow-md"
+                      className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs shadow-md cursor-pointer"
                     >
-                      {language === 'ar' ? 'إنشاء' : 'Create Shelf'}
+                      {language === 'ar' ? 'إنشاء المجموعة' : 'Create Shelf'}
                     </button>
                   </div>
                 </form>
+              </div>
+            </div>
+          )}
+
+          {/* Edit Shelf Modal */}
+          {editingShelf && (
+            <div
+              onClick={() => setEditingShelf(null)}
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`w-full max-w-md rounded-3xl p-6 border shadow-2xl ${
+                  isDark ? 'bg-[#0E162E] border-slate-700 text-white' : 'bg-white border-[#E5E5DF] text-black'
+                }`}
+              >
+                <h4 className="text-base font-bold font-serif-brand mb-1">
+                  {language === 'ar' ? 'تعديل بيانات المجموعة' : 'Edit Shelf Details'}
+                </h4>
+                <p className="text-xs text-slate-400 mb-4 font-arabic">
+                  {language === 'ar'
+                    ? 'يمكنكِ تعديل اسم المجموعة أو وصفها التوضيحي.'
+                    : 'Update your shelf title and description.'}
+                </p>
+
+                <form onSubmit={handleSaveEditShelf} className="space-y-3 font-arabic">
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">
+                      {language === 'ar' ? 'اسم المجموعة *' : 'Shelf Name *'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editShelfTitle}
+                      onChange={(e) => setEditShelfTitle(e.target.value)}
+                      className={`w-full py-2.5 px-3 rounded-xl text-xs border focus:outline-none focus:border-[#D4AF37] ${
+                        isDark ? 'bg-[#141F3C] border-slate-700 text-white' : 'bg-[#F8FAFC] border-[#E5E5DF] text-black'
+                      }`}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">
+                      {language === 'ar' ? 'الوصف (اختياري)' : 'Description (optional)'}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={editShelfDescription}
+                      onChange={(e) => setEditShelfDescription(e.target.value)}
+                      className={`w-full py-2 px-3 rounded-xl text-xs border focus:outline-none focus:border-[#D4AF37] ${
+                        isDark ? 'bg-[#141F3C] border-slate-700 text-white' : 'bg-[#F8FAFC] border-[#E5E5DF] text-black'
+                      }`}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingShelf(null)}
+                      className={`px-4 py-2 rounded-xl text-xs cursor-pointer transition-colors ${
+                        isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                      }`}
+                    >
+                      {language === 'ar' ? 'إلغاء' : 'Cancel'}
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs shadow-md cursor-pointer"
+                    >
+                      {language === 'ar' ? 'حفظ التعديلات' : 'Save Changes'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* Delete Shelf Confirmation Modal (Replaces browser confirm) */}
+          {shelfToDelete && (
+            <div
+              onClick={() => setShelfToDelete(null)}
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`w-full max-w-sm rounded-3xl p-6 border shadow-2xl text-center ${
+                  isDark ? 'bg-[#0E162E] border-slate-700 text-white' : 'bg-white border-[#E5E5DF] text-black'
+                }`}
+              >
+                <div className="w-12 h-12 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-500 flex items-center justify-center mx-auto mb-3">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <h4 className="text-base font-bold font-serif-brand mb-1">
+                  {language === 'ar' ? 'حذف هذه المجموعة؟' : 'Delete this shelf?'}
+                </h4>
+                <p className="text-xs text-slate-400 mb-5 leading-relaxed font-arabic">
+                  {language === 'ar'
+                    ? `هل أنتِ متأكدة من حذف "${shelfToDelete.name}"؟ لن يتم حذف أي منتج من مكتبتكِ، وسيتم حذف تصنيف المجموعة فقط.`
+                    : `Are you sure you want to delete "${shelfToDelete.name}"? Products will remain in your library.`}
+                </p>
+
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    onClick={() => setShelfToDelete(null)}
+                    className={`px-4 py-2 rounded-xl text-xs border cursor-pointer font-arabic transition-colors ${
+                      isDark
+                        ? 'border-slate-700 text-slate-300 hover:text-white'
+                        : 'border-[#D5D5CE] text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    {language === 'ar' ? 'إلغاء' : 'Cancel'}
+                  </button>
+                  <button
+                    onClick={handleConfirmDeleteShelf}
+                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-md cursor-pointer font-arabic"
+                  >
+                    {language === 'ar' ? 'نعم، حذف المجموعة' : 'Yes, Delete Shelf'}
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -573,19 +954,34 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                   <div>
                     <h4 className="text-sm font-bold">{selectedShelf.name}</h4>
-                    <p className="text-xs text-slate-400">
-                      {selectedShelf.productIds.length} {language === 'ar' ? 'منتجات محفوظة' : 'saved items'}
+                    <p className="text-xs text-slate-400 font-arabic">
+                      {selectedShelf.productIds.length} {language === 'ar' ? 'منتجات محفوظة في هذا الرف' : 'saved items'}
                     </p>
                   </div>
                 </div>
 
-                <button
-                  onClick={(e) => handleDeleteShelf(selectedShelf.id, e)}
-                  className="p-2 rounded-xl text-rose-400 hover:bg-rose-500/10 transition-colors"
-                  title="Delete Shelf"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={(e) => handleStartEditShelf(selectedShelf, e)}
+                    className={`p-2 rounded-xl transition-colors cursor-pointer ${
+                      isDark ? 'text-slate-400 hover:text-white hover:bg-white/10' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                    }`}
+                    title={language === 'ar' ? 'تعديل المجموعة' : 'Edit Shelf'}
+                  >
+                    <Edit3 className="w-4 h-4 text-[#D4AF37]" />
+                  </button>
+
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShelfToDelete(selectedShelf);
+                    }}
+                    className="p-2 rounded-xl text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                    title={language === 'ar' ? 'حذف المجموعة' : 'Delete Shelf'}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               {selectedShelfProducts.length === 0 ? (
@@ -595,7 +991,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   }`}
                 >
                   <FolderPlus className="w-8 h-8 text-[#D4AF37] mx-auto mb-2 opacity-60" />
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-slate-400 font-arabic">
                     {language === 'ar'
                       ? 'هذه المجموعة فارغة حالياً. اضغطي على "+ Shelf" في أي منتج لإضافته هنا!'
                       : 'This shelf is currently empty. Click "+ Shelf" on any product to save it here!'}
@@ -604,7 +1000,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
                   {selectedShelfProducts.map((p) => (
-                    <div key={p.id} className="relative group">
+                    <div key={p.id} className="relative group flex flex-col">
                       <ProductCard
                         product={p}
                         status={userRanks[p.id] || 'unranked'}
@@ -615,13 +1011,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         language={language}
                         theme={theme}
                       />
+                      {/* Remove from Shelf button: Explicitly does NOT delete from userRanks */}
                       <button
                         onClick={(e) => handleRemoveFromShelf(p.id, e)}
-                        className="absolute top-3 left-3 z-20 px-2 py-1 rounded-lg bg-rose-950/80 hover:bg-rose-600 text-rose-300 hover:text-white text-[10px] font-semibold flex items-center gap-1 backdrop-blur-sm transition-all border border-rose-500/40 shadow-sm cursor-pointer"
-                        title="Remove from this Shelf"
+                        className="absolute top-3 left-3 z-20 px-2 py-1 rounded-lg bg-rose-950/85 hover:bg-rose-600 text-rose-300 hover:text-white text-[10px] font-semibold flex items-center gap-1 backdrop-blur-sm transition-all border border-rose-500/40 shadow-sm cursor-pointer"
+                        title={language === 'ar' ? 'إزالة من هذا الرف فقط' : 'Remove from this shelf'}
                       >
                         <X className="w-3 h-3" />
-                        <span>Remove</span>
+                        <span>{language === 'ar' ? 'إزالة من الرف' : 'Remove'}</span>
                       </button>
                     </div>
                   ))}
@@ -629,7 +1026,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               )}
             </div>
           ) : (
-            /* Visual Grid of Custom Shelves matching user request */
+            /* Visual Grid of Custom Shelves */
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {shelves.map((shelf) => (
                 <div
@@ -650,16 +1047,28 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
                     <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white">
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#D4AF37] text-slate-950 font-bold uppercase tracking-wider">
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#D4AF37] text-slate-950 font-bold uppercase tracking-wider font-mono">
                         {shelf.productIds.length} {language === 'ar' ? 'منتج' : 'items'}
                       </span>
-                      <button
-                        onClick={(e) => handleDeleteShelf(shelf.id, e)}
-                        className="p-1.5 rounded-full bg-black/60 hover:bg-rose-500/80 text-slate-300 hover:text-white transition-colors"
-                        title="Delete Shelf"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={(e) => handleStartEditShelf(shelf, e)}
+                          className="p-1.5 rounded-full bg-black/60 hover:bg-[#D4AF37] text-slate-300 hover:text-slate-950 transition-colors"
+                          title={language === 'ar' ? 'تعديل' : 'Edit Shelf'}
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setShelfToDelete(shelf);
+                          }}
+                          className="p-1.5 rounded-full bg-black/60 hover:bg-rose-500/80 text-slate-300 hover:text-white transition-colors"
+                          title={language === 'ar' ? 'حذف المجموعة' : 'Delete Shelf'}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -672,10 +1081,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     >
                       {shelf.name}
                     </h4>
-                    <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed font-arabic">
                       {shelf.description}
                     </p>
-                    <div className="pt-2 flex items-center justify-between text-[11px] text-[#D4AF37] font-semibold">
+                    <div className="pt-2 flex items-center justify-between text-[11px] text-[#D4AF37] font-semibold font-arabic">
                       <span>{language === 'ar' ? 'استعراض المجموعة' : 'Open Shelf'}</span>
                       <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
                     </div>

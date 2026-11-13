@@ -79,7 +79,9 @@ export const CompareModal: React.FC<CompareModalProps> = ({
         }`}
       >
         {/* Modal Top Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800/80 bg-slate-950/40">
+        <div className={`flex items-center justify-between px-5 py-4 border-b ${
+          isDark ? 'border-slate-800/80 bg-slate-950/40' : 'border-slate-200 bg-slate-50'
+        }`}>
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#D4AF37] to-[#C79448] text-slate-950 flex items-center justify-center shadow-md font-bold">
               <ArrowRightLeft className="w-4 h-4" />
@@ -88,7 +90,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
               <h2 className="text-base sm:text-lg font-bold font-serif-brand font-arabic">
                 {language === 'ar' ? 'مقارنة المواصفات جنباً إلى جنب' : 'Side-by-Side Product Comparison'}
               </h2>
-              <p className="text-[11px] text-slate-400 font-arabic">
+              <p className={`text-[11px] font-arabic ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                 {language === 'ar'
                   ? 'قارني المكونات الفعالة، السعر، ملائمة نوع البشرة، ورأي الأطباء.'
                   : 'Compare key specs, active ingredients, skin types & expert tips.'}
@@ -98,7 +100,11 @@ export const CompareModal: React.FC<CompareModalProps> = ({
 
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/70 transition-colors cursor-pointer"
+            className={`p-2 rounded-xl transition-colors cursor-pointer ${
+              isDark
+                ? 'text-slate-400 hover:text-white hover:bg-slate-800/70'
+                : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+            }`}
             title="Close"
           >
             <X className="w-5 h-5" />
@@ -110,16 +116,20 @@ export const CompareModal: React.FC<CompareModalProps> = ({
           {/* Product Cards Row */}
           <div className="grid grid-cols-2 gap-3 sm:gap-6">
             {/* Product 1 Card Header */}
-            <div className="rounded-2xl border border-slate-800/90 bg-[#0B1226] p-3.5 sm:p-4 flex flex-col justify-between relative group shadow-lg">
+            <div className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between relative group shadow-lg ${
+              isDark ? 'border-slate-800/90 bg-[#0B1226]' : 'border-slate-200 bg-slate-50'
+            }`}>
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[10px] uppercase font-mono tracking-widest text-[#D4AF37] font-bold">
+                  <span className={`text-[10px] uppercase font-mono tracking-widest font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
                     Item 1
                   </span>
                   {onSelectProduct1 && (
                     <button
                       onClick={() => setSelectingSlot(selectingSlot === 1 ? null : 1)}
-                      className="text-[10px] text-slate-400 hover:text-[#D4AF37] flex items-center gap-1 cursor-pointer font-arabic"
+                      className={`text-[10px] flex items-center gap-1 cursor-pointer font-arabic transition-colors ${
+                        isDark ? 'text-slate-400 hover:text-[#D4AF37]' : 'text-slate-500 hover:text-[#9A7B1C]'
+                      }`}
                     >
                       <span>{language === 'ar' ? 'تغيير المنتج' : 'Change'}</span>
                       <ChevronDown className="w-3 h-3" />
@@ -127,7 +137,9 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                   )}
                 </div>
 
-                <div className="w-full h-32 sm:h-40 rounded-xl bg-slate-900/80 flex items-center justify-center p-2 mb-3 border border-slate-800">
+                <div className={`w-full h-32 sm:h-40 rounded-xl flex items-center justify-center p-2 mb-3 border ${
+                  isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-slate-200'
+                }`}>
                   <img
                     src={p1.imageUrl}
                     alt={p1.name}
@@ -136,20 +148,20 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                   />
                 </div>
 
-                <span className="text-[11px] font-bold text-[#D4AF37] uppercase tracking-wider block">
+                <span className={`text-[11px] font-bold uppercase tracking-wider block ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
                   {p1.brand}
                 </span>
-                <h3 className="text-xs sm:text-sm font-bold text-white font-arabic line-clamp-2 mt-0.5">
+                <h3 className={`text-xs sm:text-sm font-bold font-arabic line-clamp-2 mt-0.5 ${isDark ? 'text-white' : 'text-slate-900'}`}>
                   {language === 'ar' && p1.nameAr ? p1.nameAr : p1.name}
                 </h3>
               </div>
 
-              <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between">
+              <div className={`mt-3 pt-2.5 border-t flex items-center justify-between ${isDark ? 'border-slate-800/80' : 'border-slate-200'}`}>
                 <div>
-                  <span className="text-sm sm:text-base font-extrabold text-[#D4AF37] font-mono">
+                  <span className={`text-sm sm:text-base font-extrabold font-mono ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
                     {p1.priceEgp} EGP
                   </span>
-                  <span className="block text-[10px] text-slate-400 font-mono">
+                  <span className={`block text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                     Sample: {p1.samplePriceEgp} EGP
                   </span>
                 </div>
@@ -160,7 +172,9 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                     className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
                       isP1Wishlisted
                         ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37]'
-                        : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-[#D4AF37]'
+                        : isDark
+                        ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-[#D4AF37]'
+                        : 'bg-white text-slate-500 border-slate-200 hover:text-[#9A7B1C]'
                     }`}
                     title="Wishlist"
                   >
@@ -177,16 +191,20 @@ export const CompareModal: React.FC<CompareModalProps> = ({
             </div>
 
             {/* Product 2 Card Header */}
-            <div className="rounded-2xl border border-slate-800/90 bg-[#0B1226] p-3.5 sm:p-4 flex flex-col justify-between relative group shadow-lg">
+            <div className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between relative group shadow-lg ${
+              isDark ? 'border-slate-800/90 bg-[#0B1226]' : 'border-slate-200 bg-slate-50'
+            }`}>
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[10px] uppercase font-mono tracking-widest text-[#D4AF37] font-bold">
+                  <span className={`text-[10px] uppercase font-mono tracking-widest font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
                     Item 2
                   </span>
                   {onSelectProduct2 && (
                     <button
                       onClick={() => setSelectingSlot(selectingSlot === 2 ? null : 2)}
-                      className="text-[10px] text-slate-400 hover:text-[#D4AF37] flex items-center gap-1 cursor-pointer font-arabic"
+                      className={`text-[10px] flex items-center gap-1 cursor-pointer font-arabic transition-colors ${
+                        isDark ? 'text-slate-400 hover:text-[#D4AF37]' : 'text-slate-500 hover:text-[#9A7B1C]'
+                      }`}
                     >
                       <span>{language === 'ar' ? 'تغيير المنتج' : 'Change'}</span>
                       <ChevronDown className="w-3 h-3" />
@@ -194,7 +212,9 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                   )}
                 </div>
 
-                <div className="w-full h-32 sm:h-40 rounded-xl bg-slate-900/80 flex items-center justify-center p-2 mb-3 border border-slate-800">
+                <div className={`w-full h-32 sm:h-40 rounded-xl flex items-center justify-center p-2 mb-3 border ${
+                  isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-slate-200'
+                }`}>
                   <img
                     src={p2.imageUrl}
                     alt={p2.name}
@@ -203,20 +223,20 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                   />
                 </div>
 
-                <span className="text-[11px] font-bold text-[#D4AF37] uppercase tracking-wider block">
+                <span className={`text-[11px] font-bold uppercase tracking-wider block ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
                   {p2.brand}
                 </span>
-                <h3 className="text-xs sm:text-sm font-bold text-white font-arabic line-clamp-2 mt-0.5">
+                <h3 className={`text-xs sm:text-sm font-bold font-arabic line-clamp-2 mt-0.5 ${isDark ? 'text-white' : 'text-slate-900'}`}>
                   {language === 'ar' && p2.nameAr ? p2.nameAr : p2.name}
                 </h3>
               </div>
 
-              <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between">
+              <div className={`mt-3 pt-2.5 border-t flex items-center justify-between ${isDark ? 'border-slate-800/80' : 'border-slate-200'}`}>
                 <div>
-                  <span className="text-sm sm:text-base font-extrabold text-[#D4AF37] font-mono">
+                  <span className={`text-sm sm:text-base font-extrabold font-mono ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
                     {p2.priceEgp} EGP
                   </span>
-                  <span className="block text-[10px] text-slate-400 font-mono">
+                  <span className={`block text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                     Sample: {p2.samplePriceEgp} EGP
                   </span>
                 </div>
@@ -227,7 +247,9 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                     className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
                       isP2Wishlisted
                         ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37]'
-                        : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-[#D4AF37]'
+                        : isDark
+                        ? 'bg-slate-900 text-slate-400 border-slate-800 hover:text-[#D4AF37]'
+                        : 'bg-white text-slate-500 border-slate-200 hover:text-[#9A7B1C]'
                     }`}
                     title="Wishlist"
                   >
@@ -246,16 +268,20 @@ export const CompareModal: React.FC<CompareModalProps> = ({
 
           {/* Product Selector Dropdown when Changing Slot */}
           {selectingSlot && (
-            <div className="p-3 rounded-2xl bg-slate-900 border border-[#D4AF37]/40 space-y-2 animate-in fade-in">
+            <div className={`p-3 rounded-2xl border space-y-2 animate-in fade-in ${
+              isDark ? 'bg-slate-900 border-[#D4AF37]/40' : 'bg-slate-100 border-[#D4AF37]/50'
+            }`}>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-[#D4AF37] font-arabic">
+                <span className={`text-xs font-bold font-arabic ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
                   {language === 'ar'
                     ? `اختاري بديلاً للمنتج ${selectingSlot}:`
                     : `Choose alternative product for Slot ${selectingSlot}:`}
                 </span>
                 <button
                   onClick={() => setSelectingSlot(null)}
-                  className="text-xs text-slate-400 hover:text-white"
+                  className={`text-xs transition-colors cursor-pointer ${
+                    isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-950 font-medium'
+                  }`}
                 >
                   {language === 'ar' ? 'إلغاء' : 'Cancel'}
                 </button>

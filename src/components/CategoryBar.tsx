@@ -31,15 +31,15 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
       <div className="flex items-center gap-2.5 min-w-max">
         <button
           onClick={() => onSelectCategory('all')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all cursor-pointer border ${
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
             selectedCategory === 'all'
-              ? 'bg-[#D4AF37] text-slate-950 font-bold border-[#D4AF37] shadow-sm'
+              ? 'bg-[#D4AF37] text-slate-950 font-bold border-[#D4AF37] shadow-xs'
               : isDark
               ? 'bg-[#1C2541] text-slate-300 border-slate-700/80 hover:border-slate-600 hover:text-white'
               : 'bg-white text-slate-700 border-[#E5E5DF] hover:border-slate-400 hover:text-[#0A1128] shadow-xs'
           }`}
         >
-          <span>{language === 'ar' ? 'الكل' : 'All Products'}</span>
+          <span className="font-arabic">{language === 'ar' ? 'الكل' : 'All Products'}</span>
         </button>
 
         {CATEGORIES.map((cat) => {
@@ -49,15 +49,15 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
             <button
               key={cat.id}
               onClick={() => onSelectCategory(cat.id)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all cursor-pointer border ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
                 isActive
-                  ? 'bg-[#D4AF37] text-slate-950 font-bold border-[#D4AF37] shadow-sm'
+                  ? 'bg-[#D4AF37] text-slate-950 font-bold border-[#D4AF37] shadow-xs'
                   : isDark
                   ? 'bg-[#1C2541] text-slate-300 border-slate-700/80 hover:border-slate-600 hover:text-white'
                   : 'bg-white text-slate-700 border-[#E5E5DF] hover:border-slate-400 hover:text-[#0A1128] shadow-xs'
               }`}
             >
-              <Icon className={`w-4 h-4 ${isActive ? 'text-slate-950' : 'text-[#D4AF37]'}`} />
+              <Icon className={`w-4 h-4 ${isActive ? 'text-slate-950' : isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`} />
               <span className="font-arabic">{language === 'ar' ? cat.labelAr : cat.labelEn}</span>
             </button>
           );

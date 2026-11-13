@@ -66,7 +66,12 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
         {/* Close Button */}
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 p-2 rounded-full text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          className={`absolute top-4 right-4 p-2 rounded-full transition-colors cursor-pointer ${
+            isDark
+              ? 'text-slate-400 hover:text-white hover:bg-white/10'
+              : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+          aria-label="Close"
         >
           <X className="w-5 h-5" />
         </button>
@@ -137,13 +142,15 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
               <button
                 type="button"
                 onClick={() => setIsCreatingShelf(false)}
-                className="px-3 py-1 rounded-lg text-xs text-slate-400 hover:text-white"
+                className={`px-3 py-1 rounded-lg text-xs transition-colors cursor-pointer ${
+                  isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'
+                }`}
               >
                 {language === 'ar' ? 'إلغاء' : 'Cancel'}
               </button>
               <button
                 type="submit"
-                className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs"
+                className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs cursor-pointer shadow-xs"
               >
                 {language === 'ar' ? 'حفظ وإضافة' : 'Save & Add'}
               </button>
@@ -154,7 +161,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
         {/* Existing Shelves list */}
         <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
           {shelves.length === 0 ? (
-            <div className="text-center py-6 text-slate-400 text-xs">
+            <div className={`text-center py-6 text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               {language === 'ar'
                 ? 'لا توجد مجموعات بعد. اضغطي على "مجموعة جديدة" لإنشاء أول رف لكِ!'
                 : 'No custom shelves yet. Click "+ New Shelf" to create your first one!'}
@@ -182,7 +189,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
                     </div>
                     <div>
                       <h5 className="text-xs font-bold leading-tight">{shelf.name}</h5>
-                      <span className="text-[10px] text-slate-400">
+                      <span className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                         {shelf.productIds.length} {language === 'ar' ? 'منتج' : 'products'}
                       </span>
                     </div>
@@ -192,7 +199,9 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
                     className={`w-6 h-6 rounded-full border flex items-center justify-center transition-colors ${
                       isIncluded
                         ? 'bg-[#D4AF37] border-[#D4AF37] text-slate-950'
-                        : 'border-slate-600 text-transparent'
+                        : isDark
+                        ? 'border-slate-600 text-transparent'
+                        : 'border-slate-300 text-transparent'
                     }`}
                   >
                     <Check className="w-3.5 h-3.5 stroke-[3]" />
@@ -204,7 +213,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
         </div>
 
         {/* Footer Done button */}
-        <div className="mt-5 pt-3 border-t border-slate-700/40 flex justify-end">
+        <div className={`mt-5 pt-3 border-t flex justify-end ${isDark ? 'border-slate-700/40' : 'border-slate-200'}`}>
           <button
             onClick={onClose}
             className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs shadow-md shadow-[#D4AF37]/20 hover:brightness-110 cursor-pointer"

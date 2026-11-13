@@ -57,4 +57,31 @@ export interface UserProfile {
   isGuest: boolean;
   joinedDate: string;
   redeemedVouchers: { code: string; discountEgp: number; date: string }[];
+  username?: string;
+  bio?: string;
+  avatarUrl?: string;
+  isLibraryPublic?: boolean;
+  shareWishlist?: boolean;
+  shareShelves?: boolean;
+}
+
+export interface SharedLibraryProfile {
+  username: string;
+  displayName: string;
+  bio?: string;
+  avatarUrl?: string;
+  isPublic: boolean;
+  shareWishlist: boolean;
+  shareShelves: boolean;
+  ranks: Record<string, ProductStatus>;
+  shelves?: Array<{
+    id: string;
+    name: string;
+    description: string;
+    coverImage: string;
+    productIds: string[];
+    createdAt: string;
+  }>;
+  updatedAt: string;
+  ecoPoints?: number;
 }

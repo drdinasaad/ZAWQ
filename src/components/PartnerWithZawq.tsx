@@ -513,7 +513,11 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
           >
             <button
               onClick={() => setIsContactModalOpen(false)}
-              className="absolute top-4 right-4 p-2 text-slate-400 hover:text-white rounded-full transition-colors cursor-pointer"
+              className={`absolute top-4 right-4 p-2 rounded-full transition-colors cursor-pointer ${
+                isDark
+                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+              }`}
             >
               <X className="w-5 h-5" />
             </button>

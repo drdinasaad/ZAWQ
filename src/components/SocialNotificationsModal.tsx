@@ -189,7 +189,12 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
             )}
             <button
               onClick={onClose}
-              className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+              className={`p-1.5 rounded-full transition-colors cursor-pointer ${
+                isDark
+                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+              aria-label="Close"
             >
               <X className="w-5 h-5" />
             </button>
@@ -209,7 +214,7 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
                 ? 'bg-[#D4AF37] text-slate-950 shadow-sm'
                 : isDark
                 ? 'bg-slate-800/80 text-slate-300 hover:text-white'
-                : 'bg-white text-slate-600 border border-slate-200'
+                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900 hover:border-slate-300'
             }`}
           >
             {language === 'ar' ? 'الكل' : 'All'} ({notifications.length})
@@ -222,7 +227,7 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
                 ? 'bg-[#D4AF37] text-slate-950 shadow-sm'
                 : isDark
                 ? 'bg-slate-800/80 text-slate-300 hover:text-white'
-                : 'bg-white text-slate-600 border border-slate-200'
+                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900 hover:border-slate-300'
             }`}
           >
             <MessageCircle className="w-3.5 h-3.5" />
@@ -236,7 +241,7 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
                 ? 'bg-[#D4AF37] text-slate-950 shadow-sm'
                 : isDark
                 ? 'bg-slate-800/80 text-slate-300 hover:text-white'
-                : 'bg-white text-slate-600 border border-slate-200'
+                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900 hover:border-slate-300'
             }`}
           >
             <Heart className="w-3.5 h-3.5" />
@@ -250,7 +255,7 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
                 ? 'bg-[#D4AF37] text-slate-950 shadow-sm'
                 : isDark
                 ? 'bg-slate-800/80 text-slate-300 hover:text-white'
-                : 'bg-white text-slate-600 border border-slate-200'
+                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900 hover:border-slate-300'
             }`}
           >
             <UserPlus className="w-3.5 h-3.5" />

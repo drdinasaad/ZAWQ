@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, SlidersHorizontal, Globe, Star, User, Sun, Moon, Sparkles, X } from 'lucide-react';
+import { Search, SlidersHorizontal, Globe, Star, User, Sun, Moon, Sparkles, X, Bell } from 'lucide-react';
 
 export type TabType = 'home' | 'rank' | 'library' | 'community' | 'for-brands' | 'brand' | 'profile' | 'ai-agent';
 
@@ -35,6 +35,8 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleLanguage,
   theme,
   onToggleTheme,
+  notificationsCount = 0,
+  onOpenNotifications,
   onOpenProfile,
   onOpenAIAgent,
 }) => {
@@ -87,7 +89,9 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
             <button
               onClick={() => setIsMobileSearchExpanded(false)}
-              className="p-2 rounded-full text-slate-400 hover:text-white cursor-pointer shrink-0"
+              className={`p-2 rounded-full cursor-pointer shrink-0 transition-colors ${
+                isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'
+              }`}
               title="Close search"
             >
               <X className="w-4 h-4" />
@@ -116,27 +120,27 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
 
               {/* Desktop Nav Links */}
-              <nav className="hidden md:flex items-center gap-5 text-sm font-medium">
+              <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
                 <button
                   onClick={() => onTabChange('home')}
-                  className={`transition-colors py-1 relative cursor-pointer ${
-                    currentTab === 'home'
-                      ? 'text-[#D4AF37] font-semibold'
+                  className={`transition-colors py-1 relative cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
+                    currentTab === 'home' || currentTab === 'brand'
+                      ? 'text-[#D4AF37] font-bold'
                       : isDark
                       ? 'text-slate-300 hover:text-[#F5F5F0]'
                       : 'text-slate-600 hover:text-[#0A1128]'
                   }`}
                 >
                   {language === 'ar' ? 'الرئيسية' : 'Home'}
-                  {currentTab === 'home' && (
+                  {(currentTab === 'home' || currentTab === 'brand') && (
                     <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full" />
                   )}
                 </button>
                 <button
                   onClick={() => onTabChange('rank')}
-                  className={`transition-colors py-1 relative cursor-pointer ${
+                  className={`transition-colors py-1 relative cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
                     currentTab === 'rank'
-                      ? 'text-[#D4AF37] font-semibold'
+                      ? 'text-[#D4AF37] font-bold'
                       : isDark
                       ? 'text-slate-300 hover:text-[#F5F5F0]'
                       : 'text-slate-600 hover:text-[#0A1128]'
@@ -149,9 +153,9 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
                 <button
                   onClick={() => onTabChange('library')}
-                  className={`transition-colors py-1 relative cursor-pointer ${
+                  className={`transition-colors py-1 relative cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
                     currentTab === 'library'
-                      ? 'text-[#D4AF37] font-semibold'
+                      ? 'text-[#D4AF37] font-bold'
                       : isDark
                       ? 'text-slate-300 hover:text-[#F5F5F0]'
                       : 'text-slate-600 hover:text-[#0A1128]'
@@ -164,9 +168,9 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
                 <button
                   onClick={() => onTabChange('community')}
-                  className={`transition-colors py-1 relative cursor-pointer ${
+                  className={`transition-colors py-1 relative cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
                     currentTab === 'community'
-                      ? 'text-[#D4AF37] font-semibold'
+                      ? 'text-[#D4AF37] font-bold'
                       : isDark
                       ? 'text-slate-300 hover:text-[#F5F5F0]'
                       : 'text-slate-600 hover:text-[#0A1128]'
@@ -179,15 +183,15 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
                 <button
                   onClick={() => onTabChange('for-brands')}
-                  className={`transition-colors py-1 relative cursor-pointer ${
+                  className={`transition-colors py-1 relative cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
                     currentTab === 'for-brands'
-                      ? 'text-[#D4AF37] font-semibold'
+                      ? 'text-[#D4AF37] font-bold'
                       : isDark
                       ? 'text-slate-300 hover:text-[#F5F5F0]'
                       : 'text-slate-600 hover:text-[#0A1128]'
                   }`}
                 >
-                  {language === 'ar' ? 'تعاون مع ذوق' : 'For Brands'}
+                  {language === 'ar' ? 'تعاون العلامات' : 'For Brands'}
                   {currentTab === 'for-brands' && (
                     <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full" />
                   )}
@@ -296,6 +300,27 @@ export const Header: React.FC<HeaderProps> = ({
                 <Globe className="w-4 h-4 text-[#D4AF37]" />
                 <span className="uppercase font-bold">{language}</span>
               </button>
+
+              {/* Notifications Alert Bell (DESKTOP & TABLET) */}
+              {onOpenNotifications && (
+                <button
+                  onClick={onOpenNotifications}
+                  className={`hidden sm:flex p-2 rounded-xl transition-all cursor-pointer relative ${
+                    isDark
+                      ? 'text-slate-300 hover:text-[#D4AF37] hover:bg-[#1C2541]'
+                      : 'text-slate-600 hover:text-[#D4AF37] hover:bg-[#F5F5F0]'
+                  }`}
+                  title={language === 'ar' ? 'التنبيهات والإشعارات' : 'Social Alerts & Notifications'}
+                  aria-label="Notifications"
+                >
+                  <Bell className="w-4 h-4" />
+                  {notificationsCount > 0 && (
+                    <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 bg-[#D4AF37] text-slate-950 text-[9px] font-black rounded-full flex items-center justify-center shadow-xs">
+                      {notificationsCount}
+                    </span>
+                  )}
+                </button>
+              )}
 
               {/* DESKTOP-ONLY: Eco Points */}
               <button

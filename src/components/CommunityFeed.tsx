@@ -2776,8 +2776,24 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                     </div>
                   </div>
 
-                  {/* Review Text + See Translation Toggle (Matching Luxury_Skincare_Friends_Feed_UI_b7af1ea9.png) */}
-                  <div>
+                  {/* Review Text + See Translation Toggle + Personal Opinion Distinction */}
+                  <div className="space-y-2">
+                    {/* Personal Opinion vs Verified Product Distinction */}
+                    <div className="flex items-center justify-between py-1 px-2.5 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px]">
+                      <div className="flex items-center gap-1.5 font-arabic">
+                        <span className="text-slate-400">{language === 'ar' ? 'تصنيف العضو الشخصي:' : 'Member Tier:'}</span>
+                        <span className="font-bold text-[#D4AF37]">
+                          {post.tier === 'favorite' ? (language === 'ar' ? 'مفضل ❤️' : 'Favorite ❤️') :
+                           post.tier === 'recommend' ? (language === 'ar' ? 'أوصي به 👍' : 'Recommend 👍') :
+                           post.tier === 'maybe' ? (language === 'ar' ? 'ممكن 🤔' : 'Maybe 🤔') :
+                           (language === 'ar' ? 'تخطي ❌' : 'Skip ❌')}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-slate-500 font-arabic">
+                        {language === 'ar' ? 'تجربة ورأي شخصي' : 'Personal Review'}
+                      </span>
+                    </div>
+
                     <p className="text-xs sm:text-sm text-slate-200 font-arabic leading-relaxed">
                       "{post.showTranslation ? post.reviewTextAr : post.reviewTextEn}"
                     </p>
@@ -3034,8 +3050,23 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
             </button>
           </div>
 
-          {/* Full Review Text */}
-          <div className="p-4 rounded-2xl bg-[#0B1226] border border-slate-800 space-y-2">
+          {/* Full Review Text & Personal Experience Distinction */}
+          <div className="p-4 rounded-2xl bg-[#0B1226] border border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-800 text-xs">
+              <div className="flex items-center gap-1.5 font-arabic">
+                <span className="text-slate-400">{language === 'ar' ? 'تصنيف العضو:' : 'Member Tier:'}</span>
+                <span className="font-bold text-[#D4AF37]">
+                  {activePost.tier === 'favorite' ? (language === 'ar' ? 'مفضل ❤️' : 'Favorite ❤️') :
+                   activePost.tier === 'recommend' ? (language === 'ar' ? 'أوصي به 👍' : 'Recommend 👍') :
+                   activePost.tier === 'maybe' ? (language === 'ar' ? 'ممكن 🤔' : 'Maybe 🤔') :
+                   (language === 'ar' ? 'تخطي ❌' : 'Skip ❌')}
+                </span>
+              </div>
+              <span className="text-[10px] text-slate-500 font-arabic">
+                {language === 'ar' ? 'تجربة ورأي شخصي للمُراجِعة' : 'Reviewer Personal Experience'}
+              </span>
+            </div>
+
             <p className="text-xs sm:text-sm text-slate-200 leading-relaxed font-arabic">
               {activePost.reviewTextEn}
             </p>
