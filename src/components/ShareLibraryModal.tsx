@@ -106,7 +106,7 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
       await publishSharedLibrary({
         username,
         displayName: userProfile.name,
-        bio: userProfile.bio || 'Clean beauty enthusiast testing 2ml-5ml sample vials in Cairo.',
+        bio: userProfile.bio || 'Skincare & fragrance enthusiast curating favorites on Zawq.',
         isPublic: pendingPrivacyState,
         shareWishlist,
         shareShelves,
@@ -130,7 +130,7 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
     await publishSharedLibrary({
       username,
       displayName: userProfile.name,
-      bio: userProfile.bio || 'Clean beauty enthusiast testing 2ml-5ml sample vials in Cairo.',
+      bio: userProfile.bio || 'Skincare & fragrance enthusiast curating favorites on Zawq.',
       isPublic,
       ...newOptions,
       ranks: userRanks,
@@ -302,7 +302,7 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
             <div className="mt-3 p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs font-arabic animate-in fade-in duration-150 space-y-2">
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <p className="text-amber-300 font-semibold leading-relaxed">
+                <p className={`font-semibold leading-relaxed ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>
                   {pendingPrivacyState === false
                     ? language === 'ar'
                       ? 'هل أنتِ متأكدة من جعل مكتبتكِ خاصة؟ سيتوقف الرابط العام ولن يتمكن أصدقاؤكِ من فتح تقييماتكِ.'

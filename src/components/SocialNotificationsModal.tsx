@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Heart,
@@ -31,6 +31,7 @@ interface SocialNotificationsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onNavigateToCommunity?: () => void;
+  onUnreadCountChange?: (count: number) => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -114,6 +115,7 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
   isOpen,
   onClose,
   onNavigateToCommunity,
+  onUnreadCountChange,
   language,
   theme,
 }) => {
@@ -121,14 +123,18 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
   const [filter, setFilter] = useState<'all' | 'comment' | 'like' | 'follow'>('all');
   const [notifications, setNotifications] = useState<SocialNotification[]>(INITIAL_SOCIAL_NOTIFICATIONS);
 
+  const unreadCount = notifications.filter((n) => n.unread).length;
+
+  useEffect(() => {
+    onUnreadCountChange?.(unreadCount);
+  }, [unreadCount, onUnreadCountChange]);
+
   if (!isOpen) return null;
 
   const filteredNotifications = notifications.filter((n) => {
     if (filter === 'all') return true;
     return n.type === filter;
   });
-
-  const unreadCount = notifications.filter((n) => n.unread).length;
 
   const markAllAsRead = () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
@@ -319,7 +325,7 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
                 {/* Content */}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-xs font-bold text-white group-hover:text-[#D4AF37] transition-colors">
+                    <span className={`text-xs font-bold group-hover:text-[#D4AF37] transition-colors ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
                       {n.user.name}
                     </span>
                     <span className="text-[11px] text-slate-400 font-mono">{n.user.handle}</span>
@@ -328,7 +334,7 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
                     )}
                   </div>
 
-                  <p className="text-xs text-slate-300 mt-1 leading-relaxed font-arabic">
+                  <p className={`text-xs mt-1 leading-relaxed font-arabic ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                     {language === 'ar' ? n.contentAr : n.content}
                   </p>
 

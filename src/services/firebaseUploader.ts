@@ -43,13 +43,20 @@ export function inferSkinTypes(category: string, name: string): ('All' | 'Oily' 
 
 export function convertRawJsonToAppProducts(data: RawJsonProduct[] = rawProductsData as RawJsonProduct[]): Product[] {
   return data.map((item, index) => {
-    const brandName = item.brand_name || 'Luxury Brand';
+    const brandName = item.brand_name || 'Unknown Brand';
     const productName = item.product_name || `Beauty Product ${index + 1}`;
     const id = `${slugify(brandName)}-${slugify(productName)}` || `prod-${index + 1}`;
-    const fullPrice = Number(item.full_price_egp || 950);
-    const samplePrice = Number(item.sample_price_egp || Math.round(fullPrice * 0.08));
+    const fullPrice =
+      typeof item.full_price_egp === 'number' && Number.isFinite(item.full_price_egp) && item.full_price_egp > 0
+        ? item.full_price_egp
+        : null;
+    const samplePrice =
+      typeof item.sample_price_egp === 'number' && Number.isFinite(item.sample_price_egp) && item.sample_price_egp > 0
+        ? item.sample_price_egp
+        : null;
 
     const category = (item.category as Product['category']) || 'Skincare';
+    const imageUrl = item.image_url || 'https://placehold.co/400x400/0A1128/D4AF37?text=Zawq';
 
     return {
       id,
@@ -58,26 +65,23 @@ export function convertRawJsonToAppProducts(data: RawJsonProduct[] = rawProducts
       brand: brandName,
       category,
       skinTypes: inferSkinTypes(category, productName),
-      size: item.size || '30ml',
-      sampleSize: '2ml-5ml',
+      size: item.size || '',
+      sampleSize: samplePrice ? '2ml-5ml' : null,
       priceEgp: fullPrice,
       samplePriceEgp: samplePrice,
-      rating: Number((4.6 + (index % 5) * 0.08).toFixed(1)),
-      reviewsCount: 80 + (index % 120),
-      imageUrl: item.image_url || 'https://placehold.co/400x400/0A1128/D4AF37?text=Zawq+Product',
-      galleryUrls: [item.image_url || 'https://placehold.co/400x400/0A1128/D4AF37?text=Zawq+Product'],
+      rating: null,
+      reviewsCount: null,
+      imageUrl,
+      galleryUrls: [imageUrl],
       isVegan: Boolean(item.is_vegan),
       isCrueltyFree: Boolean(item.is_cruelty_free),
-      inStock: true,
-      storesCount: 3,
-      description: `Authentic ${productName} by ${brandName}. Available in verified 2ml-5ml sample size on Zawq (ذوق).`,
-      descriptionAr: `${productName} الأصلي من ${brandName}. متوفر بحجم عينة 2 مل - 5 مل مجرب وموثق عبر ذوق.`,
-      benefits: [
-        { title: 'Authentic Formulation', subtitle: 'Guaranteed 100% original batch', icon: 'shield' },
-        { title: 'Affordable Sampling', subtitle: `Try for ${samplePrice} EGP instead of ${fullPrice} EGP`, icon: 'sparkles' },
-      ],
-      ingredients: ['Active Ingredients', 'Glycerin', 'Purified Aqua', 'Botanical Extracts'],
-      amazonUrl: item.affiliate_amazon || `https://amazon.eg/dp/${id}`,
+      inStock: null,
+      availabilityStatus: 'unavailable',
+      storesCount: null,
+      description: '',
+      benefits: [],
+      ingredients: [],
+      amazonUrl: item.affiliate_amazon || undefined,
       sourceType: 'trends',
     };
   });

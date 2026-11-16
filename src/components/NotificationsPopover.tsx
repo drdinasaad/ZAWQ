@@ -1,9 +1,9 @@
 import React from 'react';
-import { X, Bell, TrendingUp, Sparkles, Recycle } from 'lucide-react';
+import { X, Bell, TrendingUp, Sparkles, BookOpen } from 'lucide-react';
 
 interface NotificationItem {
   id: string;
-  type: 'trend' | 'restock' | 'eco';
+  type: 'trend' | 'routine' | 'community';
   title: string;
   titleAr: string;
   time: string;
@@ -22,24 +22,24 @@ const NOTIFICATIONS: NotificationItem[] = [
   {
     id: '1',
     type: 'trend',
-    title: 'TikTok Viral Alert: Top 10 Serums for Glass Skin in Cairo!',
-    titleAr: 'تنبيه ترند تيك توك: أفضل 10 سيرومات للبشرة الزجاجية في مصر!',
+    title: 'Trending Discovery: Top Serums for Glass Skin in Cairo',
+    titleAr: 'اكتشاف رائج: أفضل السيرومات للبشرة الزجاجية في مصر',
     time: '2 hours ago',
     unread: true,
   },
   {
     id: '2',
-    type: 'restock',
-    title: 'Restock: 2ml Samples of La Roche-Posay Effaclar now available (95 EGP)',
-    titleAr: 'توفرت عينات 2ml من إيفاكلار سيروم بسعر 95 ج.م فقط',
+    type: 'routine',
+    title: 'Ingredient Match: La Roche-Posay Effaclar aligns with your Taste DNA',
+    titleAr: 'تطابق المكونات: إيفاكلار سيروم يناسب بصمة ذوقكِ الحالية',
     time: '5 hours ago',
     unread: true,
   },
   {
     id: '3',
-    type: 'eco',
-    title: 'Double Points Weekend: Earn 300 Eco Points per bottle at Can Bank machines!',
-    titleAr: 'عطلة نهاية الأسبوع المضاعفة: اجمعي 300 نقطة لكل عبوة في ماكينات Can Bank!',
+    type: 'community',
+    title: 'New community reviews added for skincare barrier routines',
+    titleAr: 'أُضيفت مراجعات مجتمعية جديدة لروتين ترميم حاجز البشرة',
     time: 'Yesterday',
     unread: false,
   },
@@ -111,8 +111,8 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
                   }`}
                 >
                   {n.type === 'trend' && <TrendingUp className="w-4 h-4" />}
-                  {n.type === 'restock' && <Sparkles className="w-4 h-4" />}
-                  {n.type === 'eco' && <Recycle className="w-4 h-4 text-emerald-500" />}
+                  {n.type === 'routine' && <Sparkles className="w-4 h-4" />}
+                  {n.type === 'community' && <BookOpen className="w-4 h-4" />}
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-semibold leading-snug group-hover:text-[#D4AF37] transition-colors font-arabic">

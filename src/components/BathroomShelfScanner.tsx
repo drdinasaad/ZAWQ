@@ -7,7 +7,6 @@ import {
   AlertCircle,
   Plus,
   Bookmark,
-  ShoppingBag,
   RotateCcw,
   Eye,
   ShieldCheck,
@@ -19,9 +18,12 @@ import {
   Check,
   HelpCircle,
   Info,
+  Edit3,
+  ShieldAlert,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus } from '../types';
+import { analyzeActiveConflicts } from '../services/ingredientRules';
 
 interface DetectedShelfItem {
   name: string;
@@ -37,7 +39,7 @@ interface RoutineGap {
   urgency: 'High' | 'Medium';
 }
 
-interface ShelfScanResult {
+export interface ShelfScanResult {
   detectedItems: DetectedShelfItem[];
   routineGaps: RoutineGap[];
   diagnosisSummary: string;
@@ -47,9 +49,10 @@ interface ShelfScanResult {
 interface BathroomShelfScannerProps {
   products: Product[];
   onAddToLibrary?: (productId: string, status: ProductStatus) => void;
-  onOrderSample?: (product: Product) => void;
+  onMarkOwned?: (productId: string) => void;
   onOpenProductDetail?: (product: Product) => void;
-  onAddEcoPoints?: (points: number) => void;
+  onScanComplete?: (result: ShelfScanResult) => void;
+  onContinueInAdvisor?: (result: ShelfScanResult) => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
   onClose?: () => void;
@@ -58,9 +61,10 @@ interface BathroomShelfScannerProps {
 export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
   products,
   onAddToLibrary,
-  onOrderSample,
+  onMarkOwned,
   onOpenProductDetail,
-  onAddEcoPoints,
+  onScanComplete,
+  onContinueInAdvisor,
   language,
   theme,
   onClose,
@@ -77,6 +81,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analysisStep, setAnalysisStep] = useState<string>('');
   const [scanResult, setScanResult] = useState<ShelfScanResult | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [addedProductIds, setAddedProductIds] = useState<string[]>([]);
   const [allDetectedAdded, setAllDetectedAdded] = useState<boolean>(false);
 
@@ -84,6 +89,12 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
   const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
   const [itemStatuses, setItemStatuses] = useState<Record<number, ProductStatus>>({});
   const [showConfirmModal, setShowConfirmModal] = useState<boolean>(false);
+  const [editingIdx, setEditingIdx] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState<{ brand: string; name: string; activeIngredient: string }>({
+    brand: '',
+    name: '',
+    activeIngredient: '',
+  });
 
   // Stop camera stream cleanly
   const stopCamera = () => {
@@ -126,7 +137,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
       console.warn('Camera access denied or unavailable:', err);
       setCameraError(
         language === 'ar'
-          ? 'تعذر الوصول إلى الكاميرا. يمكنكِ رفع صورة من جهازكِ أو تجربة العينة التوضيحية.'
+          ? 'تعذر الوصول إلى الكاميرا. يمكنكِ رفع صورة من جهازكِ أو تجربة الرف التوضيحي.'
           : 'Camera access unavailable. You can upload a photo or use our demo vanity shelf.'
       );
       setCameraActive(false);
@@ -167,32 +178,21 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     reader.readAsDataURL(file);
   };
 
-  // Demo sample vanity shelf for quick 1-tap testing
-  const handleUseDemoShelf = () => {
-    const demoImage =
-      'https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=1000&q=80';
-    setCapturedImage(demoImage);
-    stopCamera();
-    analyzeShelfImage(demoImage);
-  };
-
-  // Backend shelf scanning call with fallback
+  // Backend shelf scanning call (requires valid image; honest unavailable error when API key missing or fails)
   const analyzeShelfImage = async (imageDataUrl: string) => {
     setIsAnalyzing(true);
     setScanResult(null);
+    setScanError(null);
 
-    // Multi-step progress animation
     const stepsEn = [
-      'Scanning bathroom shelf & vanity items...',
-      'Recognizing bottle silhouettes & brand logos...',
-      'Analyzing active ingredients & routine synergy...',
-      'Diagnosing missing gaps for Egyptian climate...',
+      'Uploading vanity shelf photo securely...',
+      'Analyzing bottle silhouettes & brand labels with Gemini 4 Hydrogen...',
+      'Checking active ingredients & routine balance...',
     ];
     const stepsAr = [
-      'جارٍ مسح رف الحمام والمستحضرات...',
-      'التعرف على أشكال العبوات وماركات المنتجات...',
-      'تحليل المواد الفعالة وتوافق الروتين...',
-      'تحديد النواقص الأساسية للطقس المصري...',
+      'جارٍ رفع صورة رف الحمام بأمان...',
+      'تحليل أشكال العبوات والماركات عبر Gemini 4 Hydrogen...',
+      'فحص المكونات الفعالة وتوازن الروتين...',
     ];
 
     const steps = language === 'ar' ? stepsAr : stepsEn;
@@ -212,21 +212,27 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           imageBase64: imageDataUrl.startsWith('data:') ? imageDataUrl : '',
+          imageUrl: imageDataUrl.startsWith('http') ? imageDataUrl : undefined,
           language,
         }),
       });
 
       clearInterval(stepInterval);
+      const data = await response.json().catch(() => ({}));
 
-      let finalResult: ShelfScanResult;
-      if (response.ok) {
-        finalResult = await response.json();
-      } else {
-        throw new Error('Server returned error');
+      if (!response.ok) {
+        setScanError(
+          language === 'ar'
+            ? data.messageAr || 'عذراً، خدمة تحليل الصور بالذكاء الاصطناعي غير متاحة حالياً. يمكنكِ إضافة منتجاتكِ يدوياً من المكتبة.'
+            : data.messageEn || 'Vision AI analysis is currently unavailable. You can still add products you already own directly in your Library.'
+        );
+        return;
       }
 
+      const finalResult: ShelfScanResult = data;
       setScanResult(finalResult);
-      const indices = finalResult.detectedItems.map((_, i) => i);
+      onScanComplete?.(finalResult);
+      const indices = (finalResult.detectedItems || []).map((_, i) => i);
       setSelectedIndices(indices);
       const statuses: Record<number, ProductStatus> = {};
       indices.forEach((i) => {
@@ -242,41 +248,12 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
       });
     } catch (err) {
       clearInterval(stepInterval);
-      console.warn('Shelf scan API error, using smart fallback:', err);
-      // Fallback
-      const fallbackResult: ShelfScanResult = {
-        detectedItems: [
-          { name: 'Foaming Facial Cleanser', brand: 'CeraVe', category: 'Cleanser', activeIngredient: 'Ceramides + Niacinamide' },
-          { name: 'Niacinamide 10% + Zinc 1%', brand: 'The Ordinary', category: 'Serum', activeIngredient: 'Niacinamide 10%' },
-          { name: 'Hyaluronic Acid 2% + B5', brand: 'The Ordinary', category: 'Hydrator', activeIngredient: 'Multi-molecular HA' },
-        ],
-        routineGaps: [
-          {
-            gap: language === 'ar' ? 'واقي شمس واسع المجال (SPF 50+)' : 'Broad Spectrum Sunscreen SPF 50+',
-            reason: language === 'ar' ? 'حماية فائقة لمنع أكسدة البشرة وتكون التصبغات في شمس القاهرة' : 'Vital shield against hyperpigmentation & photo-aging under Egyptian UV',
-            urgency: 'High',
-          },
-          {
-            gap: language === 'ar' ? 'بلسم لترميم حاجز البشرة (Cicaplast Baume)' : 'Barrier Lipid Repair Cream (Cicaplast)',
-            reason: language === 'ar' ? 'لتهدئة تهيج الأحماض وترميم الطبقة الدهنية الواقية' : 'Essential to repair the lipid barrier and halt irritation from active serums',
-            urgency: 'High',
-          },
-        ],
-        diagnosisSummary:
-          language === 'ar'
-            ? 'رصدنا باحتمالية تقديرية: غسول CeraVe وسيرومات النياسيناميد والهيالورونيك على رفكِ. يرجى مراجعة وتأكيد المستحضرات بالأسفل قبل حفظها في مكتبتكِ.'
-            : 'Estimated detections: CeraVe Cleanser, Niacinamide & Hyaluronic Acid. Please review and confirm the detected items below before saving to your library.',
-        recommendedProductIds: ['lrp-cicaplast-baume', 'boj-glow-serum', 'skinceuticals-ce-ferulic', 'cosrx-snail-96'],
-      };
-
-      setScanResult(fallbackResult);
-      const indices = fallbackResult.detectedItems.map((_, i) => i);
-      setSelectedIndices(indices);
-      const statuses: Record<number, ProductStatus> = {};
-      indices.forEach((i) => {
-        statuses[i] = 'favorite';
-      });
-      setItemStatuses(statuses);
+      console.warn('Shelf scan network error:', err);
+      setScanError(
+        language === 'ar'
+          ? 'تعذر الاتصال بخدمة مسح الرف بالذكاء الاصطناعي. يرجى المحاولة مرة أخرى لاحقاً.'
+          : 'Could not reach the AI shelf scanner service. Please try again later.'
+      );
     } finally {
       setIsAnalyzing(false);
     }
@@ -322,7 +299,34 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     });
   };
 
-  // Explicit confirmation workflow: save only verified user-checked items
+  const handleStartEditItem = (idx: number) => {
+    const item = scanResult?.detectedItems[idx];
+    if (!item) return;
+    setEditingIdx(idx);
+    setEditDraft({
+      brand: item.brand || '',
+      name: item.name || '',
+      activeIngredient: item.activeIngredient || '',
+    });
+  };
+
+  const handleSaveEditItem = (idx: number) => {
+    if (!scanResult) return;
+    const updated = scanResult.detectedItems.map((it, i) =>
+      i === idx
+        ? {
+            ...it,
+            brand: editDraft.brand.trim() || it.brand,
+            name: editDraft.name.trim() || it.name,
+            activeIngredient: editDraft.activeIngredient.trim() || it.activeIngredient,
+          }
+        : it
+    );
+    setScanResult({ ...scanResult, detectedItems: updated });
+    setEditingIdx(null);
+  };
+
+  // Explicit confirmation workflow: save only verified user-checked items and mark matched items Owned
   const handleConfirmSaveSelected = () => {
     if (!scanResult || selectedIndices.length === 0) return;
 
@@ -330,19 +334,19 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
       const item = scanResult.detectedItems[idx];
       if (!item) return;
       const targetStatus = itemStatuses[idx] || 'favorite';
-      const match = products.find(
-        (p) =>
-          p.name.toLowerCase().includes(item.name.toLowerCase()) ||
-          p.brand.toLowerCase().includes(item.brand.toLowerCase())
-      );
-      if (match && onAddToLibrary) {
-        onAddToLibrary(match.id, targetStatus);
+      const match =
+        (item.matchedProductId ? products.find((p) => p.id === item.matchedProductId) : undefined) ||
+        products.find(
+          (p) =>
+            p.name.toLowerCase().includes(item.name.toLowerCase()) ||
+            item.name.toLowerCase().includes(p.name.toLowerCase()) ||
+            p.brand.toLowerCase().includes(item.brand.toLowerCase())
+        );
+      if (match) {
+        onAddToLibrary?.(match.id, targetStatus);
+        onMarkOwned?.(match.id);
       }
     });
-
-    if (onAddEcoPoints) {
-      onAddEcoPoints(50);
-    }
 
     setAllDetectedAdded(true);
     setShowConfirmModal(false);
@@ -360,6 +364,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     stopCamera();
     setCapturedImage(null);
     setScanResult(null);
+    setScanError(null);
     setCameraError(null);
     setAddedProductIds([]);
     setAllDetectedAdded(false);
@@ -391,22 +396,17 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
             <Camera className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h3
-                className={`text-lg sm:text-xl font-bold font-serif-brand ${
-                  isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
-                }`}
-              >
-                {language === 'ar' ? 'ماسح رف الحمام الذكي' : 'AI Bathroom Shelf Scanner'}
-              </h3>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/40 font-mono font-bold">
-                Vision AI
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 font-arabic">
+            <h3
+              className={`text-lg sm:text-xl font-bold font-serif-brand ${
+                isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+              }`}
+            >
+              {language === 'ar' ? 'ماسح رف المنتجات' : 'Smart Shelf Scanner'}
+            </h3>
+            <p className={`text-xs font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
               {language === 'ar'
-                ? 'صوّري رفكِ الحالي ليتعرف ذوق على ما تملكينه، ويكتشف النواقص لترميم روتينكِ'
-                : 'Scan your current vanity to identify owned products, find routine gaps & complete your library'}
+                ? 'صوّري منتجاتكِ الحالية للتعرف عليها، فحص تعارض المكونات، ومتابعة النقاش مع خبيرة زوق'
+                : 'Capture or upload a shelf photo to identify items, check ingredient conflicts, and continue discussing in Advisor'}
             </p>
           </div>
         </div>
@@ -439,22 +439,46 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
       {!capturedImage && !isAnalyzing && (
         <div className="space-y-6">
           {/* Scanning Guidance & Best Practices Banner */}
-          <div className="p-3.5 rounded-2xl bg-[#0F172A]/80 border border-slate-700/80 text-xs font-arabic">
-            <div className="flex items-center gap-2 text-[#D4AF37] font-bold mb-1.5 text-xs">
+          <div
+            className={`p-3.5 rounded-2xl border text-xs font-arabic ${
+              isDark
+                ? 'bg-[#0F172A]/80 border-slate-700/80 text-slate-300'
+                : 'bg-[#FAF9F5] border-[#E5E5DF] text-slate-700'
+            }`}
+          >
+            <div className="flex items-center gap-2 text-[#8C6D1F] dark:text-[#D4AF37] font-bold mb-1.5 text-xs">
               <Sparkles className="w-4 h-4" />
               <span>{language === 'ar' ? 'إرشادات للحصول على أدق نتيجة مسح:' : 'Tips for Best Scanning Accuracy:'}</span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-300">
-              <div className="flex items-center gap-2 p-1.5 rounded-lg bg-black/20">
-                <span className="w-4 h-4 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] flex items-center justify-center font-bold text-[10px]">1</span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+              <div
+                className={`flex items-center gap-2 p-1.5 rounded-lg ${
+                  isDark ? 'bg-black/20 text-slate-300' : 'bg-white border border-[#E5E5DF] text-slate-700'
+                }`}
+              >
+                <span className="w-4 h-4 rounded-full bg-[#D4AF37]/20 text-[#8C6D1F] flex items-center justify-center font-bold text-[10px]">
+                  1
+                </span>
                 <span>{language === 'ar' ? 'إضاءة واضحة ومباشرة' : 'Bright, even lighting'}</span>
               </div>
-              <div className="flex items-center gap-2 p-1.5 rounded-lg bg-black/20">
-                <span className="w-4 h-4 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] flex items-center justify-center font-bold text-[10px]">2</span>
+              <div
+                className={`flex items-center gap-2 p-1.5 rounded-lg ${
+                  isDark ? 'bg-black/20 text-slate-300' : 'bg-white border border-[#E5E5DF] text-slate-700'
+                }`}
+              >
+                <span className="w-4 h-4 rounded-full bg-[#D4AF37]/20 text-[#8C6D1F] flex items-center justify-center font-bold text-[10px]">
+                  2
+                </span>
                 <span>{language === 'ar' ? 'توجيه واجهة العبوات للكاميرا' : 'Front labels facing camera'}</span>
               </div>
-              <div className="flex items-center gap-2 p-1.5 rounded-lg bg-black/20">
-                <span className="w-4 h-4 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] flex items-center justify-center font-bold text-[10px]">3</span>
+              <div
+                className={`flex items-center gap-2 p-1.5 rounded-lg ${
+                  isDark ? 'bg-black/20 text-slate-300' : 'bg-white border border-[#E5E5DF] text-slate-700'
+                }`}
+              >
+                <span className="w-4 h-4 rounded-full bg-[#D4AF37]/20 text-[#8C6D1F] flex items-center justify-center font-bold text-[10px]">
+                  3
+                </span>
                 <span>{language === 'ar' ? 'مراجعة النتائج قبل الحفظ' : 'Review before saving'}</span>
               </div>
             </div>
@@ -530,10 +554,10 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                 >
                   {language === 'ar' ? 'افحصي روتينكِ بضغطة زر' : 'Scan Your Real-World Skincare Shelf'}
                 </h4>
-                <p className="text-xs text-slate-400 font-arabic">
+                <p className={`text-xs font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                   {language === 'ar'
-                    ? 'الذكاء الاصطناعي في زوق يتعرف على عبواتكِ الحالية، ويحلل توازن الأحماض، ويقترح عليكِ عينات 2ml لإكمال روتينكِ المثالي.'
-                    : 'Our vision AI identifies existing bottles on your vanity, balances your actives, and suggests exact samples to complete your routine.'}
+                    ? 'الذكاء الاصطناعي في زوق يتعرف على عبواتكِ الحالية، ويحلل توازن الأحماض، ويقترح مستحضرات مناسبة لإكمال روتينكِ.'
+                    : 'Our vision AI identifies existing bottles on your vanity, balances your actives, and suggests catalog products to complete your routine.'}
                 </p>
 
                 {cameraError && (
@@ -564,20 +588,8 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                     : 'bg-white border-[#E5E5DF] text-slate-800 hover:border-[#D4AF37] shadow-sm'
                 }`}
               >
-                <Upload className="w-4 h-4 text-[#D4AF37]" />
+                <Upload className="w-4 h-4 text-[#8C6D1F] dark:text-[#D4AF37]" />
                 <span>{language === 'ar' ? 'رفع صورة من الجهاز' : 'Upload Shelf Photo'}</span>
-              </button>
-
-              <button
-                onClick={handleUseDemoShelf}
-                className={`flex items-center gap-2 px-4 py-3 rounded-full border border-dashed text-xs font-semibold transition-all cursor-pointer font-arabic ${
-                  isDark
-                    ? 'border-[#D4AF37]/50 text-[#D4AF37] hover:bg-[#D4AF37]/10'
-                    : 'border-[#D4AF37]/60 text-[#8C6D1F] hover:bg-[#D4AF37]/10'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{language === 'ar' ? 'تجربة عينة رف توضيحي' : 'Try Demo Vanity Shelf'}</span>
               </button>
             </div>
           )}
@@ -595,7 +607,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
           </div>
 
           <div>
-            <h4 className="text-base font-bold font-serif-brand text-white mb-1">
+            <h4 className={`text-base font-bold font-serif-brand mb-1 ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
               {language === 'ar' ? 'جارٍ تحليل رف مستحضراتكِ...' : 'Analyzing Your Bathroom Shelf with AI...'}
             </h4>
             <p className="text-xs text-[#D4AF37] font-mono animate-pulse">{analysisStep}</p>
@@ -606,6 +618,30 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
               <img src={capturedImage} alt="Shelf being scanned" className="w-full h-full object-cover" />
             </div>
           )}
+        </div>
+      )}
+
+      {/* STEP 2B: HONEST UNAVAILABLE / ERROR STATE */}
+      {scanError && !isAnalyzing && (
+        <div className={`p-6 rounded-2xl border text-center space-y-4 animate-in fade-in duration-200 ${
+          isDark ? 'bg-rose-950/20 border-rose-500/40 text-rose-200' : 'bg-rose-50 border-rose-200 text-rose-900'
+        }`}>
+          <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
+          <div className="space-y-1.5 max-w-md mx-auto">
+            <h4 className="text-base font-bold font-arabic">
+              {language === 'ar' ? 'تعذر تحليل الصورة حالياً' : 'Shelf Vision Analysis Unavailable'}
+            </h4>
+            <p className="text-xs leading-relaxed font-arabic opacity-90">{scanError}</p>
+          </div>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              onClick={handleReset}
+              className="px-5 py-2.5 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-xs cursor-pointer hover:brightness-105 font-arabic flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{language === 'ar' ? 'العودة والمحاولة لاحقاً' : 'Try Another Photo'}</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -627,39 +663,56 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
             )}
             <div className="space-y-1.5 text-center sm:text-left flex-1">
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 text-[11px] font-bold flex items-center gap-1 font-arabic">
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/40 text-[11px] font-bold flex items-center gap-1 font-arabic">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>{language === 'ar' ? 'اكتمل الفحص بنجاح' : 'Scan Analysis Complete'}</span>
                 </span>
-                <span className="text-[11px] font-mono text-slate-400">
-                  {scanResult.detectedItems.length} items detected
+                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                  {scanResult.detectedItems.length} {language === 'ar' ? 'مستحضر مرصود' : 'items detected'}
                 </span>
               </div>
-              <p className="text-xs sm:text-sm font-medium text-slate-200 leading-relaxed font-arabic">
+              <p className={`text-xs sm:text-sm font-medium leading-relaxed font-arabic ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
                 {scanResult.diagnosisSummary}
               </p>
             </div>
-            <button
-              onClick={handleReset}
-              className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
-                isDark
-                  ? 'bg-[#1C2541] border-slate-700 text-slate-300 hover:text-white'
-                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:text-black'
-              }`}
-              title="Rescan another shelf"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>{language === 'ar' ? 'إعادة الفحص' : 'Rescan'}</span>
-            </button>
+            <div className="flex flex-col gap-2 shrink-0">
+              {onContinueInAdvisor && (
+                <button
+                  type="button"
+                  onClick={() => onContinueInAdvisor(scanResult)}
+                  className="px-3.5 py-2 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 hover:brightness-105 transition-all cursor-pointer font-arabic"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span>{language === 'ar' ? 'متابعة النقاش مع الخبيرة' : 'Discuss in Advisor'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleReset}
+                className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  isDark
+                    ? 'bg-[#1C2541] border-slate-700 text-slate-300 hover:text-white'
+                    : 'bg-slate-100 border-slate-300 text-slate-700 hover:text-black'
+                }`}
+                title="Rescan another shelf"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{language === 'ar' ? 'إعادة الفحص' : 'Rescan'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Uncertainty Disclaimer Banner */}
-          <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5 text-xs">
-            <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <p className="text-amber-200/90 font-arabic leading-relaxed text-[11px]">
+          <div
+            className={`p-3 rounded-2xl border flex items-start gap-2.5 text-xs ${
+              isDark ? 'bg-amber-500/10 border-amber-500/30 text-amber-200/90' : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            <Info className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+            <p className="font-arabic leading-relaxed text-[11px]">
               {language === 'ar'
-                ? 'تنبيه: التعرف البصري بالذكاء الاصطناعي قد لا يتعرف على جميع العبوات بدقة 100%. يرجى مراجعة وتأكيد المستحضرات المرصودة أدناه، وحذف أي منتج غير مطابق قبل حفظها في مكتبتكِ.'
-                : 'Notice: AI visual recognition is an assistive tool and may not identify all bottles with 100% precision. Please review, select, and adjust the detected items below before confirming to save.'}
+                ? 'تنبيه: التعرف البصري بالذكاء الاصطناعي أداة مساعدة وقد لا يقرأ كل عبوة بدقة 100%. يمكنكِ تعديل الاسم أو إزالة أي عنصر غير مطابق قبل الحفظ.'
+                : 'Notice: AI visual recognition is an assistive tool and may not identify every bottle with 100% precision. You can edit any name or discard items below before confirming to save.'}
             </p>
           </div>
 
@@ -715,8 +768,8 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                   <span>
                     {allDetectedAdded
                       ? language === 'ar'
-                        ? '✓ تم الحفظ بالمكتبة (+50 نقطة)'
-                        : '✓ Saved to Library (+50 pts)'
+                        ? '✓ تم الحفظ بالمكتبة'
+                        : '✓ Saved to Library'
                       : language === 'ar'
                       ? `تأكيد وحفظ المحدد (${selectedIndices.length})`
                       : `Confirm & Save (${selectedIndices.length})`}
@@ -734,6 +787,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                 {scanResult.detectedItems.map((item, idx) => {
                   const isChecked = selectedIndices.includes(idx);
                   const currentStatus = itemStatuses[idx] || 'favorite';
+                  const isEditing = editingIdx === idx;
 
                   return (
                     <div
@@ -748,38 +802,103 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                           : 'bg-slate-50 border-slate-200 opacity-60'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2.5 min-w-0">
+                      {isEditing ? (
+                        <div className="space-y-1.5">
                           <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => handleToggleSelectItem(idx)}
-                            className="mt-1 w-4 h-4 rounded text-[#D4AF37] accent-[#D4AF37] cursor-pointer"
-                            aria-label={`Select ${item.name}`}
+                            type="text"
+                            value={editDraft.brand}
+                            onChange={(e) => setEditDraft((prev) => ({ ...prev, brand: e.target.value }))}
+                            placeholder={language === 'ar' ? 'الماركة' : 'Brand'}
+                            className={`w-full px-2 py-1 rounded-lg border text-[11px] font-arabic ${
+                              isDark ? 'bg-[#0A1128] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                            }`}
                           />
-                          <div className="min-w-0">
-                            <span className="text-[10px] font-bold text-[#D4AF37] uppercase tracking-wider block truncate">
-                              {item.brand}
-                            </span>
-                            <h5 className="text-xs font-bold text-white truncate">{item.name}</h5>
-                            <p className="text-[10px] text-slate-400 truncate">
-                              {item.category} • {item.activeIngredient || 'Active'}
-                            </p>
+                          <input
+                            type="text"
+                            value={editDraft.name}
+                            onChange={(e) => setEditDraft((prev) => ({ ...prev, name: e.target.value }))}
+                            placeholder={language === 'ar' ? 'اسم المنتج' : 'Product name'}
+                            className={`w-full px-2 py-1 rounded-lg border text-[11px] font-arabic ${
+                              isDark ? 'bg-[#0A1128] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                            }`}
+                          />
+                          <input
+                            type="text"
+                            value={editDraft.activeIngredient}
+                            onChange={(e) => setEditDraft((prev) => ({ ...prev, activeIngredient: e.target.value }))}
+                            placeholder={language === 'ar' ? 'المكون الأساسي' : 'Key ingredient'}
+                            className={`w-full px-2 py-1 rounded-lg border text-[11px] font-arabic ${
+                              isDark ? 'bg-[#0A1128] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                            }`}
+                          />
+                          <div className="flex items-center justify-end gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditingIdx(null)}
+                              className={`px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer ${
+                                isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              {language === 'ar' ? 'إلغاء' : 'Cancel'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveEditItem(idx)}
+                              className="px-2.5 py-1 rounded-lg bg-[#D4AF37] text-slate-950 text-[10px] font-bold cursor-pointer"
+                            >
+                              {language === 'ar' ? 'حفظ' : 'Save'}
+                            </button>
                           </div>
                         </div>
+                      ) : (
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => handleToggleSelectItem(idx)}
+                              className="mt-1 w-4 h-4 rounded text-[#D4AF37] accent-[#D4AF37] cursor-pointer"
+                              aria-label={`Select ${item.name}`}
+                            />
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold text-[#8C6D1F] dark:text-[#D4AF37] uppercase tracking-wider block truncate">
+                                {item.brand}
+                              </span>
+                              <h5 className={`text-xs font-bold truncate ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
+                                {item.name}
+                              </h5>
+                              <p className={`text-[10px] truncate ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                                {item.category} • {item.activeIngredient || 'Active'}
+                              </p>
+                            </div>
+                          </div>
 
-                        <button
-                          onClick={() => handleRemoveDetectedItem(idx)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                          title={language === 'ar' ? 'حذف من القائمة' : 'Discard item'}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditItem(idx)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-[#D4AF37] hover:bg-[#D4AF37]/10 transition-colors cursor-pointer"
+                              title={language === 'ar' ? 'تعديل الاسم أو الماركة' : 'Edit detected item'}
+                              aria-label={language === 'ar' ? 'تعديل' : 'Edit'}
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveDetectedItem(idx)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                              title={language === 'ar' ? 'حذف من القائمة' : 'Discard item'}
+                              aria-label={language === 'ar' ? 'حذف' : 'Delete'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Tier Selector */}
-                      <div className="pt-2 border-t border-slate-700/50 flex items-center justify-between gap-2 text-[10px] font-arabic">
-                        <span className="text-slate-400">{language === 'ar' ? 'التصنيف:' : 'Tier:'}</span>
+                      <div className={`pt-2 border-t flex items-center justify-between gap-2 text-[10px] font-arabic ${isDark ? 'border-slate-700/50' : 'border-slate-200'}`}>
+                        <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>{language === 'ar' ? 'التصنيف:' : 'Tier:'}</span>
                         <select
                           value={currentStatus}
                           onChange={(e) => handleChangeItemStatus(idx, e.target.value as ProductStatus)}
@@ -801,6 +920,41 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                 })}
               </div>
             )}
+
+            {/* Deterministic Ingredient Layering Conflict Check */}
+            {(() => {
+              const selectedItems = selectedIndices
+                .map((i) => scanResult.detectedItems[i])
+                .filter(Boolean)
+                .map((it) => ({
+                  name: `${it.brand} ${it.name}`,
+                  ingredients: it.activeIngredient ? [it.activeIngredient] : [],
+                }));
+              const conflicts = analyzeActiveConflicts({ items: selectedItems });
+              if (conflicts.length === 0) return null;
+              return (
+                <div className="mt-3 space-y-2">
+                  {conflicts.map((c) => (
+                    <div
+                      key={c.id}
+                      className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs font-arabic ${
+                        isDark
+                          ? 'bg-rose-950/20 border-rose-500/40 text-rose-200'
+                          : 'bg-rose-50 border-rose-200 text-rose-900'
+                      }`}
+                    >
+                      <ShieldAlert className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold">{language === 'ar' ? c.titleAr : c.titleEn}</p>
+                        <p className="text-[11px] opacity-90 mt-0.5 leading-relaxed">
+                          {language === 'ar' ? c.detailAr : c.detailEn}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Explicit Save Confirmation Modal */}
@@ -819,10 +973,10 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                   <h4 className="text-base font-bold mb-1">
                     {language === 'ar' ? 'تأكيد حفظ المستحضرات في مكتبتكِ' : 'Confirm Saving Products to Library'}
                   </h4>
-                  <p className="text-xs text-slate-300 leading-relaxed">
+                  <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                     {language === 'ar'
-                      ? `أنتِ على وشك حفظ (${selectedIndices.length}) مستحضرات محددة في مكتبتكِ بالتصنيفات المختارة، وسيتم إضافة +50 نقطة تدوير لحسابكِ.`
-                      : `You are about to save (${selectedIndices.length}) verified products to your personal library and receive +50 Eco Points.`}
+                      ? `سيتم حفظ (${selectedIndices.length}) مستحضرات مؤكدة في مكتبتكِ وتحديد العناصر المطابقة كمملوكة (Already Owned).`
+                      : `You are about to save (${selectedIndices.length}) confirmed items to your library and mark matching products as Already Owned.`}
                   </p>
                 </div>
 
@@ -849,16 +1003,16 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
             </div>
           )}
 
-          {/* SECTION B: CLINICAL ROUTINE GAPS IDENTIFIED */}
+          {/* SECTION B: NEUTRAL ROUTINE BALANCE OBSERVATIONS */}
           <div
             className={`p-4 rounded-2xl border ${
-              isDark ? 'bg-amber-950/20 border-amber-500/40' : 'bg-amber-50 border-amber-200'
+              isDark ? 'bg-amber-950/20 border-amber-500/40' : 'bg-amber-50/70 border-amber-200'
             }`}
           >
             <div className="flex items-center gap-2 mb-2">
-              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
-              <h4 className="text-xs sm:text-sm font-bold text-amber-300 font-arabic">
-                {language === 'ar' ? 'النواقص المكتشفة في روتينكِ السريري:' : 'Identified Clinical Routine Gaps:'}
+              <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+              <h4 className={`text-xs sm:text-sm font-bold font-arabic ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>
+                {language === 'ar' ? 'ملاحظات توازن الروتين والخطوات:' : 'Routine Balance & Step Observations:'}
               </h4>
             </div>
 
@@ -866,21 +1020,23 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
               {scanResult.routineGaps.map((gap, gIdx) => (
                 <div
                   key={`gap-${gIdx}`}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 p-2 rounded-xl bg-black/20 border border-amber-500/20 text-xs"
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 p-2.5 rounded-xl border text-xs ${
+                    isDark ? 'bg-black/20 border-amber-500/20' : 'bg-white border-amber-200'
+                  }`}
                 >
                   <div className="flex items-center gap-2">
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
                         gap.urgency === 'High'
-                          ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                          ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/30'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
                       }`}
                     >
-                      {gap.urgency} Gap
+                      {gap.urgency} Priority
                     </span>
-                    <span className="font-bold text-white">{gap.gap}</span>
+                    <span className={`font-bold ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>{gap.gap}</span>
                   </div>
-                  <p className="text-[11px] text-slate-300 font-arabic">{gap.reason}</p>
+                  <p className={`text-[11px] font-arabic ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>{gap.reason}</p>
                 </div>
               ))}
             </div>
@@ -900,10 +1056,10 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                     {language === 'ar' ? 'مستحضرات مقترحة لإكمال مكتبتكِ وعلاج النواقص' : 'Recommended Products to Add to Your Library'}
                   </span>
                 </h4>
-                <p className="text-xs text-slate-400 font-arabic">
+                <p className={`text-xs font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                   {language === 'ar'
-                    ? 'اختاري عينات 2ml تبدأ من 60 ج.م لتجربتها قبل شراء العبوات الكاملة'
-                    : 'Add directly to your library rank board or test a 2ml sample first'}
+                    ? 'أضيفي هذه المستحضرات لمكتبتكِ أو استعرضي التفاصيل والمكونات.'
+                    : 'Add directly to your library or inspect ingredients and full-size details.'}
                 </p>
               </div>
             </div>
@@ -929,21 +1085,23 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                         referrerPolicy="no-referrer"
                       />
                       <div className="min-w-0 flex-1">
-                        <span className="text-[10px] font-bold text-[#D4AF37] uppercase tracking-wider block truncate">
+                        <span className={`text-[10px] font-bold uppercase tracking-wider block truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                           {prod.brand}
                         </span>
-                        <h5 className="text-xs font-bold text-white truncate line-clamp-1 group-hover:text-[#D4AF37] transition-colors">
+                        <h5 className={`text-xs font-bold truncate line-clamp-1 group-hover:text-[#D4AF37] transition-colors ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
                           {language === 'ar' && prod.nameAr ? prod.nameAr : prod.name}
                         </h5>
-                        <p className="text-[10px] text-slate-400 mt-0.5">
-                          {prod.category} • ★ {prod.rating.toFixed(1)}
+                        <p className={`text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                          {prod.category}
+                          {typeof prod.rating === 'number' ? ` • ★ ${prod.rating.toFixed(1)}` : ''}
                         </p>
                         <div className="flex items-center gap-2 mt-1">
-                          <span className="text-[11px] font-bold text-white font-mono">
-                            {prod.samplePriceEgp} EGP (2ml)
-                          </span>
-                          <span className="text-[10px] text-slate-400 line-through">
-                            {prod.priceEgp} EGP
+                          <span className={`text-[11px] font-bold font-mono ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                            {typeof prod.priceEgp === 'number' && prod.priceEgp > 0
+                              ? `${prod.priceEgp.toLocaleString()} EGP${prod.size ? ` (${prod.size})` : ''}`
+                              : language === 'ar'
+                              ? 'السعر غير متوفر'
+                              : 'Price unavailable'}
                           </span>
                         </div>
                       </div>
@@ -956,7 +1114,9 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                         disabled={isAdded}
                         className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-semibold transition-all font-arabic cursor-pointer ${
                           isAdded
-                            ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                            ? isDark
+                              ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                              : 'bg-emerald-50 border-emerald-300 text-emerald-700'
                             : isDark
                             ? 'bg-[#1C2541] border-[#D4AF37]/50 text-[#D4AF37] hover:bg-[#D4AF37]/20'
                             : 'bg-slate-100 border-slate-300 text-slate-800 hover:border-[#D4AF37]'
@@ -965,16 +1125,6 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                         <Bookmark className="w-3.5 h-3.5" />
                         <span>{isAdded ? (language === 'ar' ? 'في مكتبتكِ' : 'In Library') : (language === 'ar' ? 'إضافة للمكتبة' : 'Add to Shelf')}</span>
                       </button>
-
-                      {onOrderSample && (
-                        <button
-                          onClick={() => onOrderSample(prod)}
-                          className="py-2 px-3 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs shadow-sm hover:brightness-105 active:scale-95 transition-all font-arabic cursor-pointer flex items-center gap-1"
-                        >
-                          <ShoppingBag className="w-3.5 h-3.5" />
-                          <span>{language === 'ar' ? 'عينة 2ml' : 'Sample'}</span>
-                        </button>
-                      )}
                     </div>
                   </div>
                 );

@@ -36,19 +36,22 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     e.preventDefault();
     if (!productName.trim()) return;
 
+    const parsedFullPrice = parseFloat(fullPrice);
+    const parsedSamplePrice = parseFloat(sample2mlPrice);
     const newProd = zawqStore.addProduct({
       name: productName.trim(),
       nameAr: productName.trim(),
       brand,
       category,
-      priceEgp: parseFloat(fullPrice) || 850,
-      samplePriceEgp: parseFloat(sample2mlPrice) || 60,
+      priceEgp: Number.isFinite(parsedFullPrice) && parsedFullPrice > 0 ? parsedFullPrice : null,
+      samplePriceEgp: Number.isFinite(parsedSamplePrice) && parsedSamplePrice > 0 ? parsedSamplePrice : null,
       sampleSize: sample2ml ? '2ml' : '5ml',
       size: '30ml',
       imageUrl,
-      inStock: true,
-      description: `Original ${brand} formula. Hand-poured 2ml-5ml sample boxes available on Zawq.`,
-      amazonUrl,
+      inStock: null,
+      availabilityStatus: 'unavailable',
+      description: `Original ${brand} formula.`,
+      amazonUrl: amazonUrl.trim() || undefined,
     });
 
     onProductAdded(newProd);

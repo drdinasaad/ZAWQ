@@ -86,8 +86,8 @@ export const COMMUNITY_LIBRARIES: CommunityLibraryItem[] = [
     nameEn: 'Nour’s Retinol & Peeling Barrier Rescuers',
     nameAr: 'منقذات حاجز البشرة المتهتك والتهاب التقشير',
     curatorName: 'Nourhan Mostafa',
-    curatorRoleEn: 'Zawq Top Verified Reviewer (32 Samples)',
-    curatorRoleAr: 'مراجِعة موثقة في ذوق (جربت 32 عينة)',
+    curatorRoleEn: 'Zawq Top Verified Reviewer (32 Reviews)',
+    curatorRoleAr: 'مراجِعة موثقة في ذوق (32 مراجعة)',
     curatorAvatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150&auto=format&fit=crop&q=80',
     coverImage: 'https://images.unsplash.com/photo-1608248597359-0a149a37704b?w=600&auto=format&fit=crop&q=80',
     type: 'user',
@@ -272,7 +272,7 @@ export const LibrarySourcesModal: React.FC<LibrarySourcesModalProps> = ({
                       className="w-5 h-5 rounded-full object-cover border border-[#D4AF37]"
                       referrerPolicy="no-referrer"
                     />
-                    <span className="text-xs font-bold text-slate-200">{lib.curatorName}</span>
+                    <span className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>{lib.curatorName}</span>
                     <span
                       className={`text-[9px] px-2 py-0.5 rounded-full font-semibold uppercase ${
                         lib.type === 'editor'

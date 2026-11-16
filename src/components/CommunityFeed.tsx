@@ -37,6 +37,9 @@ import {
   Clock,
   ArrowDownUp,
   ArrowRightLeft,
+  Flag,
+  EyeOff,
+  BookOpen,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus } from '../types';
@@ -48,17 +51,23 @@ import {
   syncCommentsTreeToFirestore,
   countAllComments,
   syncNewPostToFirestore,
+  computeBeautyTwinScore,
+  loadModerationState,
+  hidePostLocally,
+  reportPostLocally,
   FeedPost,
   FeedComment,
   INITIAL_FEED_POSTS,
 } from '../services/feedService';
+import type { TasteDNAProfile } from '../services/tasteDnaService';
 
 interface CommunityFeedProps {
   products: Product[];
   userRanks: Record<string, ProductStatus>;
+  tasteDna?: TasteDNAProfile;
+  onOpenEducation?: () => void;
   onToggleWishlist: (productId: string) => void;
   onOpenProductDetail: (product: Product) => void;
-  onOrderSample: (product: Product) => void;
   onToggleCompare?: (product: Product, e?: React.MouseEvent) => void;
   comparingProductIds?: string[];
   language: 'en' | 'ar';
@@ -100,10 +109,10 @@ interface ClubShelfProduct {
   name: string;
   brand: string;
   image: string;
-  rating: number;
-  reviewsCount: number;
+  rating: number | null;
+  reviewsCount: number | null;
   category: string;
-  priceEgp: number;
+  priceEgp: number | null;
 }
 
 interface ClubChatMessage {
@@ -132,7 +141,7 @@ const INITIAL_CLUBS: BeautyClub[] = [
     nameAr: 'عشاق العطور الشرقية',
     category: 'Perfume',
     descEn: 'A community for everyone who loves perfumes. Share your favorites, get honest reviews, and discover new scents together. ✨',
-    descAr: 'مجتمع لكل محبي العطور الشرقية والنيش في مصر. شارك عطورك المفضلة وتجارب العينات واكتشف روائح جديدة سوياً. ✨',
+    descAr: 'مجتمع لكل محبي العطور الشرقية والنيش في مصر. شارك عطورك المفضلة وتجاربكِ واكتشف روائح جديدة سوياً. ✨',
     coverImage: 'https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?w=900&auto=format&fit=crop&q=80',
     avatarImage: 'https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?w=200&auto=format&fit=crop&q=80',
     membersCount: '4.8K members',
@@ -234,7 +243,7 @@ const INITIAL_CLUBS: BeautyClub[] = [
         id: 'sc1',
         userName: 'Dr. Salma',
         userAvatar: 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=120&auto=format&fit=crop&q=80',
-        text: 'دائماً ابدأوا باختبار العينة الصغيرة 2ml قبل شراء العبوات الكبيرة لتجنب التحسس.',
+        text: 'دائماً ابدأوا باختبار التحسس على مساحة صغيرة قبل إدخال مكونات نشطة جديدة في الروتين.',
         timestamp: '11:00 AM',
       },
     ],
@@ -321,8 +330,8 @@ const INITIAL_CLUBS: BeautyClub[] = [
     nameEn: 'Sensitive Skin Support',
     nameAr: 'مجتمع البشرة الحساسة والوردية',
     category: 'Skincare',
-    descEn: 'Barrier rescue, redness relief, fragrance-free safe sampling.',
-    descAr: 'ترميم الحاجز المتهتك، تهدئة الاحمرار، وتجربة عينات خالية من العطور.',
+    descEn: 'Barrier rescue, redness relief, fragrance-free gentle routines.',
+    descAr: 'ترميم الحاجز المتهتك، تهدئة الاحمرار، ومستحضرات لطيفة خالية من العطور.',
     coverImage: 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?w=900&auto=format&fit=crop&q=80',
     avatarImage: 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?w=200&auto=format&fit=crop&q=80',
     membersCount: '1.8K members',
@@ -398,9 +407,10 @@ const INITIAL_NOTIFICATIONS: ClubNotification[] = [
 export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   products,
   userRanks,
+  tasteDna,
+  onOpenEducation,
   onToggleWishlist,
   onOpenProductDetail,
-  onOrderSample,
   onToggleCompare,
   comparingProductIds = [],
   language,
@@ -436,7 +446,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   // Friends Feed specific states (Matching Luxury_Skincare_Friends_Feed_UI_b7af1ea9.png)
   const [activePost, setActivePost] = useState<FeedPost | null>(INITIAL_FEED_POSTS[0]);
   const [postDetailCommentInput, setPostDetailCommentInput] = useState('');
-  const [feedFilterTab, setFeedFilterTab] = useState<'for-you' | 'following' | 'all'>('for-you');
+  const [feedFilterTab, setFeedFilterTab] = useState<'for-you' | 'following' | 'twins' | 'all'>('for-you');
   const [activeStoryUser, setActiveStoryUser] = useState<string | null>(null);
   const [isCreatePostOpen, setIsCreatePostOpen] = useState(false);
   const [myFeedTab, setMyFeedTab] = useState<'posts' | 'saved' | 'liked'>('posts');
@@ -445,6 +455,14 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   const [newPostText, setNewPostText] = useState('');
   const [newPostSelectedProductId, setNewPostSelectedProductId] = useState<string>('');
   const [newPostBenefit, setNewPostBenefit] = useState('Brightening');
+  const [newPostDuration, setNewPostDuration] = useState<'< 1 week' | '1-4 weeks' | '1-3 months' | '3+ months'>('1-4 weeks');
+  const [newPostSkinType, setNewPostSkinType] = useState<'Oily' | 'Dry' | 'Sensitive' | 'Combination' | 'All'>('All');
+  const [newPostAcquisition, setNewPostAcquisition] = useState<'self_purchased' | 'sample' | 'gifted'>('self_purchased');
+  const [newPostIsSponsored, setNewPostIsSponsored] = useState(false);
+  const [newPostLikedAspects, setNewPostLikedAspects] = useState('');
+  const [newPostDislikedAspects, setNewPostDislikedAspects] = useState('');
+  const [moderationState, setModerationState] = useState(() => loadModerationState());
+  const [postMenuOpenId, setPostMenuOpenId] = useState<string | null>(null);
   const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
   const [shareToastPostId, setShareToastPostId] = useState<string | null>(null);
   const [socialToggle, setSocialToggle] = useState<'friends' | 'communities'>('friends');
@@ -954,21 +972,26 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       userName: 'Sarah A.',
       userAvatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=120&auto=format&fit=crop&q=80',
       userCity: 'Cairo, Egypt',
-      userTag: 'Skin Enthusiast',
+      userTag: `${newPostSkinType} Skin`,
       isVerified: true,
       timestamp: 'Just now',
       productId: matchedProd.id,
       productName: matchedProd.name,
       productBrand: matchedProd.brand,
       productImage: matchedProd.imageUrl,
-      beforeImage: 'https://images.unsplash.com/photo-1512290900672-1f413a967732?w=450&auto=format&fit=crop&q=80',
-      afterImage: 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?w=450&auto=format&fit=crop&q=80',
       benefitTag: `✦ ${newPostBenefit}`,
       rating: 5.0,
-      samplePriceEgp: Math.min(matchedProd.priceEgp, 45),
+      samplePriceEgp: 0,
       tier: 'favorite',
       reviewTextEn: newPostText,
       reviewTextAr: newPostText,
+      usageDuration: newPostDuration,
+      reviewerSkinType: newPostSkinType,
+      reviewerTasteTags: [newPostSkinType, newPostBenefit],
+      acquisitionType: newPostAcquisition,
+      isSponsored: newPostIsSponsored,
+      likedAspects: newPostLikedAspects.trim() || undefined,
+      dislikedAspects: newPostDislikedAspects.trim() || undefined,
       likesCount: 1,
       isLiked: true,
       isFollowed: false,
@@ -978,6 +1001,9 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
 
     setPosts([newPost, ...posts]);
     setNewPostText('');
+    setNewPostLikedAspects('');
+    setNewPostDislikedAspects('');
+    setNewPostIsSponsored(false);
     setIsCreatePostOpen(false);
     confetti({
       particleCount: 50,
@@ -1046,10 +1072,10 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       name: product.name,
       brand: product.brand,
       image: product.imageUrl,
-      rating: product.rating,
-      reviewsCount: product.reviewsCount,
+      rating: typeof product.rating === 'number' ? product.rating : null,
+      reviewsCount: typeof product.reviewsCount === 'number' ? product.reviewsCount : null,
       category: product.category,
-      priceEgp: product.priceEgp,
+      priceEgp: typeof product.priceEgp === 'number' ? product.priceEgp : null,
     };
 
     const updated = {
@@ -1200,35 +1226,66 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
              ======================================================== */}
           {socialToggle === 'friends' && (
             <div className="space-y-4 animate-in fade-in duration-200">
-              {/* Sub-tabs: For You | Following */}
-              <div className="flex items-center gap-6 border-b border-slate-800/80 px-2 pt-1 pb-2">
-                <button
-                  onClick={() => setFeedFilterTab('for-you')}
-                  className={`relative text-xs sm:text-sm font-bold transition-all cursor-pointer pb-1 ${
-                    feedFilterTab === 'for-you'
-                      ? 'text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {language === 'ar' ? 'لكِ أنتِ' : 'For You'}
-                  {feedFilterTab === 'for-you' && (
-                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full shadow-sm" />
-                  )}
-                </button>
+              {/* Sub-tabs: For You | Similar Taste (Beauty Twin) | Following */}
+              <div className={`flex items-center justify-between border-b px-2 pt-1 pb-2 gap-3 ${isDark ? 'border-slate-800/80' : 'border-[#E5E5DF]'}`}>
+                <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
+                  <button
+                    onClick={() => setFeedFilterTab('for-you')}
+                    className={`relative text-xs sm:text-sm font-bold transition-all cursor-pointer pb-1 whitespace-nowrap ${
+                      feedFilterTab === 'for-you'
+                        ? isDark ? 'text-white' : 'text-[#0A1128]'
+                        : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-black'
+                    }`}
+                  >
+                    {language === 'ar' ? 'لكِ أنتِ' : 'For You'}
+                    {feedFilterTab === 'for-you' && (
+                      <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full shadow-sm" />
+                    )}
+                  </button>
 
-                <button
-                  onClick={() => setFeedFilterTab('following')}
-                  className={`relative text-xs sm:text-sm font-bold transition-all cursor-pointer pb-1 ${
-                    feedFilterTab === 'following'
-                      ? 'text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {language === 'ar' ? 'المتابعون' : 'Following'}
-                  {feedFilterTab === 'following' && (
-                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full shadow-sm" />
-                  )}
-                </button>
+                  <button
+                    onClick={() => setFeedFilterTab('twins')}
+                    className={`relative text-xs sm:text-sm font-bold transition-all cursor-pointer pb-1 whitespace-nowrap ${
+                      feedFilterTab === 'twins'
+                        ? isDark ? 'text-white' : 'text-[#0A1128]'
+                        : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-black'
+                    }`}
+                  >
+                    {language === 'ar' ? 'توأم الذوق' : 'Similar Taste'}
+                    {feedFilterTab === 'twins' && (
+                      <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full shadow-sm" />
+                    )}
+                  </button>
+
+                  <button
+                    onClick={() => setFeedFilterTab('following')}
+                    className={`relative text-xs sm:text-sm font-bold transition-all cursor-pointer pb-1 whitespace-nowrap ${
+                      feedFilterTab === 'following'
+                        ? isDark ? 'text-white' : 'text-[#0A1128]'
+                        : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-black'
+                    }`}
+                  >
+                    {language === 'ar' ? 'المتابعون' : 'Following'}
+                    {feedFilterTab === 'following' && (
+                      <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full shadow-sm" />
+                    )}
+                  </button>
+                </div>
+
+                {onOpenEducation && (
+                  <button
+                    type="button"
+                    onClick={onOpenEducation}
+                    className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0 ${
+                      isDark
+                        ? 'bg-[#0E162E] border-slate-700 text-[#D4AF37] hover:border-[#D4AF37]'
+                        : 'bg-white border-[#E5E5DF] text-[#8C6D1F] hover:border-[#8C6D1F]'
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>{language === 'ar' ? 'الدليل العلمي' : 'Beauty Guide'}</span>
+                  </button>
+                )}
               </div>
 
               {/* Horizontal Stories / Friends Avatar Row */}
@@ -1332,7 +1389,11 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
               <div className="space-y-4">
                 {posts
                   .filter((p) => {
+                    if (moderationState.hiddenIds.includes(p.id)) return false;
                     if (feedFilterTab === 'following') return p.isFollowed;
+                    if (feedFilterTab === 'twins') {
+                      return Boolean(computeBeautyTwinScore(p, tasteDna, products, userRanks));
+                    }
                     if (activeStoryUser) {
                       return p.userName.toLowerCase().includes(activeStoryUser.toLowerCase());
                     }
@@ -1351,13 +1412,16 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                     const isWishlisted = userRanks[post.productId] === 'wishlist';
                     const commentsCount = countAllComments(post.comments);
                     const firstComment = post.comments && post.comments.length > 0 ? post.comments[0] : null;
+                    const twinMatch = computeBeautyTwinScore(post, tasteDna, products, userRanks);
 
                     return (
                       <div
                         key={post.id}
-                        className="rounded-3xl border border-slate-800/90 bg-[#070D1E] p-4 sm:p-5 shadow-2xl space-y-3.5 relative overflow-hidden"
+                        className={`rounded-3xl border p-4 sm:p-5 shadow-2xl space-y-3.5 relative overflow-hidden ${
+                          isDark ? 'border-slate-800/90 bg-[#070D1E] text-white' : 'border-[#E5E5DF] bg-white text-[#0A1128]'
+                        }`}
                       >
-                        {/* Post Header: Avatar, Name, Role, Follow button, Menu */}
+                        {/* Post Header: Avatar, Name, Role, Follow button, Moderation Menu */}
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-3">
                             <div className="relative">
@@ -1369,12 +1433,17 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                               />
                             </div>
                             <div>
-                              <div className="flex items-center gap-1.5">
-                                <h4 className="text-sm font-bold text-white hover:text-[#D4AF37] cursor-pointer transition-colors">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h4 className="text-sm font-bold hover:text-[#D4AF37] cursor-pointer transition-colors">
                                   {post.userName}
                                 </h4>
                                 {post.isVerified && (
                                   <CheckCircle2 className="w-3.5 h-3.5 text-[#D4AF37] fill-[#D4AF37]/20" />
+                                )}
+                                {twinMatch && (
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 font-bold">
+                                    {twinMatch.score}% {language === 'ar' ? twinMatch.labelAr : twinMatch.labelEn}
+                                  </span>
                                 )}
                               </div>
                               <p className="text-[10px] text-slate-400">
@@ -1383,7 +1452,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 relative">
                             <button
                               onClick={(e) => handleToggleFollow(post.id, e)}
                               className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
@@ -1395,9 +1464,53 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                               {post.isFollowed ? 'Following ✓' : 'Follow'}
                             </button>
 
-                            <button className="p-1 text-slate-400 hover:text-white">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPostMenuOpenId((prev) => (prev === post.id ? null : post.id));
+                              }}
+                              aria-label="Post moderation menu"
+                              className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                                isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-black'
+                              }`}
+                            >
                               <MoreVertical className="w-4 h-4" />
                             </button>
+
+                            {postMenuOpenId === post.id && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className={`absolute right-0 top-9 z-30 w-44 rounded-xl border shadow-xl p-1 text-xs ${
+                                  isDark ? 'bg-[#10192d] border-slate-700 text-slate-200' : 'bg-white border-[#E5E5DF] text-[#0A1128]'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setModerationState(hidePostLocally(post.id));
+                                    setPostMenuOpenId(null);
+                                  }}
+                                  className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left cursor-pointer ${
+                                    isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+                                  <span>{language === 'ar' ? 'إخفاء المنشور' : 'Hide post'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setModerationState(reportPostLocally(post.id, 'inappropriate_or_untrusted'));
+                                    setPostMenuOpenId(null);
+                                  }}
+                                  className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                                >
+                                  <Flag className="w-3.5 h-3.5" />
+                                  <span>{language === 'ar' ? 'إبلاغ عن المحتوى' : 'Report content'}</span>
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -1407,17 +1520,61 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                             const matched = products.find((p) => p.id === post.productId) || products[0];
                             onOpenProductDetail(matched);
                           }}
-                          className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-[#D4AF37] transition-colors cursor-pointer"
+                          className={`flex items-center gap-1.5 text-xs font-semibold hover:text-[#D4AF37] transition-colors cursor-pointer ${
+                            isDark ? 'text-slate-300' : 'text-slate-700'
+                          }`}
                         >
                           <span className="text-[#D4AF37]">↳</span>
                           <span>{post.productBrand} {post.productName}</span>
                         </div>
 
+                        {/* Structured Trust Badges: Usage Duration, Skin Type, Acquisition & Sponsorship */}
+                        {(post.usageDuration || post.reviewerSkinType || post.acquisitionType || post.isSponsored) && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            {post.reviewerSkinType && (
+                              <span className="px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-400 border border-sky-500/20 font-medium">
+                                {post.reviewerSkinType} Skin
+                              </span>
+                            )}
+                            {post.usageDuration && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#D4AF37]/10 text-[#D4AF37] border border-[#D4AF37]/25 font-medium">
+                                Used: {post.usageDuration}
+                              </span>
+                            )}
+                            {post.acquisitionType && (
+                              <span className={`px-2 py-0.5 rounded-md border font-medium ${
+                                isDark ? 'bg-slate-900 border-slate-800 text-slate-300' : 'bg-[#F5F5F0] border-[#E5E5DF] text-slate-700'
+                              }`}>
+                                {post.acquisitionType === 'sample'
+                                  ? 'Mini / Travel Size'
+                                  : post.acquisitionType === 'gifted'
+                                  ? 'Gifted'
+                                  : 'Self-Purchased'}
+                              </span>
+                            )}
+                            {post.isSponsored && (
+                              <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-500 border border-amber-500/30 font-bold">
+                                Sponsored / PR
+                              </span>
+                            )}
+                          </div>
+                        )}
+
                         {/* Review Text Quote (Arabic or English) */}
                         <div>
-                          <p className="text-xs sm:text-sm text-slate-100 font-arabic leading-relaxed">
+                          <p className={`text-xs sm:text-sm font-arabic leading-relaxed ${isDark ? 'text-slate-100' : 'text-[#0A1128]'}`}>
                             {post.reviewTextAr || post.reviewTextEn}
                           </p>
+                          {(post.likedAspects || post.dislikedAspects) && (
+                            <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] font-arabic">
+                              {post.likedAspects && (
+                                <div className="text-emerald-500">+ {post.likedAspects}</div>
+                              )}
+                              {post.dislikedAspects && (
+                                <div className="text-rose-400">− {post.dislikedAspects}</div>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         {/* Main Center Product Presentation Showcase */}
@@ -1532,16 +1689,6 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                                 <span className="font-arabic">{language === 'ar' ? 'مقارنة' : 'Compare'}</span>
                               </button>
                             )}
-
-                            <button
-                              onClick={() => {
-                                const matched = products.find((p) => p.id === post.productId) || products[0];
-                                onOrderSample(matched);
-                              }}
-                              className="px-3 py-1 rounded-xl bg-[#D4AF37]/15 hover:bg-[#D4AF37] text-[#D4AF37] hover:text-slate-950 font-bold text-xs border border-[#D4AF37]/40 transition-all cursor-pointer font-arabic"
-                            >
-                              {language === 'ar' ? 'عينة 2ml' : 'Sample'}
-                            </button>
 
                             {/* Wishlist Bookmark Button: adds product to user's wishlist */}
                             <button
@@ -1916,7 +2063,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
               </p>
               <p className="flex items-center gap-2">
                 <span className="text-[#D4AF37] font-bold">4.</span>
-                <span>Share real experiences and honest sample reviews only.</span>
+                <span>Share real experiences and honest product reviews only.</span>
               </p>
             </div>
           </div>
@@ -2233,25 +2380,14 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                         </h5>
                         <div className="flex items-center gap-1.5 text-[11px] text-[#D4AF37] mt-1 font-mono font-bold">
                           <span>★</span>
-                          <span>{item.rating.toFixed(1)}</span>
-                          <span className="text-slate-400 text-[10px]">({item.reviewsCount})</span>
+                          <span>{item.rating !== null ? item.rating.toFixed(1) : (language === 'ar' ? 'بدون تقييم' : 'Unrated')}</span>
+                          <span className="text-slate-400 text-[10px]">({item.reviewsCount ?? 0})</span>
                         </div>
                         <span className="inline-block text-[9px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono mt-1">
                           {item.category}
                         </span>
                       </div>
 
-                      <div className="mt-3 pt-2 border-t border-slate-800/80">
-                        <button
-                          onClick={() => {
-                            const matched = products.find((p) => p.name.includes(item.name) || p.id === pId) || products[0];
-                            onOrderSample(matched);
-                          }}
-                          className="w-full py-1.5 rounded-xl bg-[#D4AF37]/20 hover:bg-[#D4AF37] text-[#D4AF37] hover:text-slate-950 font-bold text-xs border border-[#D4AF37]/40 transition-all cursor-pointer font-arabic"
-                        >
-                          {language === 'ar' ? 'اطلبي عينة 2ml' : 'Sample'}
-                        </button>
-                      </div>
                     </div>
                   );
                 })}
@@ -2440,8 +2576,8 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
             </h4>
             <p className="text-xs text-slate-400 font-arabic mt-0.5">
               {language === 'ar'
-                ? 'ادعي صديقاتكِ للمشاركة وتبادل العينات سوياً!'
-                : 'Invite your friends to join and sample together!'}
+                ? 'ادعي صديقاتكِ للانضمام ومشاركة تجاربكن سوياً!'
+                : 'Invite your friends to join and share discoveries together!'}
             </p>
             <button
               onClick={() => {
@@ -2829,7 +2965,12 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                         </span>
                         <h5 className="text-xs font-bold text-white truncate">{post.productName}</h5>
                         <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                          2ml Sample · {post.samplePriceEgp} EGP
+                          {(() => {
+                            const catalogMatch = products.find((p) => p.id === post.productId);
+                            return typeof catalogMatch?.priceEgp === 'number' && catalogMatch.priceEgp > 0
+                              ? `${catalogMatch.priceEgp.toLocaleString()} EGP`
+                              : post.productBrand;
+                          })()}
                         </p>
                       </div>
                     </div>
@@ -2917,19 +3058,6 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      {/* Order Sample Button */}
-                      <button
-                        onClick={() => {
-                          const matchedProd =
-                            products.find((p) => p.name.includes(post.productName) || p.id === post.productId) ||
-                            products[0];
-                          onOrderSample(matchedProd);
-                        }}
-                        className="px-3 py-1 rounded-xl bg-[#D4AF37]/15 hover:bg-[#D4AF37] text-[#D4AF37] hover:text-slate-950 font-bold text-xs border border-[#D4AF37]/40 transition-all cursor-pointer font-arabic"
-                      >
-                        {language === 'ar' ? 'طلب عينة' : 'Sample'}
-                      </button>
-
                       {/* Wishlist Bookmark Button: user request "when i click on bookmark , the product is added to my wishlist" */}
                       <button
                         onClick={(e) => {
@@ -3097,24 +3225,20 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                   {activePost.productName}
                 </h5>
                 <span className="text-[10px] text-slate-400 font-mono">
-                  2ml Discovery Sample · {activePost.samplePriceEgp} EGP
+                  {(() => {
+                    const catalogMatch = products.find((p) => p.id === activePost.productId);
+                    return typeof catalogMatch?.priceEgp === 'number' && catalogMatch.priceEgp > 0
+                      ? `${catalogMatch.priceEgp.toLocaleString()} EGP`
+                      : activePost.productBrand;
+                  })()}
                 </span>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0 ml-2">
               <button
-                onClick={() => {
-                  const matched = products.find((p) => p.id === activePost.productId) || products[0];
-                  onOrderSample(matched);
-                }}
-                className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs shadow-md"
-              >
-                Sample
-              </button>
-              <button
                 onClick={() => onToggleWishlist(activePost.productId)}
-                className={`p-1.5 rounded-xl border ${
+                className={`p-1.5 rounded-xl border cursor-pointer ${
                   userRanks[activePost.productId] === 'wishlist'
                     ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37]'
                     : 'bg-slate-900 text-slate-400 border-slate-800'
@@ -3528,6 +3652,73 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                 </select>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                    {language === 'ar' ? 'مدة الاستخدام' : 'Usage Duration'}
+                  </label>
+                  <select
+                    value={newPostDuration}
+                    onChange={(e) => setNewPostDuration(e.target.value as any)}
+                    className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white text-xs"
+                  >
+                    <option value="< 1 week">{'< 1 week'}</option>
+                    <option value="1-4 weeks">1-4 weeks</option>
+                    <option value="1-3 months">1-3 months</option>
+                    <option value="3+ months">3+ months</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                    {language === 'ar' ? 'نوع بشرتكِ' : 'Skin Type'}
+                  </label>
+                  <select
+                    value={newPostSkinType}
+                    onChange={(e) => setNewPostSkinType(e.target.value as any)}
+                    className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white text-xs"
+                  >
+                    <option value="All">All</option>
+                    <option value="Oily">Oily</option>
+                    <option value="Dry">Dry</option>
+                    <option value="Sensitive">Sensitive</option>
+                    <option value="Combination">Combination</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                    {language === 'ar' ? 'طريقة الحصول' : 'Obtained Via'}
+                  </label>
+                  <select
+                    value={newPostAcquisition}
+                    onChange={(e) => setNewPostAcquisition(e.target.value as any)}
+                    className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white text-xs"
+                  >
+                    <option value="sample">Mini / Travel Size</option>
+                    <option value="self_purchased">Self-Purchased</option>
+                    <option value="gifted">Gifted</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={newPostLikedAspects}
+                  onChange={(e) => setNewPostLikedAspects(e.target.value)}
+                  placeholder={language === 'ar' ? 'ما أعجبكِ (اختياري)' : 'What worked (optional)'}
+                  className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder:text-slate-600 text-xs"
+                />
+                <input
+                  type="text"
+                  value={newPostDislikedAspects}
+                  onChange={(e) => setNewPostDislikedAspects(e.target.value)}
+                  placeholder={language === 'ar' ? 'ملاحظة أو عيب (اختياري)' : 'Caution / dislike (optional)'}
+                  className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder:text-slate-600 text-xs"
+                />
+              </div>
+
               <div>
                 <label className="text-[11px] font-bold text-slate-300 block mb-1">
                   {language === 'ar' ? 'مراجعتكِ وتجربتكِ الواقعية' : 'Your Review / Experience'}
@@ -3537,10 +3728,22 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                   required
                   value={newPostText}
                   onChange={(e) => setNewPostText(e.target.value)}
-                  placeholder="Tell your friends how the formula felt, how long the sample lasted, and skin results..."
+                  placeholder="Tell your friends how the formula felt, how you used it in your routine, and skin results..."
                   className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder:text-slate-600 focus:outline-none focus:border-[#D4AF37]"
                 />
               </div>
+
+              <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newPostIsSponsored}
+                  onChange={(e) => setNewPostIsSponsored(e.target.checked)}
+                  className="rounded border-slate-700"
+                />
+                <span>
+                  {language === 'ar' ? 'مراجعة برعاية / هدية ترويجية من العلامة' : 'Sponsored / Brand PR disclosure'}
+                </span>
+              </label>
 
               <button
                 type="submit"
@@ -3999,7 +4202,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                 language === 'ar' ? 'هل سبب أي تحسس أو حبوب؟ ✨' : 'Any breakouts or tingling? ✨',
                 language === 'ar' ? 'كام نقطة بتكفي في الاستخدام؟' : 'How many drops per use?',
                 language === 'ar' ? 'مناسب للبشرة الحساسة؟ 🌿' : 'Safe for sensitive skin? 🌿',
-                language === 'ar' ? 'حجم العينة 2ml بيكفي كام يوم؟' : 'How long does 2ml sample last?',
+                language === 'ar' ? 'هل يناسب الاستخدام اليومي؟' : 'Safe for daily use?',
               ].map((suggestion, i) => (
                 <button
                   key={i}

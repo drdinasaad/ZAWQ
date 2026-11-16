@@ -75,40 +75,85 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
  * Transforms a Firestore Document into our strongly typed Product interface
  */
 export function mapDocToProduct(id: string, data: DocumentData): Product {
-  const brand = data.brand || data.brand_name || 'Zawq Selection';
-  const name = data.name || data.product_name || 'Beauty Product';
-  const fullPrice = Number(data.priceEgp || data.full_price_egp || 950);
-  const samplePrice = Number(data.samplePriceEgp || data.sample_price_egp || Math.round(fullPrice * 0.08));
+  const brand = data.brand || data.brand_name || 'Unknown Brand';
+  const name = data.name || data.product_name || 'Untitled Product';
+
+  const rawPrice = data.priceEgp ?? data.full_price_egp;
+  const fullPrice = typeof rawPrice === 'number' && Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : null;
+
+  const rawSamplePrice = data.samplePriceEgp ?? data.sample_price_egp;
+  const samplePrice =
+    typeof rawSamplePrice === 'number' && Number.isFinite(rawSamplePrice) && rawSamplePrice > 0 ? rawSamplePrice : null;
+
+  const rawRating = data.rating;
+  const rating = typeof rawRating === 'number' && Number.isFinite(rawRating) && rawRating > 0 ? rawRating : null;
+
+  const rawReviews = data.reviewsCount ?? data.reviews_count;
+  const reviewsCount =
+    typeof rawReviews === 'number' && Number.isFinite(rawReviews) && rawReviews >= 0 ? rawReviews : null;
+
+  const rawStores = data.storesCount ?? data.stores_count;
+  const storesCount =
+    typeof rawStores === 'number' && Number.isFinite(rawStores) && rawStores >= 0 ? rawStores : null;
+
+  const rawInStock = data.inStock ?? data.in_stock;
+  const inStock = typeof rawInStock === 'boolean' ? rawInStock : null;
+
+  let availabilityStatus: Product['availabilityStatus'] = 'unavailable';
+  if (
+    data.availabilityStatus === 'in_stock' ||
+    data.availabilityStatus === 'out_of_stock' ||
+    data.availabilityStatus === 'unavailable'
+  ) {
+    availabilityStatus = data.availabilityStatus;
+  } else if (typeof rawInStock === 'boolean') {
+    availabilityStatus = rawInStock ? 'in_stock' : 'out_of_stock';
+  }
+
   const category = data.category || 'Skincare';
+  const imageUrl =
+    data.imageUrl || data.image_url || 'https://placehold.co/400x400/0A1128/D4AF37?text=Zawq';
 
   return {
     id: id || data.id,
     name,
-    nameAr: data.nameAr || data.name_ar || name,
+    nameAr: data.nameAr || data.name_ar || undefined,
     brand,
     category,
-    skinTypes: data.skinTypes || inferSkinTypes(category, name),
-    size: data.size || '30ml',
-    sampleSize: data.sampleSize || data.sample_size || '2ml-5ml',
+    skinTypes: Array.isArray(data.skinTypes) ? data.skinTypes : inferSkinTypes(category, name),
+    size: data.size || '',
+    sampleSize: data.sampleSize || data.sample_size || null,
     priceEgp: fullPrice,
     samplePriceEgp: samplePrice,
-    rating: Number(data.rating || 4.8),
-    reviewsCount: Number(data.reviewsCount || data.reviews_count || 120),
-    imageUrl: data.imageUrl || data.image_url || 'https://placehold.co/400x400/0A1128/D4AF37?text=Zawq+Product',
-    galleryUrls: data.galleryUrls || data.gallery_urls || [data.imageUrl || data.image_url],
+    rating,
+    reviewsCount,
+    imageUrl,
+    galleryUrls: Array.isArray(data.galleryUrls || data.gallery_urls)
+      ? data.galleryUrls || data.gallery_urls
+      : [imageUrl],
     isVegan: Boolean(data.isVegan ?? data.is_vegan ?? false),
     isCrueltyFree: Boolean(data.isCrueltyFree ?? data.is_cruelty_free ?? false),
-    inStock: data.inStock ?? data.in_stock ?? true,
-    storesCount: Number(data.storesCount || data.stores_count || 3),
-    description: data.description || `Authentic ${name} by ${brand}. Available in 2ml-5ml sample size.`,
-    descriptionAr: data.descriptionAr || data.description_ar || `${name} الأصلي من ${brand}. متوفر بحجم عينة موثق.`,
-    benefits: data.benefits || [
-      { title: 'Authentic Batch', subtitle: '100% verified formula', icon: 'shield' },
-      { title: 'Safe Sampling', subtitle: `Try before committing for ${samplePrice} EGP`, icon: 'sparkles' },
-    ],
-    ingredients: data.ingredients || ['Active Ingredients', 'Glycerin', 'Purified Aqua'],
-    amazonUrl: data.amazonUrl || data.affiliate_amazon,
-    sourceType: data.sourceType || 'trends',
+    inStock,
+    storesCount,
+    description: typeof data.description === 'string' ? data.description : '',
+    descriptionAr:
+      typeof (data.descriptionAr ?? data.description_ar) === 'string'
+        ? data.descriptionAr ?? data.description_ar
+        : undefined,
+    benefits: Array.isArray(data.benefits) ? data.benefits : [],
+    ingredients: Array.isArray(data.ingredients) ? data.ingredients : [],
+    amazonUrl: data.amazonUrl || data.affiliate_amazon || undefined,
+    sourceType: data.sourceType || undefined,
+    barcode: typeof data.barcode === 'string' ? data.barcode : undefined,
+    texture: typeof data.texture === 'string' ? data.texture : undefined,
+    fragranceProfile: typeof data.fragranceProfile === 'string' ? data.fragranceProfile : undefined,
+    priceSource: typeof data.priceSource === 'string' ? data.priceSource : undefined,
+    lastUpdatedAt:
+      typeof (data.lastUpdatedAt ?? data.updatedAt) === 'string' ? data.lastUpdatedAt ?? data.updatedAt : undefined,
+    availabilityStatus,
+    sourceSeller: typeof data.sourceSeller === 'string' ? data.sourceSeller : undefined,
+    claims: Array.isArray(data.claims) ? data.claims : undefined,
+    limitations: Array.isArray(data.limitations) ? data.limitations : undefined,
   };
 }
 

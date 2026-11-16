@@ -28,7 +28,6 @@ interface TrendingNowSectionProps {
   userRanks: Record<string, ProductStatus>;
   onOpenProductDetail: (product: Product) => void;
   onToggleWishlist?: (product: Product) => void;
-  onOrderSample?: (product: Product) => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -40,13 +39,11 @@ interface TrendingItem {
   brand: string;
   shortName: string;
   category: string;
-  priceEgp: number;
-  samplePriceEgp: number;
-  rating: number;
+  priceEgp: number | null;
+  rating: number | null;
   reviewsCount: number;
+  engagementScore: number;
   imageUrl: string;
-  wishlistCount: number;
-  growthRate: string;
   isUserWishlisted: boolean;
   product: Product;
 }
@@ -56,7 +53,6 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
   userRanks,
   onOpenProductDetail,
   onToggleWishlist,
-  onOrderSample,
   language,
   theme,
 }) => {
@@ -65,20 +61,17 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
   const [activeView, setActiveView] = useState<'chart' | 'split'>('split');
   const [hoveredProductId, setHoveredProductId] = useState<string | null>(null);
 
-  // Compute trending statistics and wishlist counts
+  // Compute factual catalog popularity based on verified review counts, rating, and live user library actions
   const trendingData: TrendingItem[] = useMemo(() => {
     return products
-      .map((p, idx) => {
-        const isUserWishlisted = userRanks[p.id] === 'wishlist';
-        // Base formula: reviews * 3.2 + rating bonus + rank offset + live user wishlist toggle
-        const pseudoSeed = (p.id.charCodeAt(0) * 17 + p.id.charCodeAt(p.id.length - 1) * 31) % 400;
-        const baseline = Math.floor(p.reviewsCount * 2.8) + (p.rating >= 4.7 ? 480 : 260) + pseudoSeed;
-        const wishlistCount = baseline + (isUserWishlisted ? 1 : 0);
+      .map((p) => {
+        const userStatus = userRanks[p.id];
+        const isUserWishlisted = userStatus === 'wishlist';
+        const isUserSaved = Boolean(userStatus && userStatus !== 'unranked' && userStatus !== 'skip');
+        const reviewsCount = typeof p.reviewsCount === 'number' && p.reviewsCount >= 0 ? p.reviewsCount : 0;
+        const rating = typeof p.rating === 'number' && p.rating > 0 ? p.rating : null;
+        const engagementScore = reviewsCount + (isUserSaved ? 1 : 0);
 
-        const growthRates = ['+42% this week', '+38% this week', '+29% this week', '+25% this week', '+19% this week', '+15% this week'];
-        const growthRate = growthRates[idx % growthRates.length];
-
-        // Short brand + name for chart axis
         const shortName = p.name.length > 16 ? p.name.slice(0, 14) + '...' : p.name;
 
         return {
@@ -88,13 +81,11 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
           brand: p.brand,
           shortName,
           category: p.category,
-          priceEgp: p.priceEgp,
-          samplePriceEgp: p.samplePriceEgp,
-          rating: p.rating,
-          reviewsCount: p.reviewsCount,
+          priceEgp: typeof p.priceEgp === 'number' ? p.priceEgp : null,
+          rating,
+          reviewsCount,
+          engagementScore,
           imageUrl: p.imageUrl,
-          wishlistCount,
-          growthRate,
           isUserWishlisted,
           product: p,
         };
@@ -103,8 +94,11 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
         if (selectedCategory === 'all') return true;
         return item.category.toLowerCase() === selectedCategory.toLowerCase();
       })
-      .sort((a, b) => b.wishlistCount - a.wishlistCount)
-      .slice(0, 7); // Top 7 trending
+      .sort((a, b) => {
+        if (b.engagementScore !== a.engagementScore) return b.engagementScore - a.engagementScore;
+        return (b.rating ?? 0) - (a.rating ?? 0);
+      })
+      .slice(0, 7);
   }, [products, userRanks, selectedCategory]);
 
   const topPodium = trendingData.slice(0, 3);
@@ -136,9 +130,11 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                 {language === 'ar' && data.nameAr ? data.nameAr : data.name}
               </p>
               <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="text-amber-400">★ {data.rating.toFixed(1)}</span>
+                <span className="text-amber-400">
+                  {data.rating !== null ? `★ ${data.rating.toFixed(1)}` : language === 'ar' ? 'بدون تقييم' : 'Unrated'}
+                </span>
                 <span>•</span>
-                <span className="text-emerald-400 font-semibold">{data.growthRate}</span>
+                <span>{data.category}</span>
               </div>
             </div>
           </div>
@@ -146,20 +142,26 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
           <div className="pt-2 border-t border-slate-700/30 flex items-center justify-between text-xs font-mono">
             <span className="text-slate-400 flex items-center gap-1">
               <Bookmark className="w-3 h-3 text-[#D4AF37] fill-[#D4AF37]" />
-              {language === 'ar' ? 'حفظ بالقوائم:' : 'Wishlists:'}
+              {language === 'ar' ? 'المراجعات المسجلة:' : 'Catalog Reviews:'}
             </span>
             <span className="font-bold text-[#D4AF37] tabular-nums">
-              {data.wishlistCount.toLocaleString()} {language === 'ar' ? 'مستخدمة' : 'saves'}
+              {data.reviewsCount.toLocaleString()} {language === 'ar' ? 'مراجعة' : 'reviews'}
             </span>
           </div>
 
           <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
-            <span>{language === 'ar' ? 'عينة 2ml:' : '2ml sample:'}</span>
-            <span className="text-white font-bold">{data.samplePriceEgp} EGP</span>
+            <span>{language === 'ar' ? 'السعر:' : 'Price:'}</span>
+            <span className="font-bold text-[#D4AF37]">
+              {data.priceEgp !== null
+                ? `${data.priceEgp.toLocaleString()} EGP`
+                : language === 'ar'
+                ? 'غير متوفر'
+                : 'Unavailable'}
+            </span>
           </div>
 
           <p className="text-[10px] text-center text-[#D4AF37]/80 mt-2 font-arabic italic">
-            {language === 'ar' ? 'اضغطي للتفاصيل والطلب السريع' : 'Click bar to inspect details'}
+            {language === 'ar' ? 'اضغطي للمعاينة الكاملة' : 'Click bar to inspect details'}
           </p>
         </div>
       );
@@ -169,41 +171,30 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
 
   return (
     <section
-      className={`rounded-3xl border p-5 sm:p-6 transition-all duration-300 relative overflow-hidden ${
+      className={`rounded-2xl border p-5 sm:p-6 transition-colors duration-300 relative overflow-hidden ${
         isDark
-          ? 'bg-gradient-to-b from-[#131d38] via-[#0e172d] to-[#0A1128] border-[#D4AF37]/30 shadow-2xl shadow-black/40'
-          : 'bg-gradient-to-b from-white via-[#FAF9F5] to-[#F5F4EC] border-[#E5E5DF] shadow-[0_8px_30px_rgba(10,17,40,0.05)]'
+          ? 'bg-[#0E162E] border-slate-800'
+          : 'bg-white border-[#E5E5DF]'
       }`}
     >
-      {/* Decorative ambient glow */}
-      <div className="absolute top-0 right-0 w-80 h-80 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
-      <div className="absolute bottom-0 left-0 w-64 h-64 bg-amber-500/5 rounded-full blur-3xl pointer-events-none -ml-20 -mb-20" />
-
       {/* Top Header Bar */}
-      <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+      <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
         <div>
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-amber-500/20 to-[#D4AF37]/20 border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold uppercase tracking-wider">
-              <Flame className="w-3.5 h-3.5 fill-[#D4AF37] text-[#D4AF37] animate-bounce" />
-              <span>{language === 'ar' ? 'رائج الآن في مصر' : 'Trending Now'}</span>
-            </span>
-            <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full flex items-center gap-1">
-              <TrendingUp className="w-3 h-3" />
-              <span>+34% {language === 'ar' ? 'نشاط أسبوعي' : 'this week'}</span>
-            </span>
-          </div>
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#D4AF37] block mb-1">
+            {language === 'ar' ? 'أبرز مستحضرات الكتالوج' : 'Top Catalog Highlights'}
+          </span>
 
           <h3
-            className={`text-xl sm:text-2xl font-bold font-serif-brand flex items-center gap-2 ${
+            className={`text-xl sm:text-2xl font-bold font-serif-brand ${
               isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
             }`}
           >
-            <span>{language === 'ar' ? 'الأكثر حفظاً في قوائم أمنيات المجتمع' : 'Most Wishlisted by Beauty Lovers'}</span>
+            {language === 'ar' ? 'الأكثر مراجعة وتقييماً في ذوق' : 'Most Reviewed & Rated'}
           </h3>
-          <p className="text-xs text-slate-400 font-arabic">
+          <p className={`text-xs font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
             {language === 'ar'
-              ? 'تحليل بياني مباشر لأكثر المنتجات طلباً وحفظاً في قوائم الأمنيات عبر مكتبات أعضاء ذوق'
-              : 'Interactive Recharts visualization of real-time wishlist saves and community discovery trends'}
+              ? 'ترتيب مبني على التقييمات والمراجعات المسجلة وتفاعلات مكتبتكِ'
+              : 'Sorted by catalog review counts, verified ratings, and your saved items'}
           </p>
         </div>
 
@@ -229,7 +220,9 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                     ? isDark
                       ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-md'
                       : 'bg-[#D4AF37] text-slate-950 font-bold shadow-sm'
-                    : 'text-slate-400 hover:text-white'
+                    : isDark
+                      ? 'text-slate-400 hover:text-white'
+                      : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 {language === 'ar' ? cat.labelAr : cat.labelEn}
@@ -279,9 +272,9 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
             }`}
           >
             <div className="flex items-center justify-between mb-3 text-xs">
-              <span className="font-semibold text-slate-400 flex items-center gap-1.5">
+              <span className={`font-semibold flex items-center gap-1.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                 <Bookmark className="w-3.5 h-3.5 text-[#D4AF37]" />
-                {language === 'ar' ? 'إجمالي حفظ المنتجات في قوائم الرغبات (Wishlists)' : 'Total Community Wishlist Saves'}
+                {language === 'ar' ? 'عدد المراجعات والتفاعل المسجل في الكتالوج' : 'Catalog Review & Library Engagement'}
               </span>
               <span className="text-[11px] text-[#D4AF37] font-mono font-bold">
                 {language === 'ar' ? 'اضغطي على أي عمود للمعاينة' : 'Interactive • Click Bar'}
@@ -334,7 +327,7 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                   <Tooltip content={<CustomTooltip />} cursor={{ fill: isDark ? 'rgba(212, 175, 55, 0.08)' : 'rgba(212, 175, 55, 0.12)' }} />
 
                   <Bar
-                    dataKey="wishlistCount"
+                    dataKey="engagementScore"
                     radius={[0, 8, 8, 0]}
                     animationDuration={900}
                     onMouseEnter={(data: any) => setHoveredProductId(data?.id ?? null)}
@@ -362,12 +355,12 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
         {activeView === 'split' && (
           <div className="lg:col-span-5 flex flex-col gap-3">
             <div className="flex items-center justify-between text-xs px-1">
-              <span className="font-bold text-slate-300 flex items-center gap-1.5">
+              <span className={`font-bold flex items-center gap-1.5 ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
                 <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
-                {language === 'ar' ? 'المراتب الثلاث الأولى اليوم' : "Today's Top 3 Podium"}
+                {language === 'ar' ? 'الأعلى تقييماً في الكتالوج' : 'Top Catalog Highlights'}
               </span>
-              <span className="text-[10px] text-slate-400">
-                {language === 'ar' ? 'عينات 2ml متوفرة فوراً' : '2ml sample sizes in stock'}
+              <span className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                {language === 'ar' ? 'مرتبط ببيانات الكتالوج الفعلية' : 'Sorted by verified reviews'}
               </span>
             </div>
 
@@ -416,17 +409,19 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                         <h4 className="text-xs font-bold truncate line-clamp-1 group-hover:text-[#D4AF37] transition-colors">
                           {language === 'ar' && item.nameAr ? item.nameAr : item.name}
                         </h4>
-                        <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
-                          <span className="font-mono text-[#D4AF37] font-bold">
-                            {item.wishlistCount.toLocaleString()} {language === 'ar' ? 'حفظ' : 'saves'}
+                        <div className={`flex items-center gap-2 text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                          <span className="font-mono text-[#D4AF37] font-bold tabular-nums">
+                            {item.reviewsCount.toLocaleString()} {language === 'ar' ? 'مراجعة' : 'reviews'}
                           </span>
                           <span>•</span>
-                          <span className="text-emerald-400">{item.growthRate}</span>
+                          <span className={item.rating !== null ? 'text-amber-500 font-semibold' : ''}>
+                            {item.rating !== null ? `★ ${item.rating.toFixed(1)}` : (language === 'ar' ? 'بدون تقييم' : 'Unrated')}
+                          </span>
                         </div>
                       </div>
                     </div>
 
-                    {/* Actions: Wishlist + Try Sample */}
+                    {/* Actions: Wishlist & Details */}
                     <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                       {onToggleWishlist && (
                         <button
@@ -438,7 +433,7 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                               ? 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
                               : 'bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900'
                           }`}
-                          title="Save to Wishlist"
+                          title={language === 'ar' ? 'حفظ في قائمة الرغبات' : 'Save to Wishlist'}
                         >
                           <Bookmark
                             className={`w-3.5 h-3.5 ${
@@ -448,22 +443,17 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                         </button>
                       )}
 
-                      {onOrderSample ? (
-                        <button
-                          onClick={() => onOrderSample(item.product)}
-                          className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-[11px] shadow-sm hover:brightness-105 transition-all cursor-pointer flex items-center gap-1"
-                          title="Try 2ml Sample"
-                        >
-                          <span>{item.samplePriceEgp} ج.م</span>
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => onOpenProductDetail(item.product)}
-                          className="p-2 rounded-xl bg-[#D4AF37]/20 text-[#D4AF37] hover:bg-[#D4AF37]/30 transition-colors"
-                        >
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <button
+                        onClick={() => onOpenProductDetail(item.product)}
+                        className={`p-2 rounded-xl border transition-colors cursor-pointer ${
+                          isDark
+                            ? 'bg-[#D4AF37]/15 border-[#D4AF37]/35 text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950'
+                            : 'bg-[#FAF9F5] border-[#D4AF37]/50 text-[#8C6D1F] hover:bg-[#D4AF37] hover:text-slate-950'
+                        }`}
+                        title={language === 'ar' ? 'عرض التفاصيل' : 'View Details'}
+                      >
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
                 );

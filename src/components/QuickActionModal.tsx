@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { X, Bookmark, ThumbsUp, Heart, CheckCircle2, Sparkles, RotateCcw } from 'lucide-react';
+import { X, Bookmark, ThumbsUp, Heart, CheckCircle2, Sparkles, RotateCcw, PackageCheck } from 'lucide-react';
 import { Product, ProductStatus, RankTier } from '../types';
 
 interface QuickActionModalProps {
   product: Product | null;
   currentStatus: ProductStatus;
+  isOwned?: boolean;
   isOpen: boolean;
   onClose: () => void;
   onSelectStatus: (productId: string, status: ProductStatus) => void;
+  onToggleOwned?: (productId: string) => void;
   onOpenAddToShelf?: (product: Product) => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
@@ -18,9 +20,11 @@ type MenuState = 'initial' | 'tiers' | 'confirmation';
 export const QuickActionModal: React.FC<QuickActionModalProps> = ({
   product,
   currentStatus,
+  isOwned = false,
   isOpen,
   onClose,
   onSelectStatus,
+  onToggleOwned,
   onOpenAddToShelf,
   language,
   theme,
@@ -88,8 +92,10 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
                 <h4 className="text-sm font-semibold truncate font-arabic">
                   {language === 'ar' && product.nameAr ? product.nameAr : product.name}
                 </h4>
-                <p className="text-xs text-[#D4AF37] font-mono tabular-nums font-bold">
-                  {product.sampleSize} | {product.samplePriceEgp} EGP
+                <p className={`text-xs font-mono tabular-nums font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                  {typeof product.priceEgp === 'number' && product.priceEgp > 0
+                    ? `${product.size ? `${product.size} · ` : ''}${product.priceEgp} EGP`
+                    : product.size || (language === 'ar' ? 'السعر غير متوفر' : 'Price unavailable')}
                 </p>
               </div>
             </div>
@@ -127,6 +133,31 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
               <ThumbsUp className="w-4 h-4 text-[#D4AF37]" />
               <span>{language === 'ar' ? 'جربته' : 'Tried It (Rank It)'}</span>
             </button>
+
+            {onToggleOwned && (
+              <button
+                type="button"
+                onClick={() => onToggleOwned(product.id)}
+                className={`w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border font-semibold text-xs transition-all cursor-pointer font-arabic ${
+                  isOwned
+                    ? 'bg-emerald-500/15 border-emerald-500 text-emerald-500'
+                    : isDark
+                    ? 'bg-[#10192d] border-slate-700 text-slate-300 hover:border-emerald-500/50'
+                    : 'bg-[#FAF9F5] border-[#E5E5DF] text-slate-700 hover:border-emerald-600'
+                }`}
+              >
+                <PackageCheck className="w-4 h-4" />
+                <span>
+                  {isOwned
+                    ? language === 'ar'
+                      ? 'لديّ بالفعل في الحمام ✓'
+                      : 'Already Owned ✓'
+                    : language === 'ar'
+                    ? 'أملك هذا المنتج بالفعل'
+                    : 'Mark as Already Owned'}
+                </span>
+              </button>
+            )}
 
             {currentStatus !== 'unranked' && (
               <button

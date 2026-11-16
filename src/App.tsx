@@ -13,8 +13,6 @@ import { RankBoard } from './components/RankBoard';
 import { LibraryView } from './components/LibraryView';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { LibrarySourcesModal } from './components/LibrarySourcesModal';
-import { EcoPointsModal } from './components/EcoPointsModal';
-import { OrderSampleModal } from './components/OrderSampleModal';
 import { ScentSkinDNAProfileModal } from './components/ScentSkinDNAProfileModal';
 import { SocialNotificationsModal } from './components/SocialNotificationsModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -31,12 +29,40 @@ import { AdminDashboard } from './admin/AdminDashboard';
 import { AdminLogin } from './admin/AdminLogin';
 import { zawqStore, CustomShelf } from './services/store';
 import { Toast } from './components/Toast';
-import { fetchProductsFromFirestore, subscribeToProductsFromFirestore, testFirestoreConnection } from './services/firebase';
+import { fetchProductsFromFirestore, subscribeToProductsFromFirestore } from './services/firebase';
 import { publishSharedLibrary, updateLibraryPrivacy } from './services/sharedLibraryService';
 import { CommunityFeed } from './components/CommunityFeed';
 import { CompareModal } from './components/CompareModal';
 import { CompareFloatingBar } from './components/CompareFloatingBar';
 import { TrendingNowSection } from './components/TrendingNowSection';
+import { TasteDNAOnboardingModal } from './components/TasteDNAOnboardingModal';
+import {
+  TasteDNAProfile,
+  loadTasteDNA,
+  saveTasteDNA,
+  resetTasteDNA,
+  recordInteractionSignal,
+  computeTasteMatch,
+  getDailyDiscoveryPicks,
+  loadDismissedDailyIds,
+  dismissDailyPick,
+} from './services/tasteDnaService';
+import {
+  LibraryMetadataMap,
+  loadAllLibraryMeta,
+  getOwnedProductIds,
+  toggleAlreadyOwned,
+  setPersonalNote,
+  addExperienceLog,
+  deleteExperienceLog,
+} from './services/libraryMetadataService';
+import { BeautyEducationModal } from './components/BeautyEducationModal';
+import {
+  trackEvent,
+  saveLastViewedProductId,
+  loadLastViewedProductId,
+} from './services/analyticsService';
+import { Bookmark, Check, Compass } from 'lucide-react';
 
 // Helper to parse shared library username from pathname (e.g. /library/dina, /@dina/library, ?library=dina)
 const parseSharedLibraryUsername = (path: string): string | null => {
@@ -193,7 +219,6 @@ export default function App() {
     }
   }, [userRanks]);
 
-  const [isFirestoreConnected, setIsFirestoreConnected] = useState(false);
   const [isSyncingFromFirestore, setIsSyncingFromFirestore] = useState(true);
 
   // Compare Feature States & Handlers
@@ -206,29 +231,36 @@ export default function App() {
       if (prev.includes(product.id)) {
         return prev.filter((id) => id !== product.id);
       }
-      if (prev.length >= 2) {
+      if (prev.length >= 3) {
         setToast({
-          message: language === 'ar' ? 'تم تحديث منتجات المقارنة (٢/٢)' : 'Comparison updated (2/2)',
-          submessage: `${product.name} replaced previous item`,
+          message: language === 'ar' ? 'تم تحديث منتجات المقارنة (3/3)' : 'Comparison updated (3/3)',
+          submessage: `${product.name} replaced the 3rd item`,
         });
-        return [prev[0], product.id];
+        return [prev[0], prev[1], product.id];
       }
       const next = [...prev, product.id];
-      if (next.length === 2) {
+      if (next.length >= 2) {
         confetti({
-          particleCount: 30,
-          spread: 50,
+          particleCount: 25,
+          spread: 45,
           origin: { y: 0.8 },
           colors: ['#D4AF37', '#FFFFFF'],
         });
         setToast({
-          message: language === 'ar' ? 'جاهزة للمقارنة! (٢/٢)' : 'Ready to Compare! (2/2)',
-          submessage: language === 'ar' ? 'اضغطي على الشريط بالأسفل لعرض المقارنة' : 'Click the bottom bar to view side-by-side specs',
+          message: language === 'ar' ? `جاهزة للمقارنة (${next.length}/3)` : `Ready to Compare (${next.length}/3)`,
+          submessage:
+            next.length === 2
+              ? language === 'ar'
+                ? 'اضغطي للمقارنة أو أضيفي منتجاً ثالثاً'
+                : 'Open compare bar or add a 3rd product'
+              : language === 'ar'
+              ? 'اضغطي على الشريط لعرض المقارنة الكاملة'
+              : 'Click bottom bar for 3-way comparison',
         });
       } else {
         setToast({
-          message: language === 'ar' ? 'تمت إضافة منتج للمقارنة (١/٢)' : 'Added to Compare (1/2)',
-          submessage: language === 'ar' ? 'اختاري منتجاً ثانياً من المتجر أو المكتبة أو المجتمع' : 'Select a second product to view comparison',
+          message: language === 'ar' ? 'تمت إضافة منتج للمقارنة (1/3)' : 'Added to Compare (1/3)',
+          submessage: language === 'ar' ? 'اختاري منتجاً ثانياً أو ثالثاً للمقارنة' : 'Select 1–2 more items to compare',
         });
       }
       return next;
@@ -246,25 +278,19 @@ export default function App() {
   const selectedCompareProducts = products.filter((p) => compareProductIds.includes(p.id));
 
   useEffect(() => {
-    // 1. Connection check
-    testFirestoreConnection().then((connected) => {
-      setIsFirestoreConnected(connected);
-    });
-
-    // 2. Reactive store listener for local changes
+    // 1. Reactive store listener for local changes
     const unsubStore = zawqStore.subscribe(() => {
       setProducts(zawqStore.getProducts());
       setShelves(zawqStore.getShelves());
     });
 
-    // 3. Real-time Firestore 'products' listener
+    // 2. Real-time Firestore 'products' listener
     const unsubFirestore = subscribeToProductsFromFirestore(
       (firestoreProducts) => {
         setIsSyncingFromFirestore(false);
         if (firestoreProducts && firestoreProducts.length > 0) {
           zawqStore.syncProducts(firestoreProducts);
           setProducts(zawqStore.getProducts());
-          setIsFirestoreConnected(true);
         }
       },
       (error) => {
@@ -279,7 +305,7 @@ export default function App() {
     };
   }, []);
 
-  // User Profile & Eco Points
+  // User Profile
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
     try {
       const saved = localStorage.getItem('zawq_user_profile');
@@ -288,7 +314,7 @@ export default function App() {
     return {
       name: 'Sarah A.',
       username: 'sarah_a',
-      bio: 'Clean beauty enthusiast & skincare curator in Cairo. Testing 2ml discovery vials to find barrier holy-grails!',
+      bio: 'Clean beauty enthusiast & skincare curator in Cairo.',
       avatarUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=240&q=80',
       email: 'sarah.beauty@gmail.com',
       points: 120,
@@ -297,9 +323,7 @@ export default function App() {
       shareWishlist: true,
       shareShelves: true,
       joinedDate: 'October 2026',
-      redeemedVouchers: [
-        { code: 'ZAWQ-ECO10', discountEgp: 10, date: 'Oct 20, 2026' },
-      ],
+      redeemedVouchers: [],
     };
   });
 
@@ -337,7 +361,7 @@ export default function App() {
       publishSharedLibrary({
         username: activeUsername,
         displayName: userProfile.name,
-        bio: userProfile.bio || 'Clean beauty enthusiast. Testing 2ml discovery vials in Cairo.',
+        bio: userProfile.bio || 'Clean beauty enthusiast curating favorites in Cairo.',
         avatarUrl: userProfile.avatarUrl || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=240&q=80',
         isPublic: true,
         shareWishlist: userProfile.shareWishlist !== false,
@@ -354,14 +378,67 @@ export default function App() {
   const [quickActionProduct, setQuickActionProduct] = useState<Product | null>(null);
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [isSourcesModalOpen, setIsSourcesModalOpen] = useState(false);
-  const [isEcoPointsOpen, setIsEcoPointsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isScentDNAOpen, setIsScentDNAOpen] = useState(false);
-  const [sampleProductsToOrder, setSampleProductsToOrder] = useState<Product[]>([]);
-  const [isOrderSampleOpen, setIsOrderSampleOpen] = useState(false);
+
+  // Zawq Taste DNA & Discovery Paths
+  const [tasteDna, setTasteDna] = useState<TasteDNAProfile>(() => loadTasteDNA());
+  const [isTasteOnboardingOpen, setIsTasteOnboardingOpen] = useState(false);
+  const [isEducationOpen, setIsEducationOpen] = useState(false);
+  const [educationFocusProduct, setEducationFocusProduct] = useState<Product | null>(null);
+  const [dismissedDailyIds, setDismissedDailyIds] = useState<string[]>(() => loadDismissedDailyIds());
+  const [discoveryPath, setDiscoveryPath] = useState<
+    'all' | 'trending' | 'matches' | 'budget' | 'new' | 'similar' | 'compare'
+  >('all');
+
+  // Private Library Metadata (notes, experience logs, alreadyOwned)
+  const [libraryMeta, setLibraryMeta] = useState<LibraryMetadataMap>(() => loadAllLibraryMeta());
+  const ownedProductIds = React.useMemo(() => getOwnedProductIds(libraryMeta), [libraryMeta]);
+
+  // Social Notification Unread Count (synced live with SocialNotificationsModal)
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(3);
+  const [lastViewedProductId, setLastViewedProductId] = useState<string | null>(() =>
+    loadLastViewedProductId()
+  );
+
+  useEffect(() => {
+    trackEvent('session_visit');
+  }, []);
+
+  const handleToggleOwned = (productId: string) => {
+    const updated = toggleAlreadyOwned(productId);
+    setLibraryMeta(updated);
+    const prod = products.find((item) => item.id === productId);
+    if (prod && updated[productId]?.alreadyOwned) {
+      setTasteDna((prev) => recordInteractionSignal(prev, 'owned', prod));
+      trackEvent('owned_marked', prod.category);
+    }
+  };
+
+  const handleSaveNote = (productId: string, note: string) => {
+    setLibraryMeta(setPersonalNote(productId, note));
+    trackEvent('library_note_added');
+  };
+
+  const handleAddLog = (productId: string, text: string) => {
+    setLibraryMeta(addExperienceLog(productId, text));
+    trackEvent('library_note_added');
+  };
+
+  const handleDeleteLog = (productId: string, logId: string) => {
+    setLibraryMeta(deleteExperienceLog(productId, logId));
+  };
 
   // Toast
   const [toast, setToast] = useState<{ message: string; submessage?: string } | null>(null);
+
+  const handleOpenProductDetail = (p: Product) => {
+    setDetailProduct(p);
+    setLastViewedProductId(p.id);
+    saveLastViewedProductId(p.id);
+    trackEvent('discovery_view', p.category);
+    setTasteDna((prev) => recordInteractionSignal(prev, 'view', p));
+  };
 
   // Filter products for Home View
   const filteredProducts = products.filter((p) => {
@@ -381,23 +458,130 @@ export default function App() {
     if (filters.brand !== 'all' && p.brand !== filters.brand) {
       return false;
     }
-    if (filters.priceRange === 'under-200' && p.priceEgp >= 200) return false;
-    if (filters.priceRange === '200-500' && (p.priceEgp < 200 || p.priceEgp > 500)) return false;
-    if (filters.priceRange === '500-1000' && (p.priceEgp < 500 || p.priceEgp > 1000)) return false;
-    if (filters.priceRange === '1000-2000' && (p.priceEgp < 1000 || p.priceEgp > 2000)) return false;
+    const price = typeof p.priceEgp === 'number' ? p.priceEgp : null;
+    if (filters.priceRange !== 'all') {
+      if (price === null) return false;
+      if (filters.priceRange === 'under-200' && price >= 200) return false;
+      if (filters.priceRange === '200-500' && (price < 200 || price > 500)) return false;
+      if (filters.priceRange === '500-1000' && (price < 500 || price > 1000)) return false;
+      if (filters.priceRange === '1000-2000' && (price < 1000 || price > 2000)) return false;
+      if (filters.priceRange === 'above-2000' && price <= 2000) return false;
+    }
     return true;
   });
 
   // Top Picks Sorting
   const [topPicksSort, setTopPicksSort] = useState<'featured' | 'price-asc' | 'price-desc' | 'brand' | 'rating'>('featured');
 
-  const sortedTopPicks = [...filteredProducts].sort((a, b) => {
-    if (topPicksSort === 'price-asc') return a.priceEgp - b.priceEgp;
-    if (topPicksSort === 'price-desc') return b.priceEgp - a.priceEgp;
-    if (topPicksSort === 'brand') return a.brand.localeCompare(b.brand);
-    if (topPicksSort === 'rating') return b.rating - a.rating;
-    return 0;
-  });
+  const tasteMatchMap = React.useMemo(() => {
+    const map: Record<string, ReturnType<typeof computeTasteMatch>> = {};
+    for (const p of products) {
+      map[p.id] = computeTasteMatch(p, tasteDna, userRanks);
+    }
+    return map;
+  }, [products, tasteDna, userRanks]);
+
+  const likedBrandsAndCats = React.useMemo(() => {
+    const brands = new Set<string>();
+    const cats = new Set<string>();
+    for (const p of products) {
+      const s = userRanks[p.id];
+      if (s === 'favorite' || s === 'recommend') {
+        brands.add(p.brand);
+        cats.add(p.category);
+      }
+    }
+    return { brands, cats };
+  }, [products, userRanks]);
+
+  const discoveryTabs = React.useMemo(() => {
+    const budgetCeiling = tasteDna.budgetMaxEgp ?? 650;
+    const counts = {
+      all: filteredProducts.length,
+      trending: filteredProducts.filter((p) => (p.reviewsCount ?? 0) > 0 || (p.rating ?? 0) >= 4.4).length,
+      matches: filteredProducts.filter((p) => {
+        const m = tasteMatchMap[p.id];
+        return m?.hasPersonalization && m.score >= 62 && !m.hasAvoidedIngredient;
+      }).length,
+      budget: filteredProducts.filter(
+        (p) => typeof p.priceEgp === 'number' && p.priceEgp <= budgetCeiling
+      ).length,
+      new: filteredProducts.filter((p) => !userRanks[p.id] || userRanks[p.id] === 'unranked').length,
+      similar:
+        likedBrandsAndCats.brands.size > 0
+          ? filteredProducts.filter(
+              (p) =>
+                (!userRanks[p.id] || userRanks[p.id] === 'unranked') &&
+                (likedBrandsAndCats.brands.has(p.brand) || likedBrandsAndCats.cats.has(p.category))
+            ).length
+          : 0,
+      compare: filteredProducts.filter((p) => (p.ingredients?.length || 0) > 0 || (p.benefits?.length || 0) > 0).length,
+    };
+
+    const defs: {
+      id: typeof discoveryPath;
+      labelEn: string;
+      labelAr: string;
+      count: number;
+    }[] = [
+      { id: 'all', labelEn: 'All', labelAr: 'الكل', count: counts.all },
+      { id: 'matches', labelEn: 'Matches Your Taste', labelAr: 'يناسب ذوقكِ', count: counts.matches },
+      { id: 'trending', labelEn: 'Trending', labelAr: 'الأكثر مراجعة', count: counts.trending },
+      { id: 'budget', labelEn: 'Budget-Friendly', labelAr: 'مناسب للميزانية', count: counts.budget },
+      { id: 'new', labelEn: 'Unexplored', labelAr: 'لم تستكشفيه بعد', count: counts.new },
+      { id: 'similar', labelEn: 'Similar to Favorites', labelAr: 'مشابه لمفضلاتكِ', count: counts.similar },
+      { id: 'compare', labelEn: 'Worth Comparing', labelAr: 'جدير بالمقارنة', count: counts.compare },
+    ];
+
+    return defs.filter((t) => t.id === 'all' || t.count > 0);
+  }, [filteredProducts, tasteDna.budgetMaxEgp, tasteMatchMap, userRanks, likedBrandsAndCats]);
+
+  const discoveryFilteredProducts = React.useMemo(() => {
+    const budgetCeiling = tasteDna.budgetMaxEgp ?? 650;
+    const base = filteredProducts.filter((p) => {
+      if (discoveryPath === 'all') return true;
+      if (discoveryPath === 'trending') return (p.reviewsCount ?? 0) > 0 || (p.rating ?? 0) >= 4.4;
+      if (discoveryPath === 'matches') {
+        const m = tasteMatchMap[p.id];
+        return m?.hasPersonalization && m.score >= 62 && !m.hasAvoidedIngredient;
+      }
+      if (discoveryPath === 'budget') {
+        return typeof p.priceEgp === 'number' && p.priceEgp <= budgetCeiling;
+      }
+      if (discoveryPath === 'new') return !userRanks[p.id] || userRanks[p.id] === 'unranked';
+      if (discoveryPath === 'similar') {
+        return (
+          (!userRanks[p.id] || userRanks[p.id] === 'unranked') &&
+          (likedBrandsAndCats.brands.has(p.brand) || likedBrandsAndCats.cats.has(p.category))
+        );
+      }
+      if (discoveryPath === 'compare') {
+        return (p.ingredients?.length || 0) > 0 || (p.benefits?.length || 0) > 0;
+      }
+      return true;
+    });
+
+    return [...base].sort((a, b) => {
+      if (topPicksSort === 'price-asc') return (a.priceEgp ?? Number.MAX_SAFE_INTEGER) - (b.priceEgp ?? Number.MAX_SAFE_INTEGER);
+      if (topPicksSort === 'price-desc') return (b.priceEgp ?? -1) - (a.priceEgp ?? -1);
+      if (topPicksSort === 'brand') return a.brand.localeCompare(b.brand);
+      if (topPicksSort === 'rating') return (b.rating ?? -1) - (a.rating ?? -1);
+      if (discoveryPath === 'matches') {
+        return (tasteMatchMap[b.id]?.score ?? 50) - (tasteMatchMap[a.id]?.score ?? 50);
+      }
+      if (discoveryPath === 'trending') {
+        return (b.reviewsCount ?? 0) - (a.reviewsCount ?? 0);
+      }
+      return 0;
+    });
+  }, [filteredProducts, discoveryPath, topPicksSort, tasteDna.budgetMaxEgp, tasteMatchMap, userRanks, likedBrandsAndCats]);
+
+  const dailyDiscoveries = React.useMemo(
+    () => getDailyDiscoveryPicks(products, tasteDna, userRanks, dismissedDailyIds),
+    [products, tasteDna, userRanks, dismissedDailyIds]
+  );
+
+  const sortedTopPicks = discoveryFilteredProducts;
 
   const handleRefreshProducts = async (): Promise<Product[]> => {
     try {
@@ -428,47 +612,14 @@ export default function App() {
     if (status === 'unranked') statusLabel = 'Reset to unranked';
 
     const p = products.find((item) => item.id === productId);
+    if (p && (status === 'favorite' || status === 'recommend' || status === 'maybe' || status === 'skip' || status === 'wishlist')) {
+      setTasteDna((prev) => recordInteractionSignal(prev, status, p));
+      trackEvent('product_saved', p.category);
+    }
     setToast({
       message: language === 'ar' ? 'تمت الإضافة بنجاح ✨' : `${statusLabel}! ✨`,
       submessage: p ? p.name : 'Your choice has been saved.',
     });
-  };
-
-  const handleRedeemPoints = (cost: number, discount: number) => {
-    if (cost < 0) {
-      setUserProfile((prev) => ({
-        ...prev,
-        points: prev.points + Math.abs(cost),
-      }));
-      setToast({
-        message: language === 'ar' ? 'تمت إضافة 150 نقطة بيئية! 🌿' : '+150 Eco Points Claimed! 🌿',
-        submessage: 'Can Bank smart bottle deposit verified.',
-      });
-    } else {
-      const newVoucherCode = `ZAWQ-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
-      setUserProfile((prev) => ({
-        ...prev,
-        points: prev.points - cost,
-        redeemedVouchers: [
-          { code: newVoucherCode, discountEgp: discount, date: 'Just now' },
-          ...prev.redeemedVouchers,
-        ],
-      }));
-      setToast({
-        message: language === 'ar' ? 'تم إنشاء كود الخصم بنجاح! 🎟️' : `Voucher ${newVoucherCode} Created! 🎟️`,
-        submessage: `${discount} EGP discount code is ready to apply at checkout.`,
-      });
-    }
-  };
-
-  const handleOrderSingleSample = (product: Product) => {
-    setSampleProductsToOrder([product]);
-    setIsOrderSampleOpen(true);
-  };
-
-  const handleOrderSampleBox = (boxProducts: Product[]) => {
-    setSampleProductsToOrder(boxProducts);
-    setIsOrderSampleOpen(true);
   };
 
   const handleTriggerShare = (explicitContainerId?: string, title?: string) => {
@@ -552,13 +703,11 @@ export default function App() {
         onSearchChange={setSearchQuery}
         isFilterOpen={isFilterOpen}
         onToggleFilter={() => setIsFilterOpen(!isFilterOpen)}
-        userPoints={userProfile.points}
-        onOpenEcoPoints={() => setIsEcoPointsOpen(true)}
         language={language}
         onToggleLanguage={() => setLanguage(language === 'en' ? 'ar' : 'en')}
         theme={theme}
         onToggleTheme={toggleTheme}
-        notificationsCount={3}
+        notificationsCount={unreadNotificationsCount}
         onOpenNotifications={() => setIsNotificationsOpen(true)}
         onOpenProfile={() => setCurrentTab('profile')}
         onOpenAIAgent={() => setCurrentTab('ai-agent')}
@@ -588,6 +737,7 @@ export default function App() {
         isOpen={isNotificationsOpen}
         onClose={() => setIsNotificationsOpen(false)}
         onNavigateToCommunity={() => setCurrentTab('community')}
+        onUnreadCountChange={setUnreadNotificationsCount}
         language={language}
         theme={theme}
       />
@@ -599,7 +749,6 @@ export default function App() {
             username={sharedLibraryUsername}
             allProducts={products}
             onOpenProductDetail={(p) => setDetailProduct(p)}
-            onOrderSample={handleOrderSingleSample}
             onNavigateHome={handleClosePublicLibrary}
             onNavigateToMyLibrary={() => {
               handleClosePublicLibrary();
@@ -644,12 +793,12 @@ export default function App() {
                         isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
                       }`}
                     >
-                      {language === 'ar' ? 'مستشارة العناية الذكية (AI Concierge)' : 'AI Routine Advisor • Concierge'}
+                      {language === 'ar' ? 'خبيرة زوق | Zawq Beauty Advisor' : 'Zawq Beauty Advisor | خبيرة زوق'}
                     </h4>
-                    <p className={`text-xs font-arabic leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    <p className={`text-xs font-arabic leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                       {language === 'ar'
-                        ? 'استشيري الخبيرة لتحليل روتينك واقتراح عينات مخصصة لحاجز بشرتك'
-                        : 'Interactive routine builder with clinical ingredient compatibility'}
+                        ? 'مساعدتك الذكية لفهم احتياجات بشرتك وشعرك واختيار العناية المناسبة.'
+                        : 'Your smart assistant for understanding your skin & hair needs and choosing the right care.'}
                     </p>
                   </div>
                 </div>
@@ -690,16 +839,225 @@ export default function App() {
               </div>
             </div>
 
+            {/* Compact Personal Journey & Real Activity Summary */}
+            {(() => {
+              const rankedCount = Object.values(userRanks).filter(
+                (s) => s === 'favorite' || s === 'recommend' || s === 'maybe' || s === 'skip'
+              ).length;
+              const wishlistCount = Object.values(userRanks).filter((s) => s === 'wishlist').length;
+              const lastProduct = lastViewedProductId
+                ? products.find((p) => p.id === lastViewedProductId)
+                : undefined;
+
+              if (rankedCount === 0 && wishlistCount === 0 && ownedProductIds.length === 0 && !lastProduct) {
+                return null;
+              }
+
+              return (
+                <div
+                  className={`p-3.5 sm:p-4 rounded-2xl border flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+                    isDark
+                      ? 'bg-[#0F172A]/85 border-slate-800 text-[#F5F5F0]'
+                      : 'bg-white border-[#E5E5DF] text-[#0A1128] shadow-xs'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-3 text-xs font-arabic">
+                    <span className="font-bold text-[#8C6D1F] dark:text-[#D4AF37]">
+                      {language === 'ar' ? 'استكملي رحلتكِ في ذوق:' : 'Continue Your Journey:'}
+                    </span>
+                    <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>
+                      <strong className="tabular-nums">{rankedCount}</strong>{' '}
+                      {language === 'ar' ? 'تقييمات' : 'ranked'}
+                    </span>
+                    <span className={isDark ? 'text-slate-600' : 'text-slate-300'}>·</span>
+                    <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>
+                      <strong className="tabular-nums">{wishlistCount}</strong>{' '}
+                      {language === 'ar' ? 'للتجربة' : 'want to try'}
+                    </span>
+                    <span className={isDark ? 'text-slate-600' : 'text-slate-300'}>·</span>
+                    <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>
+                      <strong className="tabular-nums">{ownedProductIds.length}</strong>{' '}
+                      {language === 'ar' ? 'مملوك لديكِ' : 'owned'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {lastProduct && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenProductDetail(lastProduct)}
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors truncate max-w-[230px] ${
+                          isDark
+                            ? 'bg-[#1C2541] border-[#D4AF37]/40 text-[#F5F5F0] hover:border-[#D4AF37]'
+                            : 'bg-[#FAF9F5] border-[#D4AF37]/50 text-[#0A1128] hover:border-[#D4AF37]'
+                        }`}
+                      >
+                        {language === 'ar'
+                          ? `استئناف: ${lastProduct.nameAr || lastProduct.name}`
+                          : `Resume: ${lastProduct.name}`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setCurrentTab('library')}
+                      className="px-3 py-1.5 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-xs cursor-pointer font-arabic hover:brightness-105"
+                    >
+                      {language === 'ar' ? 'مكتبتي' : 'Open Library'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Optional Non-Blocking Taste DNA Prompt */}
+            {!tasteDna.onboardingCompleted && !tasteDna.onboardingDismissed && (
+              <div
+                className={`p-4 sm:p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  isDark
+                    ? 'bg-[#121C36] border-[#D4AF37]/40 text-[#F5F5F0]'
+                    : 'bg-white border-[#D4AF37]/45 text-[#0A1128] shadow-xs'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0">
+                    <Dna className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold font-arabic">
+                      {language === 'ar'
+                        ? 'حددي بصمة ذوقكِ للحصول على ترشيحات أدق'
+                        : 'Personalize Your Zawq Taste DNA (Optional)'}
+                    </h4>
+                    <p className={`text-xs font-arabic mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                      {language === 'ar'
+                        ? 'رحلة هادئة من 5 خطوات اختيارية لتحديد اهتماماتكِ، المكونات التي تتجنبينها، وميزانيتكِ — مع شرح شفاف لسبب كل ترشيح.'
+                        : 'A calm, optional 5-step profile for your skin, scent, texture, and budget — with transparent reasons behind every match.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsTasteOnboardingOpen(true)}
+                    className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs cursor-pointer shadow-sm hover:brightness-105"
+                  >
+                    {language === 'ar' ? 'ابدئي التخصيص' : 'Customize'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTasteDna((prev) => saveTasteDNA({ ...prev, onboardingDismissed: true }))}
+                    className={`px-3 py-2 rounded-xl text-xs font-medium cursor-pointer ${
+                      isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {language === 'ar' ? 'لاحقاً' : 'Not now'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Compact Daily Beauty Discovery Card */}
+            {dailyDiscoveries.length > 0 && (
+              <section
+                className={`p-4 sm:p-5 rounded-3xl border ${
+                  isDark
+                    ? 'bg-[#0F1830] border-slate-800/90 text-[#F5F5F0]'
+                    : 'bg-white border-[#E5E5DF] text-[#0A1128] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-3.5">
+                  <div className="flex items-center gap-2">
+                    <Compass className="w-4 h-4 text-[#D4AF37]" />
+                    <h3 className="text-sm sm:text-base font-bold font-arabic">
+                      {language === 'ar' ? 'اكتشاف اليوم المناسب لذوقكِ' : 'Daily Beauty Discovery'}
+                    </h3>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {dailyDiscoveries.map(({ product, match }) => {
+                    const isSaved = userRanks[product.id] === 'wishlist';
+                    const reasonText =
+                      language === 'ar'
+                        ? match.reasonsAr[0] || `${product.category} من ${product.brand}`
+                        : match.reasonsEn[0] || `${product.category} by ${product.brand}`;
+                    return (
+                      <div
+                        key={product.id}
+                        onClick={() => handleOpenProductDetail(product)}
+                        className={`p-3 rounded-2xl border flex items-center gap-3 cursor-pointer transition-all ${
+                          isDark
+                            ? 'bg-[#0A1128]/70 border-slate-800 hover:border-[#D4AF37]/50'
+                            : 'bg-[#FAF9F5] border-[#E5E5DF] hover:border-[#D4AF37]'
+                        }`}
+                      >
+                        <img
+                          src={product.imageUrl}
+                          alt={product.name}
+                          className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-700/30"
+                          referrerPolicy="no-referrer"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <span className="text-[10px] font-bold uppercase text-[#D4AF37] block truncate">
+                            {product.brand}
+                            {match.hasPersonalization ? ` · ${match.score}%` : ''}
+                          </span>
+                          <p className="text-xs font-bold truncate font-arabic">
+                            {language === 'ar' && product.nameAr ? product.nameAr : product.name}
+                          </p>
+                          <p className={`text-[11px] truncate font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                            {reasonText}
+                          </p>
+                        </div>
+                        <div className="flex flex-col gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateRank(product.id, isSaved ? 'unranked' : 'wishlist')}
+                            aria-label="Save discovery"
+                            title={language === 'ar' ? 'حفظ' : 'Save'}
+                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                              isSaved
+                                ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37]'
+                                : isDark
+                                ? 'border-slate-700 text-slate-300 hover:border-[#D4AF37]'
+                                : 'border-slate-300 text-slate-700 hover:border-[#D4AF37]'
+                            }`}
+                          >
+                            {isSaved ? <Check className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDismissedDailyIds(dismissDailyPick(product.id));
+                              setTasteDna((prev) => recordInteractionSignal(prev, 'dismiss_daily', product));
+                            }}
+                            aria-label="Dismiss today"
+                            title={language === 'ar' ? 'إخفاء اليوم' : 'Dismiss'}
+                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                              isDark
+                                ? 'border-slate-800 text-slate-500 hover:text-slate-200'
+                                : 'border-slate-200 text-slate-500 hover:text-slate-900'
+                            }`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {/* Trending Now & Community Wishlist Visualizer Section (Recharts) */}
             <TrendingNowSection
               products={products}
               userRanks={userRanks}
-              onOpenProductDetail={(p) => setDetailProduct(p)}
+              onOpenProductDetail={handleOpenProductDetail}
               onToggleWishlist={(p) => {
                 const nextStatus = userRanks[p.id] === 'wishlist' ? 'unranked' : 'wishlist';
                 handleUpdateRank(p.id, nextStatus);
               }}
-              onOrderSample={(p) => handleOrderSingleSample(p)}
               language={language}
               theme={theme}
             />
@@ -713,8 +1071,13 @@ export default function App() {
             />
 
             {/* "Top Picks for You" Grid Section */}
-            <section id="top-picks-container" className="p-3 sm:p-5 rounded-3xl bg-[#080E21]/60 border border-slate-800/80">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-800/80">
+            <section
+              id="top-picks-container"
+              className={`p-3 sm:p-5 rounded-3xl border ${
+                isDark ? 'bg-[#080E21]/60 border-slate-800/80' : 'bg-white/80 border-[#E5E5DF]'
+              }`}
+            >
+              <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b ${isDark ? 'border-slate-800/80' : 'border-[#E5E5DF]'}`}>
                 <div>
                   <h3
                     className={`text-xl sm:text-2xl font-bold font-serif-brand flex flex-wrap items-center gap-2 ${
@@ -722,28 +1085,29 @@ export default function App() {
                     }`}
                   >
                     <span>{language === 'ar' ? 'مختارات مميزة لكِ' : 'Top Picks for You'}</span>
-                    <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/30 font-sans font-medium">
-                      {filteredProducts.length} {language === 'ar' ? 'مستحضر' : 'items'}
+                    <span className={`text-xs px-2.5 py-0.5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/30 font-sans font-medium ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                      {sortedTopPicks.length} {language === 'ar' ? 'مستحضر' : 'items'}
                     </span>
-                    {isFirestoreConnected && (
-                      <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-sans font-medium flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                        <span>{language === 'ar' ? 'محدث مباشرة' : 'Firestore Live'}</span>
-                      </span>
-                    )}
                   </h3>
-                  <p className="text-xs text-slate-400 mt-0.5 font-arabic">
+                  <p className={`text-xs mt-0.5 font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                     {language === 'ar'
-                      ? 'مستحضرات وعينات موثقة متوفرة للتجربة والطلب في مصر'
-                      : 'Verified discovery samples & full sizes available in Egypt'}
+                      ? 'مستحضرات الكتالوج الموثقة مرتبة حسب مسار الاكتشاف المختار'
+                      : 'Curated catalog products filtered by your active discovery path'}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                   {/* Top Picks Sorting Dropdown */}
-                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-700/80 bg-[#0F172A]/80 shadow-xs">
+                  <div
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl border shadow-xs ${
+                      isDark ? 'border-slate-700/80 bg-[#0F172A]/80' : 'border-[#E5E5DF] bg-white'
+                    }`}
+                  >
                     <ArrowUpDown className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    <label htmlFor="top-picks-sort-select" className="text-[11px] text-slate-400 font-medium font-arabic">
+                    <label
+                      htmlFor="top-picks-sort-select"
+                      className={`text-[11px] font-medium font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}
+                    >
                       {language === 'ar' ? 'الترتيب:' : 'Sort:'}
                     </label>
                     <select
@@ -754,19 +1118,19 @@ export default function App() {
                         isDark ? 'text-slate-200' : 'text-[#0A1128]'
                       }`}
                     >
-                      <option value="featured" className="bg-[#0B132B] text-white">
+                      <option value="featured" className={isDark ? 'bg-[#0B132B] text-white' : 'bg-white text-[#0A1128]'}>
                         {language === 'ar' ? 'المميزة (الافتراضي)' : 'Featured'}
                       </option>
-                      <option value="price-asc" className="bg-[#0B132B] text-white">
+                      <option value="price-asc" className={isDark ? 'bg-[#0B132B] text-white' : 'bg-white text-[#0A1128]'}>
                         {language === 'ar' ? 'السعر: من الأقل للأعلى' : 'Price: Low to High'}
                       </option>
-                      <option value="price-desc" className="bg-[#0B132B] text-white">
+                      <option value="price-desc" className={isDark ? 'bg-[#0B132B] text-white' : 'bg-white text-[#0A1128]'}>
                         {language === 'ar' ? 'السعر: من الأعلى للأقل' : 'Price: High to Low'}
                       </option>
-                      <option value="brand" className="bg-[#0B132B] text-white">
+                      <option value="brand" className={isDark ? 'bg-[#0B132B] text-white' : 'bg-white text-[#0A1128]'}>
                         {language === 'ar' ? 'الماركة: أ - ي' : 'Brand: A-Z'}
                       </option>
-                      <option value="rating" className="bg-[#0B132B] text-white">
+                      <option value="rating" className={isDark ? 'bg-[#0B132B] text-white' : 'bg-white text-[#0A1128]'}>
                         {language === 'ar' ? 'التقييم: الأعلى أولاً' : 'Rating: Highest first'}
                       </option>
                     </select>
@@ -779,7 +1143,9 @@ export default function App() {
                         language === 'ar' ? 'مختارات مميزة لكِ' : 'My Top Picks'
                       )
                     }
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#D4AF37]/40 text-xs font-semibold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950 transition-all cursor-pointer shadow-sm"
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#D4AF37]/40 text-xs font-semibold hover:bg-[#D4AF37] hover:text-slate-950 transition-all cursor-pointer shadow-sm ${
+                      isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                    }`}
                     title="Share Top Picks Section"
                   >
                     <Share2 className="w-3.5 h-3.5" />
@@ -794,6 +1160,30 @@ export default function App() {
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
+              </div>
+
+              {/* Discovery Path Filter Tabs */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-3 mb-3 no-scrollbar">
+                {discoveryTabs.map((tab) => {
+                  const active = discoveryPath === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setDiscoveryPath(tab.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-all cursor-pointer font-arabic ${
+                        active
+                          ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37] shadow-xs'
+                          : isDark
+                          ? 'bg-[#0F172A]/80 border-slate-800 text-slate-300 hover:border-[#D4AF37]/50'
+                          : 'bg-[#FAF9F5] border-[#E5E5DF] text-slate-700 hover:border-[#D4AF37]'
+                      }`}
+                    >
+                      {language === 'ar' ? tab.labelAr : tab.labelEn}{' '}
+                      <span className="opacity-70 text-[10px] tabular-nums">({tab.count})</span>
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Active Search & Filters Indicator Bar */}
@@ -895,10 +1285,10 @@ export default function App() {
                   <div className="w-12 h-12 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center text-[#D4AF37] mx-auto mb-3">
                     <Search className="w-6 h-6" />
                   </div>
-                  <h4 className="text-base font-bold font-arabic mb-1 text-slate-100">
+                  <h4 className={`text-base font-bold font-arabic mb-1 ${isDark ? 'text-slate-100' : 'text-[#0A1128]'}`}>
                     {language === 'ar' ? 'لم نجد مستحضرات مطابقة للبحث أو الفلاتر' : 'No products match your current filters'}
                   </h4>
-                  <p className="text-xs text-slate-400 font-arabic mb-4 max-w-sm mx-auto leading-relaxed">
+                  <p className={`text-xs font-arabic mb-4 max-w-sm mx-auto leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                     {language === 'ar'
                       ? 'جربي البحث باسم ماركة مثل "The Ordinary" أو "COSRX"، أو اضغطي الزر بالأسفل لإعادة ضبط الفلاتر.'
                       : 'Try searching for brands like The Ordinary or COSRX, or reset your filters to see all available discoveries.'}
@@ -923,26 +1313,39 @@ export default function App() {
               ) : (
                 /* Product Cards Grid */
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-                  {sortedTopPicks.map((product) => (
-                    <ProductCard
-                      key={product.id}
-                      product={product}
-                      status={userRanks[product.id] || 'unranked'}
-                      onOpenQuickAction={(p, e) => {
-                        e.stopPropagation();
-                        setQuickActionProduct(p);
-                      }}
-                      onCardClick={(p) => setDetailProduct(p)}
-                      onAddToShelf={(p, e) => {
-                        e.stopPropagation();
-                        setShelfProduct(p);
-                      }}
-                      isComparing={compareProductIds.includes(product.id)}
-                      onToggleCompare={handleToggleCompare}
-                      language={language}
-                      theme={theme}
-                    />
-                  ))}
+                  {sortedTopPicks.map((product) => {
+                    const tm = tasteMatchMap[product.id];
+                    const showReason =
+                      tm?.hasPersonalization && (discoveryPath === 'matches' || tm.reasonsEn.length > 0);
+                    return (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        status={userRanks[product.id] || 'unranked'}
+                        onOpenQuickAction={(p, e) => {
+                          e.stopPropagation();
+                          setQuickActionProduct(p);
+                        }}
+                        onCardClick={handleOpenProductDetail}
+                        onAddToShelf={(p, e) => {
+                          e.stopPropagation();
+                          setShelfProduct(p);
+                        }}
+                        isComparing={compareProductIds.includes(product.id)}
+                        onToggleCompare={handleToggleCompare}
+                        matchScore={showReason ? tm.score : undefined}
+                        matchReason={
+                          showReason
+                            ? language === 'ar'
+                              ? tm.reasonsAr[0]
+                              : tm.reasonsEn[0]
+                            : undefined
+                        }
+                        language={language}
+                        theme={theme}
+                      />
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -976,11 +1379,12 @@ export default function App() {
             products={products}
             userRanks={userRanks}
             shelves={shelves}
+            libraryMeta={libraryMeta}
             onOpenQuickAction={(p, e) => {
               e.stopPropagation();
               setQuickActionProduct(p);
             }}
-            onCardClick={(p) => setDetailProduct(p)}
+            onCardClick={(p) => handleOpenProductDetail(p)}
             onExploreTrends={() => setCurrentTab('home')}
             onStartRanking={() => setCurrentTab('rank')}
             onShareLibrary={() => setIsShareLibraryModalOpen(true)}
@@ -1021,16 +1425,17 @@ export default function App() {
           />
         )}
 
-        {/* TAB 6: PROFILE VIEW (Inspired by Zawq_Social_Community_App_profile_fa1501a5.png) */}
+        {/* TAB 6: PROFILE VIEW */}
         {currentTab === 'profile' && (
           <ProfileView
             userProfile={userProfile}
             products={products}
             userRanks={userRanks}
             shelves={shelves}
-            onOpenProductDetail={(p) => setDetailProduct(p)}
+            ownedProductIds={ownedProductIds}
+            onOpenTasteDNA={() => setIsScentDNAOpen(true)}
+            onOpenProductDetail={(p) => handleOpenProductDetail(p)}
             onNavigateToTab={(tab) => setCurrentTab(tab)}
-            onOpenEcoPoints={() => setIsEcoPointsOpen(true)}
             onOpenSavedBrand={(brand) => {
               setSelectedBrand(brand);
               setCurrentTab('brand');
@@ -1046,25 +1451,26 @@ export default function App() {
           />
         )}
 
-        {/* TAB 7: DEDICATED AI BEAUTY AGENT (Matching Zawq_AI_Beauty_Agent__6ab46eb0.png) */}
+        {/* TAB 7: DEDICATED AI BEAUTY ADVISOR */}
         {currentTab === 'ai-agent' && (
           <AIAgentScreen
             products={products}
             onBack={() => setCurrentTab('home')}
-            onOrderSampleBox={handleOrderSampleBox}
-            onAddEcoPoints={(pts) => {
-              setUserProfile((prev) => ({ ...prev, points: prev.points + pts }));
-              setToast({
-                message: language === 'ar' ? `+${pts} نقطة بيئية تم تأكيدها! 🌿` : `+${pts} Eco Points Claimed! 🌿`,
-                submessage: 'Smart bottle deposit verified.',
-              });
-            }}
-            userEcoPoints={userProfile.points}
             language={language}
             theme={theme}
             onUpdateRank={handleUpdateRank}
-            onOpenProductDetail={(p) => setDetailProduct(p)}
+            onOpenProductDetail={(p) => handleOpenProductDetail(p)}
             onNavigateToLibrary={() => setCurrentTab('library')}
+            tasteDna={tasteDna}
+            ownedProductIds={ownedProductIds}
+            onMarkProductOwned={(productId) => {
+              const updated = toggleAlreadyOwned(productId, true);
+              setLibraryMeta(updated);
+              const prod = products.find((item) => item.id === productId);
+              if (prod) {
+                setTasteDna((prev) => recordInteractionSignal(prev, 'owned', prod));
+              }
+            }}
           />
         )}
 
@@ -1073,6 +1479,11 @@ export default function App() {
           <CommunityFeed
             products={products}
             userRanks={userRanks}
+            tasteDna={tasteDna}
+            onOpenEducation={() => {
+              setEducationFocusProduct(null);
+              setIsEducationOpen(true);
+            }}
             onToggleWishlist={(pId) => {
               const current = userRanks[pId];
               const newStatus = current === 'wishlist' ? 'unranked' : 'wishlist';
@@ -1095,7 +1506,6 @@ export default function App() {
               });
             }}
             onOpenProductDetail={(p) => setDetailProduct(p)}
-            onOrderSample={handleOrderSingleSample}
             onToggleCompare={handleToggleCompare}
             comparingProductIds={compareProductIds}
             language={language}
@@ -1111,8 +1521,10 @@ export default function App() {
         isOpen={Boolean(quickActionProduct)}
         product={quickActionProduct}
         currentStatus={quickActionProduct ? userRanks[quickActionProduct.id] || 'unranked' : 'unranked'}
+        isOwned={quickActionProduct ? ownedProductIds.includes(quickActionProduct.id) : false}
         onClose={() => setQuickActionProduct(null)}
         onSelectStatus={handleUpdateRank}
+        onToggleOwned={handleToggleOwned}
         onOpenAddToShelf={(p) => setShelfProduct(p)}
         language={language}
         theme={theme}
@@ -1135,14 +1547,37 @@ export default function App() {
         product={detailProduct}
         status={detailProduct ? userRanks[detailProduct.id] || 'unranked' : 'unranked'}
         onClose={() => setDetailProduct(null)}
-        onOrderSample={handleOrderSingleSample}
         onToggleWishlist={(pId) => {
           const newStatus = userRanks[pId] === 'wishlist' ? 'unranked' : 'wishlist';
           handleUpdateRank(pId, newStatus);
         }}
         onUpdateRank={handleUpdateRank}
         allProducts={products}
-        onSelectProduct={(p) => setDetailProduct(p)}
+        onSelectProduct={handleOpenProductDetail}
+        tasteDna={tasteDna}
+        ownedProductIds={ownedProductIds}
+        productMeta={detailProduct ? libraryMeta[detailProduct.id] : undefined}
+        onToggleOwned={handleToggleOwned}
+        onSaveNote={handleSaveNote}
+        onAddLog={handleAddLog}
+        onDeleteLog={handleDeleteLog}
+        onOpenEducation={(p) => {
+          setEducationFocusProduct(p);
+          setIsEducationOpen(true);
+          trackEvent('education_viewed', p.category);
+        }}
+        language={language}
+        theme={theme}
+      />
+
+      {/* BEAUTY SCIENCE EDUCATION MODAL */}
+      <BeautyEducationModal
+        isOpen={isEducationOpen}
+        onClose={() => setIsEducationOpen(false)}
+        allProducts={products}
+        onSelectProduct={handleOpenProductDetail}
+        focusProduct={educationFocusProduct}
+        initialTopic={educationFocusProduct?.category === 'Fragrance' ? 'fragrance' : 'ingredients'}
         language={language}
         theme={theme}
       />
@@ -1168,33 +1603,91 @@ export default function App() {
         theme={theme}
       />
 
-      {/* ECO POINTS & PROFILE MODAL */}
-      <EcoPointsModal
-        isOpen={isEcoPointsOpen}
-        onClose={() => setIsEcoPointsOpen(false)}
-        userProfile={userProfile}
-        onRedeemPoints={handleRedeemPoints}
-        language={language}
-        theme={theme}
-      />
-
-
-      {/* ORDER SAMPLE MODAL */}
-      <OrderSampleModal
-        isOpen={isOrderSampleOpen}
-        onClose={() => setIsOrderSampleOpen(false)}
-        productsToSample={sampleProductsToOrder}
-        userProfile={userProfile}
-        language={language}
-        theme={theme}
-      />
-
-      {/* SCENT & SKIN DNA PROFILE MODAL */}
+      {/* SCENT & SKIN DNA PROFILE MODAL (Unified 5-Screen Journey) */}
       <ScentSkinDNAProfileModal
         isOpen={isScentDNAOpen}
         onClose={() => setIsScentDNAOpen(false)}
         products={products}
         userRanks={userRanks}
+        tasteDna={tasteDna}
+        onEditTasteDNA={() => setIsTasteOnboardingOpen(true)}
+        onAutoSaveProfile={(updated) => {
+          const saved = saveTasteDNA(updated);
+          setTasteDna(saved);
+        }}
+        onSaveProfile={(updated) => {
+          const saved = saveTasteDNA(updated);
+          setTasteDna(saved);
+          trackEvent('taste_dna_completed');
+          setToast({
+            message: language === 'ar' ? 'تم تحديث بصمة جمالكِ' : 'Beauty DNA updated',
+            submessage: language === 'ar'
+              ? 'ستنعكس التفضيلات فوراً على ترشيحات الصفحة الرئيسية'
+              : 'Your discovery paths now reflect your preferences',
+          });
+        }}
+        onExploreMatches={(path) => {
+          setIsScentDNAOpen(false);
+          setCurrentTab('home');
+          setDiscoveryPath(path);
+          window.setTimeout(() => {
+            const el = document.getElementById('top-picks-container');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 100);
+        }}
+        onResetTasteDNA={() => {
+          setTasteDna(resetTasteDNA());
+          setDismissedDailyIds([]);
+          setToast({
+            message: language === 'ar' ? 'تمت إعادة ضبط بصمة الذوق' : 'Taste DNA reset',
+          });
+        }}
+        language={language}
+        theme={theme}
+      />
+
+      {/* PROGRESSIVE TASTE DNA ONBOARDING / EDITOR MODAL (Unified 5-Screen Journey) */}
+      <TasteDNAOnboardingModal
+        isOpen={isTasteOnboardingOpen}
+        onClose={() => setIsTasteOnboardingOpen(false)}
+        initialProfile={tasteDna}
+        userRanks={userRanks}
+        onAutoSaveProfile={(updated) => {
+          const saved = saveTasteDNA(updated);
+          setTasteDna(saved);
+        }}
+        onSkipProfile={(updated) => {
+          const saved = saveTasteDNA(updated);
+          setTasteDna(saved);
+        }}
+        onSaveProfile={(updated) => {
+          const saved = saveTasteDNA(updated);
+          setTasteDna(saved);
+          trackEvent('taste_dna_completed');
+          setToast({
+            message: language === 'ar' ? 'تم تحديث بصمة ذوقكِ' : 'Taste DNA updated',
+            submessage: language === 'ar'
+              ? 'ستنعكس التفضيلات فوراً على ترشيحات الصفحة الرئيسية'
+              : 'Your discovery paths now reflect your preferences',
+          });
+        }}
+        onResetTasteDNA={() => {
+          setTasteDna(resetTasteDNA());
+          setDismissedDailyIds([]);
+          setToast({
+            message: language === 'ar' ? 'تمت إعادة ضبط بصمة الذوق' : 'Taste DNA reset',
+          });
+        }}
+        onExploreMatches={(path) => {
+          setIsTasteOnboardingOpen(false);
+          setCurrentTab('home');
+          setDiscoveryPath(path);
+          window.setTimeout(() => {
+            const el = document.getElementById('top-picks-container');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 100);
+        }}
+        products={products}
         language={language}
         theme={theme}
       />
@@ -1258,32 +1751,50 @@ export default function App() {
       {currentTab !== 'rank' && (
         <CompareFloatingBar
           selectedProducts={selectedCompareProducts}
-          onOpenCompare={() => setIsCompareModalOpen(true)}
+          onOpenCompare={() => {
+            setIsCompareModalOpen(true);
+            trackEvent('compare_used');
+          }}
           onClear={handleClearCompare}
           onRemoveProduct={handleRemoveFromCompare}
           language={language}
         />
       )}
 
-      {/* COMPARE MODAL (Side-by-side comparison) */}
+      {/* COMPARE MODAL (2-3 Products Smart Side-by-side comparison) */}
       <CompareModal
         isOpen={isCompareModalOpen}
         onClose={() => setIsCompareModalOpen(false)}
-        product1={selectedCompareProducts[0] || products[0] || null}
-        product2={
-          selectedCompareProducts[1] ||
-          products.find((p) => p.id !== (selectedCompareProducts[0]?.id || '')) ||
-          products[1] ||
-          null
-        }
+        selectedProducts={selectedCompareProducts}
         allProducts={products}
-        onSelectProduct1={(p) =>
-          setCompareProductIds((prev) => [p.id, prev[1] || products.find((x) => x.id !== p.id)?.id || ''])
-        }
-        onSelectProduct2={(p) =>
-          setCompareProductIds((prev) => [prev[0] || products[0]?.id || '', p.id])
-        }
-        onOrderSample={handleOrderSingleSample}
+        onSelectProductAt={(index, p) => {
+          setCompareProductIds((prev) => {
+            const base =
+              prev.length >= 2
+                ? [...prev]
+                : [
+                    selectedCompareProducts[0]?.id || products[0]?.id || '',
+                    selectedCompareProducts[1]?.id || products[1]?.id || '',
+                  ].filter(Boolean);
+            base[index] = p.id;
+            return Array.from(new Set(base)).slice(0, 3);
+          });
+        }}
+        onAddProduct={(p) => {
+          setCompareProductIds((prev) => {
+            const base =
+              prev.length >= 2
+                ? [...prev]
+                : [
+                    selectedCompareProducts[0]?.id || products[0]?.id || '',
+                    selectedCompareProducts[1]?.id || products[1]?.id || '',
+                  ].filter(Boolean);
+            return Array.from(new Set([...base, p.id])).slice(0, 3);
+          });
+        }}
+        onRemoveProductAt={(index) => {
+          setCompareProductIds((prev) => prev.filter((_, idx) => idx !== index));
+        }}
         onToggleWishlist={(pId) => {
           const current = userRanks[pId];
           handleUpdateRank(pId, current === 'wishlist' ? 'unranked' : 'wishlist');
@@ -1314,7 +1825,7 @@ export default function App() {
         onTabChange={setCurrentTab}
         onOpenNotifications={() => setIsNotificationsOpen(true)}
         isNotificationsOpen={isNotificationsOpen}
-        unreadNotificationsCount={3}
+        unreadNotificationsCount={unreadNotificationsCount}
         language={language}
         theme={theme}
       />

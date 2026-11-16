@@ -1,1180 +1,1234 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
-  Sparkles,
-  Send,
-  Mic,
-  MoreVertical,
-  Search,
-  ShoppingBag,
-  Box,
-  Plus,
-  Check,
-  ShoppingCart,
-  Video,
-  Camera,
-  CheckCircle2,
-  XCircle,
-  RotateCcw,
-  Sprout,
   ArrowRight,
-  ShieldCheck,
-  Play,
-  HelpCircle,
-  Heart,
+  Bookmark,
+  Camera,
+  History,
   Info,
-  ThumbsUp,
-  Stethoscope,
-  Pill,
-  Droplets,
-  Activity,
-  Layers,
-  Sparkle,
+  Loader2,
+  RotateCcw,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { Product, ProductStatus } from '../types';
-import { BathroomShelfScanner } from './BathroomShelfScanner';
+import { TasteDNAProfile } from '../services/tasteDnaService';
+import {
+  ActiveConflictNotice,
+  analyzeActiveConflicts,
+  getMedicalRedFlagNotice,
+  hasMedicalRedFlags,
+} from '../services/ingredientRules';
+import {
+  AdvisorRecommendation,
+  AdvisorSource,
+  detectTextLanguage,
+  FallbackReason,
+  generateAdvisorReply,
+  PendingClarificationType,
+  ShelfScanContext,
+} from '../services/beautyAdvisorEngine';
+import { BathroomShelfScanner, ShelfScanResult } from './BathroomShelfScanner';
+
+export type SkinConcernType = 'acne' | 'pigmentation' | 'hairloss' | 'dryness';
 
 interface AIAgentScreenProps {
   products: Product[];
   onBack: () => void;
-  onOrderSampleBox: (boxProducts: Product[]) => void;
-  onAddEcoPoints: (points: number) => void;
-  userEcoPoints: number;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
   onUpdateRank?: (productId: string, status: ProductStatus) => void;
   onOpenProductDetail?: (product: Product) => void;
   onNavigateToLibrary?: () => void;
+  tasteDna?: TasteDNAProfile;
+  ownedProductIds?: string[];
+  onMarkProductOwned?: (productId: string) => void;
 }
 
-type AgentSubView = 'concierge' | 'thinking' | 'shelf-scanner' | 'recycling';
-
-export type SkinConcernType = 'acne' | 'pigmentation' | 'hairloss' | 'dryness';
-
-interface ActiveIngredientInfo {
-  nameEn: string;
-  nameAr: string;
-  category: string;
-  benefitEn: string;
-  benefitAr: string;
-  mechanismEn: string;
-  mechanismAr: string;
-  idealForEn: string;
-  idealForAr: string;
-  cautionEn: string;
-  cautionAr: string;
-  compatibilityEn: string;
-  compatibilityAr: string;
-}
-
-interface CuratedRoutineItem {
+interface AdvisorMessage {
   id: string;
-  productId?: string;
-  name: string;
-  brand: string;
-  size: string;
-  priceEgp: number;
-  samplePriceEgp: number;
-  image: string;
-  activeIngredient: string;
-  whyChosen: string;
-  whyChosenAr: string;
-}
-
-interface ChatMessage {
-  id: string;
-  sender: 'expert' | 'user';
+  role: 'assistant' | 'user';
   text: string;
-  chips?: string[];
-  activeIngredientCard?: ActiveIngredientInfo;
-  recommendations?: CuratedRoutineItem[];
   timestamp: string;
+  topic?: string;
+  needsClarification?: boolean;
+  pendingClarification?: PendingClarificationType;
+  source?: AdvisorSource;
+  fallbackReason?: FallbackReason;
+  recommendations?: AdvisorRecommendation[];
+  conflictNotices?: ActiveConflictNotice[];
+  redFlag?: boolean;
+  redFlagTitle?: string;
+  shelfScanSummary?: {
+    detectedCount: number;
+    itemsLabel: string;
+    gapsCount: number;
+  };
 }
 
-const INGREDIENTS_BY_CONCERN: Record<SkinConcernType, ActiveIngredientInfo> = {
-  acne: {
-    nameEn: 'Salicylic Acid 2% (BHA) + Zinc PCA',
-    nameAr: 'حمض الساليسيليك 2% (BHA) + زنك بي سي إيه',
-    category: 'Beta Hydroxy Acid & Sebum Regulator',
-    benefitEn: 'Penetrates inside oily pores to dissolve excess sebum, unclog micro-comedones, and refine skin texture without stripping barrier moisture.',
-    benefitAr: 'حمض دهني لطيف يتغلغل داخل المسام لإذابة الزهم المتراكم وتنظيف الرؤوس السوداء وتحسين ملمس البشرة بدون تجفيف الحاجز الواقي.',
-    mechanismEn: 'Oil-soluble exfoliation that loosens dead skin build-up within pore walls and normalizes surface shine.',
-    mechanismAr: 'تقشير سطحي لطيف ذائب في الدهون يزيل تراكم الخلايا الميتة وينظم لمعان البشرة الدهنية.',
-    idealForEn: 'Oily, combination, and congestion-prone skin',
-    idealForAr: 'البشرة الدهنية والمختلطة والمعرضة للرؤوس السوداء والمسام الواسعة',
-    cautionEn: 'Use 2-3 evenings weekly. Always apply broad-spectrum sunscreen in the morning.',
-    cautionAr: 'يُستخدم 2-3 مرات أسبوعياً مساءً مع الالتزام اليومي بواقي الشمس صباحاً.',
-    compatibilityEn: 'Synergy: Hyaluronic Acid, Niacinamide, Ceramides. Incompatibility: Avoid layering with strong Retinol or high-strength AHAs on the same night.',
-    compatibilityAr: 'التوافق: ممتاز مع الهيالورونيك والنياسيناميد والسيراميد. تجنبي الخلط المباشر في نفس المساء مع الريتينول المركز أو المقشرات القوية.',
+interface SavedConsultationSession {
+  id: string;
+  title: string;
+  createdAt: string;
+  messages: AdvisorMessage[];
+}
+
+interface LegacySkinPlan {
+  id: string;
+  createdAt: string;
+  concern: string;
+  summary: string;
+  amSteps?: string[];
+  pmSteps?: string[];
+  recommendedProducts?: Product[];
+}
+
+const ADVISOR_SESSIONS_KEY = 'zawq_advisor_sessions_v1';
+const LEGACY_ASSISTANT_HISTORY_KEY = 'zawq_skin_assistant_history_v1';
+
+const WELCOME_MESSAGE_AR = `أهلاً بيكي! 🌸
+أنا خبيرة زوق، مساعدتك في فهم احتياجات بشرتك وشعرك واختيار المكونات والمنتجات المناسبة.
+
+احكيلي إيه اللي شاغل بالك، حتى لو مش عارفة اسم المشكلة. هنفهمها سوا خطوة بخطوة.`;
+
+const WELCOME_MESSAGE_EN = `Welcome! 🌸
+I am your Zawq Beauty Advisor—here to help you understand your skin and hair needs and choose suitable ingredients and care.
+
+Tell me what's on your mind in your own words, even if you don't know the exact name of the issue. We'll figure it out together step by step.`;
+
+function createWelcomeMessage(language: 'en' | 'ar'): AdvisorMessage {
+  return {
+    id: 'msg-welcome',
+    role: 'assistant',
+    text: language === 'ar' ? WELCOME_MESSAGE_AR : WELCOME_MESSAGE_EN,
+    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+  };
+}
+
+const CONVERSATION_STARTERS = [
+  {
+    id: 'acne',
+    ar: 'حب الشباب والمسام',
+    en: 'Acne & Pores',
+    promptAr: 'عندي حبوب في وشي ومسام واضحة',
+    promptEn: 'I have breakouts and visible pores',
   },
-  pigmentation: {
-    nameEn: 'Alpha Arbutin 2% + Glycolic Acid & Vitamin C Derivative',
-    nameAr: 'ألفا أربوتين 2% + حمض الجليكوليك ومشتق فيتامين سي',
-    category: 'Brightening Complex & Surface Renewal',
-    benefitEn: 'Helps balance surface tone, visibly fading post-blemish marks and sun spots for a luminous, even-toned complexion.',
-    benefitAr: 'يساعد على توحيد لون البشرة وتفتيح مظهر البقع الشمسية وآثار الحبوب السطحية لمنح الوجه نضارة وإشراقة طبيعية.',
-    mechanismEn: 'Assists in evening out melanin distribution while gently promoting fresh surface cellular turnover.',
-    mechanismAr: 'يساعد في تقليل ظهور التصبغات السطحية مع تحفيز تجدد خلايا البشرة الخارجية بلطف.',
-    idealForEn: 'Uneven tone, sun spots, and post-blemish discoloration',
-    idealForAr: 'تفاوت لون البشرة، البقع الداكنة السطحية، والبهتان بعد التعرض للشمس',
-    cautionEn: 'Mandatory daily broad-spectrum SPF 50+. Patch test before first application.',
-    cautionAr: 'ضرورة استخدام واقي شمس SPF 50+ يومياً صباحاً، واختبار المنتج على مساحة صغيرة أولاً.',
-    compatibilityEn: 'Synergy: Niacinamide, Hyaluronic Acid, Daily Sunscreen. Incompatibility: Do not combine pure L-Ascorbic Acid and aggressive exfoliating acids simultaneously if skin is reactive.',
-    compatibilityAr: 'التوافق: يتناغم بامتياز مع النياسيناميد وواقي الشمس. يُفضل عدم خلطه مع مقشرات كيميائية حارقة لتجنب التهيج.',
+  {
+    id: 'pigmentation',
+    ar: 'التصبغات والبقع',
+    en: 'Pigmentation & Spots',
+    promptAr: 'عندي تصبغات وبقع داكنة في بشرتي',
+    promptEn: 'I want help with dark spots and uneven skin tone',
   },
-  hairloss: {
-    nameEn: 'Rosemary Extract + Multi-Peptides & Caffeine',
-    nameAr: 'مستخلص الروزماري + مركب الببتيدات والكافيين',
-    category: 'Scalp Revitalizer & Follicle Tonic',
-    benefitEn: 'Nourishes the scalp environment, invigorates micro-circulation, and reinforces root anchorage for healthier-looking density.',
-    benefitAr: 'يغذي بيئة فروة الرأس وينشط الدورة الدموية السطحية ويقوي مظهر الجذور ليمنح الشعر كثافة وحيوية صحية.',
-    mechanismEn: 'Delivers peptide nutrients and botanical caffeine directly to the scalp to refresh and support hair strands.',
-    mechanismAr: 'يمد بصيلات الشعر بالمغذيات الببتيدية وخلاصة الكافيين لتعزيز مظهر الشعر وكثافته اليومية.',
-    idealForEn: 'Seasonal shedding, weak roots, and thinning appearance',
-    idealForAr: 'التساقط الموسمي، ضعف مظهر الجذور، والشعر المجهد',
-    cautionEn: 'Gently massage onto clean, towel-dry scalp for 2-3 minutes. Leave in without rinsing.',
-    cautionAr: 'يُدلك بلطف على فروة رأس نظيفة لمدة 2-3 دقائق بدون شطف.',
-    compatibilityEn: 'Synergy: Scalp serums, gentle sulfate-free shampoos. Incompatibility: Avoid applying heavy styling waxes directly to the scalp pores.',
-    compatibilityAr: 'التوافق: آمن مع معظم شامبوهات العناية اللطيفة وسيرومات الترطيب. تجنبي وضع واكس أو كريمات تصفيف ثقيلة على مسام الفروة مباشرة.',
+  {
+    id: 'dryness',
+    ar: 'الجفاف وحاجز البشرة',
+    en: 'Dryness & Skin Barrier',
+    promptAr: 'بشرتي جافة ومشدودة وحابة أدعم حاجز البشرة',
+    promptEn: 'My skin feels dry and tight and needs barrier care',
   },
-  dryness: {
-    nameEn: 'Ceramides Complex (1, 3, 6-II) + Multi-Hyaluronic Acid',
-    nameAr: 'مركب السيراميدات المتعددة + حمض الهيالورونيك',
-    category: 'Moisture Barrier Support & Hydration Buffer',
-    benefitEn: 'Replenishes essential moisture lipids, soothes feeling of tightness, and locks in hydration for a supple, calm barrier.',
-    benefitAr: 'يعزز دهون الترطيب الطبيعية، ويهدئ الإحساس بالشد، ويحبس الماء داخل البشرة لمظهر نضر ومريح.',
-    mechanismEn: 'Mimics skin surface lipid structure to prevent transepidermal moisture loss.',
-    mechanismAr: 'يتكامل مع الطبقة القرنية السطحية لحبس الرطوبة ومنع جفاف البشرة المجهدة.',
-    idealForEn: 'Dry, tight, peeling, or weather-exposed barrier skin',
-    idealForAr: 'البشرة الجافة، المشدودة، أو المتهيجة بسبب تغيرات الطقس والمقشرات',
-    cautionEn: 'Apply over slightly damp skin right after cleansing to maximize water-binding efficacy.',
-    cautionAr: 'يُوضع على بشرة رطبة بعد الغسول مباشرة لتحقيق أقصى امتصاص وترطيب.',
-    compatibilityEn: 'Synergy: Compatible with all active ingredients as a protective barrier buffer. Incompatibility: None.',
-    compatibilityAr: 'التوافق: متوافق مع كافة الروتينات التجميلية ويعمل كحاجز حماية مهدئ عند استخدام الأحماض.',
+  {
+    id: 'hair',
+    ar: 'الشعر وفروة الرأس',
+    en: 'Hair & Scalp',
+    promptAr: 'محتاجة مساعدة في العناية بالشعر وفروة الرأس',
+    promptEn: 'I need guidance for my hair and scalp routine',
   },
-};
+];
 
 export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
   products,
   onBack,
-  onOrderSampleBox,
-  onAddEcoPoints,
-  userEcoPoints,
   language,
   theme,
   onUpdateRank,
   onOpenProductDetail,
-  onNavigateToLibrary,
+  tasteDna,
+  ownedProductIds = [],
+  onMarkProductOwned,
 }) => {
   const isDark = theme === 'dark';
-  const [activeSubView, setActiveSubView] = useState<AgentSubView>('concierge');
-  const [inputMessage, setInputMessage] = useState('');
-  const [isScanningVideo, setIsScanningVideo] = useState(false);
-  const [recyclingVerified, setRecyclingVerified] = useState<boolean | null>(null);
-  const [isAddedToCart, setIsAddedToCart] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
-  // Diagnostic state
-  const [selectedConcern, setSelectedConcern] = useState<SkinConcernType | null>(null);
-  const [selectedSkinType, setSelectedSkinType] = useState<string>('');
-  const [lastRecommendedProducts, setLastRecommendedProducts] = useState<Product[]>([]);
+  const [messages, setMessages] = useState<AdvisorMessage[]>(() => [createWelcomeMessage(language)]);
+  const [inputText, setInputText] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [fallbackReason, setFallbackReason] = useState<FallbackReason>(null);
 
-  // Function to dynamically find real matching products from database for a concern
-  const findMatchingProducts = (concern: SkinConcernType): CuratedRoutineItem[] => {
-    let matched: Product[] = [];
+  const [showScannerModal, setShowScannerModal] = useState(false);
+  const [lastShelfScan, setLastShelfScan] = useState<ShelfScanContext | null>(null);
+  const [savedProductIds, setSavedProductIds] = useState<string[]>([]);
 
-    if (concern === 'acne') {
-      matched = products.filter((p) => {
-        const text = `${p.name} ${p.category} ${p.brand} ${p.description || ''}`.toLowerCase();
-        return (
-          text.includes('salicylic') ||
-          text.includes('effaclar') ||
-          text.includes('acne') ||
-          text.includes('niacinamide') ||
-          text.includes('bha') ||
-          text.includes('zinc') ||
-          text.includes('sebium') ||
-          text.includes('cleanser')
-        );
-      });
-    } else if (concern === 'pigmentation') {
-      matched = products.filter((p) => {
-        const text = `${p.name} ${p.category} ${p.brand} ${p.description || ''}`.toLowerCase();
-        return (
-          text.includes('arbutin') ||
-          text.includes('glycolic') ||
-          text.includes('vitamin c') ||
-          text.includes('bright') ||
-          text.includes('peeling') ||
-          text.includes('serum') ||
-          text.includes('aha')
-        );
-      });
-    } else if (concern === 'hairloss') {
-      matched = products.filter((p) => {
-        const text = `${p.name} ${p.category} ${p.brand} ${p.description || ''}`.toLowerCase();
-        return (
-          p.category === 'Haircare' ||
-          text.includes('hair') ||
-          text.includes('rosemary') ||
-          text.includes('peptide') ||
-          text.includes('shampoo') ||
-          text.includes('scalp') ||
-          text.includes('olaplex')
-        );
-      });
-    } else if (concern === 'dryness') {
-      matched = products.filter((p) => {
-        const text = `${p.name} ${p.category} ${p.brand} ${p.description || ''}`.toLowerCase();
-        return (
-          text.includes('cerave') ||
-          text.includes('hyaluronic') ||
-          text.includes('snail') ||
-          text.includes('moistur') ||
-          text.includes('cream') ||
-          text.includes('lipikar') ||
-          text.includes('barrier') ||
-          text.includes('hydrat')
-        );
-      });
-    }
-
-    // Fallback if matched count is low: take popular top rated from catalog
-    if (matched.length < 3) {
-      const remaining = products.filter((p) => !matched.find((m) => m.id === p.id));
-      matched = [...matched, ...remaining].slice(0, 3);
-    } else {
-      matched = matched.slice(0, 3);
-    }
-
-    // Store for quick discovery box action
-    setLastRecommendedProducts(matched);
-
-    // Format with cosmetic routine rationale "Why I chose this for you"
-    return matched.map((prod) => {
-      let whyEn = '';
-      let whyAr = '';
-
-      if (concern === 'acne') {
-        whyEn = `Chosen for your cosmetic routine because its balanced Salicylic/Zinc formula clarifies congested pores and reduces surface shine gently without over-drying.`;
-        whyAr = `اخترته لكِ لروتينكِ التجميلي لأن تركيبته المتوازنة بالساليسيليك والزنك بتنظف المسام بلطف وتقلل اللمعان بدون جفاف.`;
-      } else if (concern === 'pigmentation') {
-        whyEn = `Chosen because of its brightening actives that help visibly even out skin tone and fade surface post-sun marks.`;
-        whyAr = `اخترته لكِ لروتينكِ التجميلي لأنه غني بمكونات التفتيح التي تساعد على توحيد لون البشرة وتفتيح مظهر البقع السطحية.`;
-      } else if (concern === 'hairloss') {
-        whyEn = `Formulated with nourishing peptides and scalp conditioners that revitalize hair roots and support thicker-looking strands.`;
-        whyAr = `اخترته لكِ لروتين العناية بالشعر لأنه مدعم بالببتيدات ومغذيات الفروة التي تدعم قوة الخصلات ومظهر الكثافة.`;
-      } else {
-        whyEn = `Infused with essential Ceramides and Hyaluronic hydration to nurture barrier moisture and restore silky softness.`;
-        whyAr = `اخترته لكِ لروتين الترطيب اليومي لاحتوائه على سيراميدات حيوية وهيالورونيك للمحافظة على ترطيب البشرة ونعومتها.`;
+  const [showHistory, setShowHistory] = useState(false);
+  const [sessions, setSessions] = useState<SavedConsultationSession[]>(() => {
+    try {
+      const raw = localStorage.getItem(ADVISOR_SESSIONS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
       }
+    } catch {}
+    return [];
+  });
+  const [legacyPlans, setLegacyPlans] = useState<LegacySkinPlan[]>(() => {
+    try {
+      const raw = localStorage.getItem(LEGACY_ASSISTANT_HISTORY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
 
-      return {
-        id: `routine-${prod.id}`,
-        productId: prod.id,
-        name: prod.name,
-        brand: prod.brand,
-        size: '2ml Discovery Sample',
-        priceEgp: prod.priceEgp,
-        samplePriceEgp: prod.samplePriceEgp || 45,
-        image: prod.imageUrl,
-        activeIngredient: INGREDIENTS_BY_CONCERN[concern].nameAr,
-        whyChosen: whyEn,
-        whyChosenAr: whyAr,
-      };
+  // Update welcome bubble only if conversation has not started yet and UI language toggles
+  useEffect(() => {
+    setMessages((prev) => {
+      if (prev.length === 1 && prev[0].id === 'msg-welcome') {
+        return [createWelcomeMessage(language)];
+      }
+      return prev;
     });
+  }, [language]);
+
+  // Verify real AI backend availability once (never fabricate "Online Now")
+  useEffect(() => {
+    let active = true;
+    fetch('/api/ai/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data) {
+          const isReady =
+            typeof data.aiAvailable === 'boolean'
+              ? data.aiAvailable
+              : Boolean(data.aiConfigured);
+          setAiConfigured(isReady);
+          if (
+            data.fallbackReason === 'quota_exhausted' ||
+            data.fallbackReason === 'timeout' ||
+            data.fallbackReason === 'unavailable'
+          ) {
+            setFallbackReason(data.fallbackReason);
+          } else if (data.quotaExhausted === true) {
+            setFallbackReason('quota_exhausted');
+          } else {
+            setFallbackReason(null);
+          }
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAiConfigured(false);
+          setFallbackReason('unavailable');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Scroll cleanly to latest message
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isLoading]);
+
+  const persistSessions = (next: SavedConsultationSession[]) => {
+    setSessions(next);
+    try {
+      localStorage.setItem(ADVISOR_SESSIONS_KEY, JSON.stringify(next));
+    } catch {}
   };
 
-  // Initial welcome message from Zawq Beauty Advisor "خبيرة زوق"
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>([
-    {
-      id: 'msg-welcome',
-      sender: 'expert',
-      text:
-        language === 'ar'
-          ? `أهلاً بيكي! 🌸 أنا خبيرة زوق للعناية بالبشرة والشعر (Zawq Beauty Advisor).\n\nمهمتي مساعدتكِ في اختيار المكونات الفعالة والمنتجات التجميلية الأنسب لروتينكِ اليومي، واقتراح عينات تجربة 2ml لاختبار ملاءمتها لبشرتكِ بأمان قبل شراء العبوات الكاملة.\n\nقوليلي، إيه الهدف أو التحدي الأساسي لروتينكِ حالياً؟`
-          : `Welcome! 🌸 I am your Zawq Beauty Advisor.\n\nMy role is to help you select effective cosmetic active ingredients, harmonize your routine, and match you with safe 2ml discovery samples to test before committing to full bottles.\n\nWhat is your main cosmetic skincare or haircare goal today?`,
-      chips: [
-        language === 'ar' ? 'حب الشباب والمسام (Acne)' : 'Acne & Pores',
-        language === 'ar' ? 'التصبغات والبقع (Pigmentation)' : 'Pigmentation & Spots',
-        language === 'ar' ? 'تساقط الشعر (Hair Loss)' : 'Hair Loss & Thinning',
-        language === 'ar' ? 'الجفاف وترميم الحاجز (Dryness)' : 'Dryness & Barrier',
-      ],
-      timestamp: 'Just now',
-    },
-  ]);
+  const saveCurrentConversation = (msgsToSave: AdvisorMessage[]) => {
+    const userMsgs = msgsToSave.filter((m) => m.role === 'user');
+    if (userMsgs.length === 0) return;
 
-  const handleDiagnoseConcern = (concern: SkinConcernType) => {
-    setSelectedConcern(concern);
-    const ingInfo = INGREDIENTS_BY_CONCERN[concern];
-
-    // User message
-    const concernLabel =
-      concern === 'acne'
-        ? language === 'ar'
-          ? 'عندي مشكلة حب الشباب والمسام الواسعة'
-          : 'I have Acne and enlarged pores'
-        : concern === 'pigmentation'
-        ? language === 'ar'
-          ? 'عندي تصبغات وبقع داكنة وآثار حبوب'
-          : 'I have Pigmentation and dark spots'
-        : concern === 'hairloss'
-        ? language === 'ar'
-          ? 'عندي تساقط شعر وضعف في البصيلات'
-          : 'I have Hair loss and thinning'
-        : language === 'ar'
-        ? 'عندي جفاف شديد وتلف في حاجز البشرة'
-        : 'I have Severe dryness & damaged barrier';
-
-    const userMsg: ChatMessage = {
-      id: `user-${Date.now()}`,
-      sender: 'user',
-      text: concernLabel,
-      timestamp: 'Just now',
+    const firstUserText = userMsgs[0].text;
+    const sessionId = `session-${userMsgs[0].id}`;
+    const updatedSession: SavedConsultationSession = {
+      id: sessionId,
+      title: firstUserText.slice(0, 64),
+      createdAt: new Date().toISOString(),
+      messages: msgsToSave,
     };
 
-    setChatHistory((prev) => [...prev, userMsg]);
+    const filtered = sessions.filter((s) => s.id !== sessionId);
+    persistSessions([updatedSession, ...filtered].slice(0, 15));
+  };
 
-    // Step 1: Beauty Advisor explains the ACTIVE INGREDIENT first
-    setTimeout(() => {
-      const activeIngredientMsg: ChatMessage = {
-        id: `expert-ingredient-${Date.now()}`,
-        sender: 'expert',
-        text:
-          language === 'ar'
-            ? `اختيار موفق! ✨ في روتين العناية التجميلية، الحل يكمن في اختيار **المادة الفعالة المناسبة** لطبيعة بشرتكِ واستخدامها بانتظام.\n\nالمكون الفعال الرئيسي الذي أقترحه لروتينكِ هو: **${ingInfo.nameAr}**.\n\nشاهدي شرح الفوائد والتوافق التجميلي بالأسفل:`
-            : `Great choice! ✨ In a healthy cosmetic routine, the best results come from targeted, proven **Active Ingredients** paired safely.\n\nThe active ingredient recommended for your routine is: **${ingInfo.nameEn}**.\n\nReview the cosmetic benefits and compatibility below:`,
-        activeIngredientCard: ingInfo,
-        timestamp: 'Just now',
+  const handleClearHistory = () => {
+    persistSessions([]);
+    setLegacyPlans([]);
+    try {
+      localStorage.removeItem(ADVISOR_SESSIONS_KEY);
+      localStorage.removeItem(LEGACY_ASSISTANT_HISTORY_KEY);
+    } catch {}
+  };
+
+  const handleStartNewChat = () => {
+    saveCurrentConversation(messages);
+    setMessages([createWelcomeMessage(language)]);
+    setLastShelfScan(null);
+    setShowHistory(false);
+    setInputText('');
+    setTimeout(() => inputRef.current?.focus(), 50);
+  };
+
+  const sendMessage = async (rawText: string) => {
+    const text = rawText.trim();
+    if (!text || isLoading) return;
+
+    const userMsg: AdvisorMessage = {
+      id: `user-${Date.now()}`,
+      role: 'user',
+      text,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    const nextMessages = [...messages, userMsg];
+    setMessages(nextMessages);
+    setInputText('');
+    setShowHistory(false);
+    setIsLoading(true);
+
+    const detectedLang = detectTextLanguage(text, language);
+
+    // Local fast-path safety check before roundtrip
+    if (hasMedicalRedFlags(text)) {
+      const notice = getMedicalRedFlagNotice(detectedLang);
+      const redFlagMsg: AdvisorMessage = {
+        id: `assistant-${Date.now()}`,
+        role: 'assistant',
+        text: notice.message,
+        redFlag: true,
+        redFlagTitle: notice.title,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
+      const updated = [...nextMessages, redFlagMsg];
+      setMessages(updated);
+      saveCurrentConversation(updated);
+      setIsLoading(false);
+      return;
+    }
 
-      setChatHistory((prev) => [...prev, activeIngredientMsg]);
+    try {
+      const payloadMessages = nextMessages
+        .filter((m) => m.id !== 'msg-welcome')
+        .slice(-16)
+        .map((m) => ({
+          role: m.role,
+          text: m.text,
+          topic: m.topic,
+          needsClarification: m.needsClarification,
+          pendingClarification: m.pendingClarification,
+          recommendedProductIds: m.recommendations?.map((r) => r.productId),
+        }));
 
-      // Step 2: Show matching products from the authentic database containing this ingredient
-      setTimeout(() => {
-        const recommendations = findMatchingProducts(concern);
-        const productsMsg: ChatMessage = {
-          id: `expert-prods-${Date.now()}`,
-          sender: 'expert',
-          text:
-            language === 'ar'
-              ? `بحثت لكِ في قاعدة بيانات "زوق" عن المنتجات التجميلية الموثوقة التي تحتوي على **${ingInfo.nameAr}**.\n\nتقدري تطلبي عينات تجربة 2ml تبدأ من 35-50 جنيه لتجربتها على بشرتكِ بأمان قبل شراء العبوة الكاملة:`
-              : `I have matched authenticated products from our database formulated with **${ingInfo.nameEn}**.\n\nYou can order 2ml discovery samples starting from 35-50 EGP to patch-test safely before buying full bottles:`,
-          recommendations,
-          chips: [
-            language === 'ar'
-              ? 'أضيفي بوكس العينات الثلاثي للحقيبة (135 ج.م)'
-              : 'Add 3-Sample Box to Cart (135 EGP)',
-            language === 'ar' ? 'استشارة هدف آخر' : 'Explore Another Concern',
-            language === 'ar' ? 'كيف أحصل على نقاط تدوير (+50)؟' : 'How to get Eco Points (+50)?',
-          ],
-          timestamp: 'Just now',
+      const response = await fetch('/api/ai/advisor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: payloadMessages,
+          language,
+          tasteDna: tasteDna
+            ? {
+                skinType: tasteDna.skinType,
+                skinConcerns: tasteDna.skinConcerns,
+                avoidIngredients: tasteDna.avoidIngredients,
+                budgetMaxEgp: tasteDna.budgetMaxEgp,
+              }
+            : undefined,
+          ownedProductIds,
+          lastShelfScan,
+        }),
+      });
+
+      const data = await response.json().catch(() => null);
+
+      if (response.ok && data && typeof data.reply === 'string') {
+        const respSource: AdvisorSource =
+          data.source === 'gemini' || data.source === 'openrouter' || data.source === 'groq'
+            ? data.source
+            : 'advisor_engine';
+        const respFallback: FallbackReason =
+          data.fallbackReason === 'quota_exhausted' ||
+          data.fallbackReason === 'timeout' ||
+          data.fallbackReason === 'unavailable'
+            ? data.fallbackReason
+            : null;
+
+        if (respSource === 'gemini' || respSource === 'openrouter' || respSource === 'groq') {
+          setAiConfigured(true);
+          setFallbackReason(null);
+        } else if (!data.redFlag) {
+          setAiConfigured(false);
+          setFallbackReason(respFallback ?? 'unavailable');
+        }
+
+        const assistantMsg: AdvisorMessage = {
+          id: `assistant-${Date.now()}`,
+          role: 'assistant',
+          text: data.reply,
+          topic: typeof data.topic === 'string' ? data.topic : undefined,
+          needsClarification: typeof data.needsClarification === 'boolean' ? data.needsClarification : undefined,
+          pendingClarification: typeof data.pendingClarification === 'string' ? (data.pendingClarification as PendingClarificationType) : undefined,
+          source: respSource,
+          fallbackReason: respFallback,
+          recommendations: Array.isArray(data.recommendedProducts) ? data.recommendedProducts : [],
+          conflictNotices: Array.isArray(data.conflictNotices) ? data.conflictNotices : [],
+          redFlag: Boolean(data.redFlag),
+          redFlagTitle: typeof data.redFlagTitle === 'string' ? data.redFlagTitle : undefined,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
-
-        setChatHistory((prev) => [...prev, productsMsg]);
-      }, 1000);
-    }, 700);
-  };
-
-  const handleChipClick = (chip: string) => {
-    // Map chip to concern if applicable
-    if (chip.includes('Acne') || chip.includes('المسام') || chip.includes('حب الشباب')) {
-      handleDiagnoseConcern('acne');
-      return;
-    }
-    if (chip.includes('Pigmentation') || chip.includes('التصبغات') || chip.includes('البقع')) {
-      handleDiagnoseConcern('pigmentation');
-      return;
-    }
-    if (chip.includes('Hair') || chip.includes('الشعر') || chip.includes('تساقط')) {
-      handleDiagnoseConcern('hairloss');
-      return;
-    }
-    if (chip.includes('Dryness') || chip.includes('الجفاف') || chip.includes('الحاجز')) {
-      handleDiagnoseConcern('dryness');
-      return;
-    }
-    if (chip.includes('Cart') || chip.includes('البوكس') || chip.includes('135')) {
-      handleAddToCart();
-      return;
-    }
-    if (chip.includes('Eco') || chip.includes('تدوير')) {
-      setActiveSubView('recycling');
-      return;
-    }
-    if (chip.includes('Another') || chip.includes('تانية')) {
-      setSelectedConcern(null);
-      setChatHistory((prev) => [
-        ...prev,
-        {
-          id: `restart-${Date.now()}`,
-          sender: 'expert',
-          text:
-            language === 'ar'
-              ? 'أنا معاكي! إيه الهدف أو الاستفسار التاني اللي حابة تستشيري خبيرة زوق فيه؟'
-              : 'Certainly! Which other concern or goal would you like to explore with Zawq Beauty Advisor?',
-          chips: [
-            language === 'ar' ? 'حب الشباب والمسام (Acne)' : 'Acne & Pores',
-            language === 'ar' ? 'التصبغات والبقع (Pigmentation)' : 'Pigmentation & Spots',
-            language === 'ar' ? 'تساقط الشعر (Hair Loss)' : 'Hair Loss & Thinning',
-            language === 'ar' ? 'الجفاف وترميم الحاجز (Dryness)' : 'Dryness & Barrier',
-          ],
-          timestamp: 'Just now',
-        },
-      ]);
-      return;
-    }
-
-    // Default chat reply
-    handleSendCustomText(chip);
-  };
-
-  const handleSendCustomText = (textToSend: string) => {
-    if (!textToSend.trim()) return;
-
-    setChatHistory((prev) => [
-      ...prev,
-      {
-        id: `user-${Date.now()}`,
-        sender: 'user',
-        text: textToSend,
-        timestamp: 'Just now',
-      },
-    ]);
-
-    const lower = textToSend.toLowerCase();
-
-    setTimeout(() => {
-      // 1. Ingredient synergy & incompatibility questions
-      if (
-        (lower.includes('ريتينول') || lower.includes('retinol')) &&
-        (lower.includes('فيتامين') || lower.includes('vitamin c') || lower.includes('ساليسيليك') || lower.includes('bha') || lower.includes('aha') || lower.includes('أحماض'))
-      ) {
-        setChatHistory((prev) => [
-          ...prev,
-          {
-            id: `reply-compat-${Date.now()}`,
-            sender: 'expert',
-            text:
-              language === 'ar'
-                ? `سؤال ذكي جداً ومهم لحماية حاجز بشرتكِ! 🛡️\n\n**قاعدة التوافق التجميلي الأساسية:**\n• لا تخلطي الريتينول مع فيتامين سي النقي أو مقشرات AHA/BHA في نفس الروتين المسائي منعاً للتهيج والاحمرار.\n• **الروتين الأفضل:** استخدمي فيتامين سي صباحاً متبوعاً بواقي الشمس، والريتينول ليلاً (2-3 مرات أسبوعياً فقط).\n• بينهما، احرصي على ترطيب مكثف بالسيراميد أو الهيالورونيك لدعم الحاجز الواقي.`
-                : `An excellent question for skin barrier safety! 🛡️\n\n**Cosmetic Compatibility Rule:**\n• Never layer strong Retinol with pure Vitamin C or direct AHA/BHA acids in the same evening routine to prevent irritation.\n• **Best Routine Harmony:** Apply Vitamin C in the morning followed by SPF 50+, and reserve Retinol for alternate evenings (2-3x weekly).\n• Always buffer with Ceramides or Hyaluronic Acid to nurture your moisture barrier.`,
-            chips: [
-              language === 'ar' ? 'الجفاف وترميم الحاجز (Dryness)' : 'Dryness & Barrier',
-              language === 'ar' ? 'التصبغات والبقع (Pigmentation)' : 'Pigmentation & Spots',
-              language === 'ar' ? 'حب الشباب والمسام (Acne)' : 'Acne & Pores',
-            ],
-            timestamp: 'Just now',
-          },
-        ]);
-        return;
-      }
-
-      // 2. Sunscreen / UV protection queries
-      if (lower.includes('واقي') || lower.includes('شمس') || lower.includes('sunscreen') || lower.includes('spf')) {
-        setChatHistory((prev) => [
-          ...prev,
-          {
-            id: `reply-spf-${Date.now()}`,
-            sender: 'expert',
-            text:
-              language === 'ar'
-                ? `واقي الشمس هو الخطوة التجميلية الأهم رقم #1 في مناخ مصر المشمس! ☀️\n\nأي روتين تفتيح أو معالجة للآثار بدون واقي شمس يومي واسع المجال (SPF 50+) يفقد 80% من فعاليته لأن الأشعة فوق البنفسجية تعيد تحفيز التصبغات وتكسر الكولاجين.\n\nهل ترغبين في استكشاف واقيات الشمس الخفيفة المناسبة للبشرة الدهنية أو المختلطة؟`
-                : `Sunscreen is the #1 foundational step in our sunny climate! ☀️\n\nAny cosmetic brightening routine without broad-spectrum SPF 50+ loses most of its benefits because UV rays re-trigger melanin oxidation and break down collagen.\n\nWould you like recommendations for light, non-comedogenic sunscreens?`,
-            chips: [
-              language === 'ar' ? 'التصبغات والبقع' : 'Pigmentation & Spots',
-              language === 'ar' ? 'حب الشباب والمسام' : 'Acne & Pores',
-            ],
-            timestamp: 'Just now',
-          },
-        ]);
-        return;
-      }
-
-      // 3. Main concerns
-      if (lower.includes('حبوب') || lower.includes('مسام') || lower.includes('acne') || lower.includes('oily')) {
-        handleDiagnoseConcern('acne');
-      } else if (lower.includes('تصبغ') || lower.includes('بقع') || lower.includes('كلف') || lower.includes('pigment')) {
-        handleDiagnoseConcern('pigmentation');
-      } else if (lower.includes('شعر') || lower.includes('صلع') || lower.includes('تساقط') || lower.includes('hair')) {
-        handleDiagnoseConcern('hairloss');
-      } else if (lower.includes('جفاف') || lower.includes('حاجز') || lower.includes('تقشر') || lower.includes('dry')) {
-        handleDiagnoseConcern('dryness');
+        const updated = [...nextMessages, assistantMsg];
+        setMessages(updated);
+        saveCurrentConversation(updated);
       } else {
-        setChatHistory((prev) => [
-          ...prev,
-          {
-            id: `reply-${Date.now()}`,
-            sender: 'expert',
-            text:
-              language === 'ar'
-                ? `استفسارك بخصوص "${textToSend}" وصلني باهتمام. كخبيرة تجميل، أنصحكِ دائماً بالتركيز على المكون الفعال الأنسب لاحتياج بشرتكِ الأساسي أولاً، والبدء بعينة تجربة 2ml.\n\nاختاري الهدف الأقرب لمظهر بشرتكِ حالياً لنعرض لكِ المكونات المناسبة:`
-                : `Thank you for asking about "${textToSend}". As a cosmetic advisor, I recommend targeting your primary skin focus first with proven actives, starting with a 2ml discovery sample.\n\nPlease select your primary focus:`,
-            chips: [
-              language === 'ar' ? 'حب الشباب والمسام' : 'Acne & Pores',
-              language === 'ar' ? 'التصبغات والبقع' : 'Pigmentation',
-              language === 'ar' ? 'تساقط الشعر' : 'Hair Loss',
-              language === 'ar' ? 'الجفاف وترميم الحاجز' : 'Dryness & Barrier',
-            ],
-            timestamp: 'Just now',
-          },
-        ]);
+        setAiConfigured(false);
+        setFallbackReason('unavailable');
+        // Fallback to local grounded conversational engine if endpoint unreachable
+        const localReply = generateAdvisorReply({
+          messages: payloadMessages,
+          language,
+          catalog: products,
+          tasteDna,
+          ownedProductIds,
+          lastShelfScan,
+        });
+        const assistantMsg: AdvisorMessage = {
+          id: `assistant-${Date.now()}`,
+          role: 'assistant',
+          text: localReply.reply,
+          topic: localReply.topic,
+          needsClarification: localReply.needsClarification,
+          pendingClarification: localReply.pendingClarification,
+          source: 'advisor_engine',
+          fallbackReason: 'unavailable',
+          recommendations: localReply.recommendedProducts,
+          conflictNotices: localReply.conflictNotices,
+          redFlag: localReply.redFlag,
+          redFlagTitle: localReply.redFlagTitle,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+        const updated = [...nextMessages, assistantMsg];
+        setMessages(updated);
+        saveCurrentConversation(updated);
       }
-    }, 700);
+    } catch {
+      setAiConfigured(false);
+      setFallbackReason('unavailable');
+      const payloadMessages = nextMessages
+        .filter((m) => m.id !== 'msg-welcome')
+        .slice(-16)
+        .map((m) => ({
+          role: m.role,
+          text: m.text,
+          topic: m.topic,
+          needsClarification: m.needsClarification,
+          pendingClarification: m.pendingClarification,
+          recommendedProductIds: m.recommendations?.map((r) => r.productId),
+        }));
+      const localReply = generateAdvisorReply({
+        messages: payloadMessages,
+        language,
+        catalog: products,
+        tasteDna,
+        ownedProductIds,
+        lastShelfScan,
+      });
+      const assistantMsg: AdvisorMessage = {
+        id: `assistant-${Date.now()}`,
+        role: 'assistant',
+        text: localReply.reply,
+        topic: localReply.topic,
+        needsClarification: localReply.needsClarification,
+        pendingClarification: localReply.pendingClarification,
+        source: 'advisor_engine',
+        fallbackReason: 'unavailable',
+        recommendations: localReply.recommendedProducts,
+        conflictNotices: localReply.conflictNotices,
+        redFlag: localReply.redFlag,
+        redFlagTitle: localReply.redFlagTitle,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      const updated = [...nextMessages, assistantMsg];
+      setMessages(updated);
+      saveCurrentConversation(updated);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const handleSendMessage = (e: React.FormEvent) => {
+  const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputMessage.trim()) return;
-    const msg = inputMessage;
-    setInputMessage('');
-    handleSendCustomText(msg);
+    sendMessage(inputText);
   };
 
-  const handleAddToCart = () => {
-    setIsAddedToCart(true);
-    confetti({
-      particleCount: 80,
-      spread: 70,
-      origin: { y: 0.6 },
-      colors: ['#D4AF37', '#F3E5AB', '#FFFFFF'],
+  const handleShelfScanIntoConversation = (result: ShelfScanResult, closeModal: boolean) => {
+    const scanContext: ShelfScanContext = {
+      detectedItems: result.detectedItems || [],
+      routineGaps: result.routineGaps || [],
+      diagnosisSummary: result.diagnosisSummary || '',
+    };
+    setLastShelfScan(scanContext);
+
+    const conflicts = analyzeActiveConflicts({
+      items: (result.detectedItems || []).map((it) => ({
+        name: `${it.brand} ${it.name}`,
+        ingredients: it.activeIngredient ? [it.activeIngredient] : [],
+      })),
+      skinType: tasteDna?.skinType,
+      avoidIngredients: tasteDna?.avoidIngredients,
     });
 
-    const boxProds =
-      lastRecommendedProducts.length > 0 ? lastRecommendedProducts : products.slice(0, 3);
-    onOrderSampleBox(boxProds);
+    const detectedNames = (result.detectedItems || [])
+      .slice(0, 6)
+      .map((it) => `${it.brand} ${it.name}`)
+      .join(language === 'ar' ? '، ' : ', ');
+
+    const matchedCatalogRecs: AdvisorRecommendation[] = (result.recommendedProductIds || [])
+      .filter((id) => products.some((p) => p.id === id))
+      .slice(0, 2)
+      .map((id) => ({
+        productId: id,
+        rationale:
+          language === 'ar'
+            ? 'مقترح من الكتالوج لإكمال الفجوات المرصودة في روتينكِ.'
+            : 'Suggested from the catalog to complement gaps observed on your shelf.',
+      }));
+
+    const summaryText =
+      language === 'ar'
+        ? `اطلعت على صورة رف منتجاتكِ (${result.detectedItems.length} منتجات مرصودة: ${
+            detectedNames || 'غير محددة بوضوح'
+          }).\n\n${result.diagnosisSummary}\n\nتنبيه شفافية: قد لا تكون بعض العبوات مقروءة بدقة 100% من الصورة—تقدري تسأليني الآن عن ترتيب استخدام المنتجات دي أو هل أي منتج منها يناسب بشرتكِ.`
+        : `I reviewed your shelf photo (${result.detectedItems.length} items detected: ${
+            detectedNames || 'unconfirmed labels'
+          }).\n\n${result.diagnosisSummary}\n\nNote: Visual recognition may mark blurry labels with uncertainty—you can now ask me how to layer these items or whether a specific bottle fits your skin.`;
+
+    const scanMsg: AdvisorMessage = {
+      id: `scan-${Date.now()}`,
+      role: 'assistant',
+      text: summaryText,
+      conflictNotices: conflicts,
+      recommendations: matchedCatalogRecs,
+      shelfScanSummary: {
+        detectedCount: result.detectedItems.length,
+        itemsLabel: detectedNames,
+        gapsCount: (result.routineGaps || []).length,
+      },
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    const updated = [...messages, scanMsg];
+    setMessages(updated);
+    saveCurrentConversation(updated);
+
+    if (closeModal) {
+      setShowScannerModal(false);
+    }
   };
 
-  const startRecycleScan = () => {
-    setIsScanningVideo(true);
-    setRecyclingVerified(null);
-
-    setTimeout(() => {
-      setIsScanningVideo(false);
-      setRecyclingVerified(true);
-      onAddEcoPoints(50);
-      confetti({
-        particleCount: 90,
-        spread: 80,
-        origin: { y: 0.5 },
-        colors: ['#10B981', '#34D399', '#D4AF37'],
-      });
-    }, 2800);
+  const handleSaveCatalogProduct = (productId: string) => {
+    onUpdateRank?.(productId, 'wishlist');
+    setSavedProductIds((prev) => (prev.includes(productId) ? prev : [...prev, productId]));
   };
+
+  const totalHistoryCount = sessions.length + legacyPlans.length;
+  const hasStartedChat = messages.some((m) => m.role === 'user' || Boolean(m.shelfScanSummary));
+
+  const statusText =
+    aiConfigured === true
+      ? language === 'ar'
+        ? 'الذكاء الاصطناعي جاهز'
+        : 'AI Connected'
+      : language === 'ar'
+      ? 'مستشارة زوق التفاعلية'
+      : 'Cosmetic Advisor Ready';
 
   return (
-    <div className="w-full max-w-4xl mx-auto px-3 sm:px-6 py-4 animate-in fade-in duration-300">
-      {/* Top Experience Sub-navigation Bar */}
-      <div
-        className={`flex flex-wrap items-center justify-between gap-3 mb-6 border rounded-2xl p-2.5 text-xs font-semibold ${
-          isDark ? 'bg-[#0E162E] border-slate-800' : 'bg-white border-[#E5E5DF] shadow-xs'
-        }`}
-      >
+    <div
+      dir={language === 'ar' ? 'rtl' : 'ltr'}
+      className="w-full max-w-3xl mx-auto px-3 sm:px-6 py-4 sm:py-6 animate-in fade-in duration-300"
+    >
+      {/* Top Minimal Navigation Bar */}
+      <div className="flex items-center justify-between gap-3 mb-4">
         <button
+          type="button"
           onClick={onBack}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl transition-colors cursor-pointer ${
-            isDark ? 'text-slate-300 hover:text-white hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
+          className={`flex items-center gap-1.5 text-xs font-semibold py-1.5 px-2.5 rounded-lg transition-colors cursor-pointer ${
+            isDark
+              ? 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+              : 'text-slate-700 hover:text-[#0A1128] hover:bg-slate-100'
           }`}
         >
-          <ArrowLeft className="w-4 h-4" />
-          <span>{language === 'ar' ? 'الرجوع للمتجر' : 'Back to Store'}</span>
+          <ArrowLeft className={`w-4 h-4 ${language === 'ar' ? 'rotate-180' : ''}`} />
+          <span className="font-arabic">{language === 'ar' ? 'الرجوع للاستكشاف' : 'Back to Discovery'}</span>
         </button>
 
-        {/* 4 Screen Switcher */}
-        <div
-          className={`flex items-center gap-1 p-1 rounded-xl border ${
-            isDark ? 'bg-[#090E21] border-slate-800' : 'bg-slate-100 border-slate-200'
-          }`}
-        >
-          <button
-            onClick={() => setActiveSubView('concierge')}
-            className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeSubView === 'concierge'
-                ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
-                : 'text-slate-400 hover:text-slate-700 dark:hover:text-white'
-            }`}
-          >
-            <Stethoscope className="w-3.5 h-3.5" />
-            <span>{language === 'ar' ? '1. خبيرة زوق' : '1. Expert'}</span>
-          </button>
+        <div className="flex items-center gap-2">
+          {hasStartedChat && (
+            <button
+              type="button"
+              onClick={handleStartNewChat}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer font-arabic ${
+                isDark
+                  ? 'border-slate-800 text-slate-300 hover:text-white hover:border-slate-700 bg-[#0C142B]'
+                  : 'border-[#E5E5DF] text-slate-700 hover:text-[#0A1128] hover:border-[#D4AF37] bg-white'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{language === 'ar' ? 'استشارة جديدة' : 'New Consultation'}</span>
+            </button>
+          )}
 
           <button
-            onClick={() => setActiveSubView('shelf-scanner')}
-            className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeSubView === 'shelf-scanner'
-                ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
-                : 'text-slate-400 hover:text-slate-700 dark:hover:text-white'
+            type="button"
+            onClick={() => setShowHistory((v) => !v)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer font-arabic ${
+              showHistory
+                ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37] font-bold'
+                : isDark
+                ? 'border-slate-800 text-slate-300 hover:text-white hover:border-slate-700 bg-[#0C142B]'
+                : 'border-[#E5E5DF] text-slate-700 hover:text-[#0A1128] hover:border-[#D4AF37] bg-white'
             }`}
           >
-            <Camera className="w-3.5 h-3.5" />
-            <span>{language === 'ar' ? '2. ماسح الرف بالكاميرا' : '2. Shelf Scanner'}</span>
+            <History className="w-3.5 h-3.5" />
+            <span>
+              {language === 'ar' ? 'السجل' : 'History'} ({totalHistoryCount})
+            </span>
           </button>
-
-          <button
-            onClick={() => setActiveSubView('thinking')}
-            className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeSubView === 'thinking'
-                ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
-                : 'text-slate-400 hover:text-slate-700 dark:hover:text-white'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5" />
-            <span>{language === 'ar' ? '3. بوكس العينات' : '3. Sample Box'}</span>
-          </button>
-
-          <button
-            onClick={() => setActiveSubView('recycling')}
-            className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeSubView === 'recycling'
-                ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
-                : 'text-slate-400 hover:text-slate-700 dark:hover:text-white'
-            }`}
-          >
-            <Sprout className="w-3.5 h-3.5" />
-            <span>{language === 'ar' ? '4. التدوير (+50)' : '4. Recycle'}</span>
-          </button>
-        </div>
-
-        {/* User Eco Points badge */}
-        <div className="flex items-center gap-1.5 px-3 py-1 bg-emerald-950/60 border border-emerald-500/40 rounded-full text-emerald-400 font-mono">
-          <Sprout className="w-3.5 h-3.5" />
-          <span>{userEcoPoints} Eco Points</span>
         </div>
       </div>
 
-      {/* ========================================================
-          SUB-VIEW 1: PHARMACIST AI "خبيرة زوق" (ZAWQ BEAUTY EXPERT)
-         ======================================================== */}
-      {activeSubView === 'concierge' && (
+      {/* Unified Conversational Container */}
+      <div
+        className={`rounded-3xl border flex flex-col overflow-hidden transition-colors min-h-[640px] max-h-[82vh] ${
+          isDark
+            ? 'bg-[#070D1E] border-slate-800 shadow-2xl shadow-black/40'
+            : 'bg-white border-[#E5E5DF] shadow-[0_8px_30px_rgba(10,17,40,0.06)]'
+        }`}
+      >
+        {/* Minimalist Unified Header */}
         <div
-          className={`max-w-2xl mx-auto rounded-[32px] border shadow-2xl p-4 sm:p-6 relative overflow-hidden flex flex-col justify-between min-h-[720px] ${
-            isDark ? 'border-slate-800 bg-[#070D1E]' : 'border-[#E5E5DF] bg-white'
+          className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${
+            isDark ? 'border-slate-800/80 bg-[#0A1128]' : 'border-[#E5E5DF] bg-[#FAF9F5]'
           }`}
         >
-          {/* Header */}
-          <div
-            className={`flex items-center justify-between text-xs pb-3 border-b ${
-              isDark ? 'border-slate-800 text-slate-400' : 'border-[#E5E5DF] text-slate-600'
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 border ${
+                isDark
+                  ? 'bg-[#1C2541] border-[#D4AF37]/50 text-[#D4AF37]'
+                  : 'bg-[#0A1128] border-[#D4AF37]/60 text-[#D4AF37]'
+              }`}
+            >
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h1
+                className={`text-base sm:text-lg font-bold font-serif-brand font-arabic truncate ${
+                  isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+                }`}
+              >
+                {language === 'ar' ? 'خبيرة زوق | Zawq Beauty Advisor' : 'Zawq Beauty Advisor | خبيرة زوق'}
+              </h1>
+              <p className={`text-xs font-arabic truncate ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                {language === 'ar'
+                  ? 'مساعدتك الذكية لفهم احتياجات بشرتك وشعرك واختيار العناية المناسبة.'
+                  : 'Your smart assistant for understanding your skin & hair needs and choosing the right care.'}
+              </p>
+            </div>
+          </div>
+
+          {/* Subtle Verified Status Indicator */}
+          <span
+            className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium font-arabic shrink-0 ${
+              aiConfigured === true
+                ? isDark
+                  ? 'text-emerald-400'
+                  : 'text-emerald-700'
+                : isDark
+                ? 'text-slate-400'
+                : 'text-slate-600'
             }`}
           >
-            <div className="flex items-center gap-3">
-              <div className="relative">
-                <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] p-0.5 flex items-center justify-center shadow-md">
-                  <div className="w-full h-full rounded-full bg-slate-950 flex items-center justify-center text-[#D4AF37]">
-                    <Sparkles className="w-5 h-5" />
-                  </div>
-                </div>
-                <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-slate-950" />
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                aiConfigured === true ? 'bg-emerald-500' : 'bg-[#D4AF37]'
+              }`}
+            />
+            <span>{statusText}</span>
+          </span>
+        </div>
+
+        {/* Quiet Personalization Context & Transparent Fallback Notice Strip */}
+        {!showHistory &&
+          ((tasteDna?.skinType && tasteDna.skinType !== 'All') ||
+            ownedProductIds.length > 0 ||
+            fallbackReason !== null) && (
+            <div
+              className={`px-5 py-2 border-b text-[11px] font-arabic flex flex-wrap items-center justify-between gap-x-3 gap-y-1 ${
+                isDark
+                  ? 'border-slate-800/60 bg-[#091024] text-slate-400'
+                  : 'border-[#E5E5DF] bg-[#F7F6F1] text-slate-600'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {tasteDna?.skinType && tasteDna.skinType !== 'All' && (
+                  <span>
+                    {language === 'ar' ? 'بشرتكِ المسجلة:' : 'Saved skin type:'}{' '}
+                    <strong className={isDark ? 'text-slate-200' : 'text-[#0A1128]'}>
+                      {tasteDna.skinType}
+                    </strong>
+                  </span>
+                )}
+                {tasteDna?.avoidIngredients && tasteDna.avoidIngredients.length > 0 && (
+                  <span>
+                    · {language === 'ar' ? 'تجنب:' : 'Avoiding:'} {tasteDna.avoidIngredients.slice(0, 3).join(', ')}
+                  </span>
+                )}
+                {ownedProductIds.length > 0 && (
+                  <span>
+                    · {ownedProductIds.length} {language === 'ar' ? 'منتجات في مكتبتكِ' : 'owned items considered'}
+                  </span>
+                )}
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3
-                    className={`font-serif-brand font-bold text-base sm:text-lg ${
-                      isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
-                    }`}
+
+              {fallbackReason !== null && (
+                <span className={isDark ? 'text-amber-300/85' : 'text-amber-800'}>
+                  {fallbackReason === 'quota_exhausted'
+                    ? language === 'ar'
+                      ? 'تعمل حالياً بالمستشارة المدمجة مؤقتاً لحين تجدد حصة الذكاء الاصطناعي اليومية.'
+                      : 'Using the built-in Cosmetic Advisor temporarily while daily AI quota resets.'
+                    : fallbackReason === 'timeout'
+                    ? language === 'ar'
+                      ? 'تم الرد عبر المستشارة المدمجة لضمان سرعة واستمرارية المحادثة.'
+                      : 'Answered via the built-in Cosmetic Advisor to keep the chat responsive.'
+                    : language === 'ar'
+                    ? 'مستشارة زوق المدمجة تتولى الرد حالياً.'
+                    : 'Built-in Cosmetic Advisor is responding right now.'}
+                </span>
+              )}
+            </div>
+          )}
+
+        {/* HISTORY VIEW (Preserves Consultation History & Clear History) */}
+        {showHistory ? (
+          <div className="flex-1 overflow-y-auto p-5 space-y-4 font-arabic">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className={`text-sm font-bold ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
+                {language === 'ar' ? 'سجل الاستشارات السابقة' : 'Saved Consultation History'}
+              </h2>
+
+              <div className="flex items-center gap-2">
+                {totalHistoryCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearHistory}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-500/40 text-rose-500 text-xs font-semibold hover:bg-rose-500/10 cursor-pointer transition-colors"
                   >
-                    <span>{language === 'ar' ? 'خبيرة زوق' : 'Zawq Beauty Expert'}</span>
-                    <span className="text-[#D4AF37] text-xs font-sans ml-1.5 font-bold">
-                      (Beauty Advisor)
-                    </span>
-                  </h3>
-                  <span className="px-2 py-0.5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/30 text-[#D4AF37] text-[10px] font-bold">
-                    COSMETIC EXPERT
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 font-arabic">
-                  {language === 'ar'
-                    ? 'خبيرة زوق • استشارية التجميل والعناية الروتينية بالبشرة'
-                    : 'Zawq Advisor • Cosmetic Skincare & Routine Consultant'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping inline-block" />
-              <span>{language === 'ar' ? 'متصلة الآن' : 'Online'}</span>
-            </div>
-          </div>
-
-          {/* Medical Disclaimer Banner */}
-          <div className="my-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2 text-xs">
-            <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <p className="text-amber-200/90 font-arabic leading-relaxed text-[11px]">
-              {language === 'ar'
-                ? 'تنبيه: جميع التوجيهات والمقترحات المقدمة هي إرشادات تجميلية روتينية للعناية اليومية بالبشرة والشعر، ولا تُعد تشخيصاً طبياً أو علاجاً سريرياً أو بديلاً عن استشارة طبيب الأمراض الجلدية المختص.'
-                : 'Notice: All recommendations and guidance are cosmetic daily routine suggestions and do not constitute clinical diagnoses, medical treatments, or a substitute for professional dermatological consultation.'}
-            </p>
-          </div>
-
-          {/* Shelf Scanner Vision AI Banner */}
-          <div
-            onClick={() => setActiveSubView('shelf-scanner')}
-            className={`my-2 p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
-              isDark
-                ? 'bg-gradient-to-r from-[#1C2541] via-[#14203e] to-[#0A1128] border-[#D4AF37]/50 hover:border-[#D4AF37] shadow-md shadow-black/30'
-                : 'bg-gradient-to-r from-amber-50 to-white border-amber-300 hover:border-[#D4AF37] shadow-xs'
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] text-slate-950 flex items-center justify-center font-bold shadow-md shrink-0">
-                <Camera className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <h4 className="text-xs font-bold text-white font-arabic">
-                    {language === 'ar' ? 'ماسح رف الحمام الذكي بالكاميرا' : 'AI Bathroom Shelf Camera Scanner'}
-                  </h4>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-[#D4AF37] text-slate-950 font-bold font-mono">
-                    VISION
-                  </span>
-                </div>
-                <p className="text-[10px] text-slate-400 font-arabic">
-                  {language === 'ar'
-                    ? 'صوري رفكِ الحالي لكشف ما تملكينه فوراً واكتشاف نواقص الروتين'
-                    : 'Scan your vanity bottles to add owned items & fill routine gaps'}
-                </p>
-              </div>
-            </div>
-            <ArrowRight className="w-4 h-4 text-[#D4AF37] shrink-0" />
-          </div>
-
-          {/* Quick Problem Selector Carousel / Pills */}
-          <div className="py-2.5 border-b border-slate-800/40">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">
-              {language === 'ar' ? 'حددي استشارتكِ الصيدلانية:' : 'Quick Clinical Diagnosis:'}
-            </span>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-              <button
-                onClick={() => handleDiagnoseConcern('acne')}
-                className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
-                  selectedConcern === 'acne'
-                    ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#D4AF37]'
-                    : isDark
-                    ? 'bg-[#0E1736] hover:bg-[#14214d] border-slate-700/80 text-slate-200'
-                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
-                }`}
-              >
-                <div className="w-6 h-6 rounded-lg bg-rose-500/10 text-rose-400 flex items-center justify-center shrink-0">
-                  <Activity className="w-3.5 h-3.5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold truncate">
-                    {language === 'ar' ? 'حب الشباب والمسام' : 'Acne & Pores'}
-                  </p>
-                  <p className="text-[9px] text-slate-400">Salicylic Acid</p>
-                </div>
-              </button>
-
-              <button
-                onClick={() => handleDiagnoseConcern('pigmentation')}
-                className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
-                  selectedConcern === 'pigmentation'
-                    ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#D4AF37]'
-                    : isDark
-                    ? 'bg-[#0E1736] hover:bg-[#14214d] border-slate-700/80 text-slate-200'
-                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
-                }`}
-              >
-                <div className="w-6 h-6 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0">
-                  <Sparkle className="w-3.5 h-3.5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold truncate">
-                    {language === 'ar' ? 'التصبغات والبقع' : 'Pigmentation'}
-                  </p>
-                  <p className="text-[9px] text-slate-400">Alpha Arbutin</p>
-                </div>
-              </button>
-
-              <button
-                onClick={() => handleDiagnoseConcern('hairloss')}
-                className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
-                  selectedConcern === 'hairloss'
-                    ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#D4AF37]'
-                    : isDark
-                    ? 'bg-[#0E1736] hover:bg-[#14214d] border-slate-700/80 text-slate-200'
-                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
-                }`}
-              >
-                <div className="w-6 h-6 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
-                  <Sprout className="w-3.5 h-3.5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold truncate">
-                    {language === 'ar' ? 'تساقط الشعر' : 'Hair Loss'}
-                  </p>
-                  <p className="text-[9px] text-slate-400">Rosemary + Peptides</p>
-                </div>
-              </button>
-
-              <button
-                onClick={() => handleDiagnoseConcern('dryness')}
-                className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
-                  selectedConcern === 'dryness'
-                    ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#D4AF37]'
-                    : isDark
-                    ? 'bg-[#0E1736] hover:bg-[#14214d] border-slate-700/80 text-slate-200'
-                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
-                }`}
-              >
-                <div className="w-6 h-6 rounded-lg bg-sky-500/10 text-sky-400 flex items-center justify-center shrink-0">
-                  <Droplets className="w-3.5 h-3.5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold truncate">
-                    {language === 'ar' ? 'الجفاف وترميم الحاجز' : 'Dryness & Barrier'}
-                  </p>
-                  <p className="text-[9px] text-slate-400">Ceramides + HA</p>
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {/* Conversation Feed */}
-          <div className="flex-1 overflow-y-auto py-3 space-y-4 pr-1">
-            {chatHistory.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex flex-col ${
-                  msg.sender === 'user' ? 'items-end' : 'items-start'
-                } animate-in fade-in duration-300`}
-              >
-                {/* Bubble */}
-                <div
-                  className={`max-w-[92%] rounded-2xl p-4 text-xs leading-relaxed ${
-                    msg.sender === 'user'
-                      ? 'bg-[#1C2C5E] text-white rounded-tr-none border border-[#D4AF37]/30 font-medium'
-                      : isDark
-                      ? 'bg-[#0E1736] text-slate-200 rounded-tl-none border border-slate-700/80 shadow-lg'
-                      : 'bg-slate-50 text-slate-800 rounded-tl-none border border-slate-200 shadow-sm'
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{language === 'ar' ? 'مسح السجل' : 'Clear History'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowHistory(false)}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                    isDark
+                      ? 'border-slate-700 text-slate-300 hover:text-white'
+                      : 'border-[#E5E5DF] text-slate-700 hover:text-[#0A1128]'
                   }`}
                 >
-                  {msg.sender === 'expert' && (
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#D4AF37] mb-1.5 font-arabic">
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>{language === 'ar' ? 'خبيرة زوق • استشارية العناية التجميلية' : 'Zawq Advisor • Beauty Expert'}</span>
-                    </div>
-                  )}
-                  <p className="font-arabic whitespace-pre-line text-[12px]">{msg.text}</p>
+                  {language === 'ar' ? 'العودة للمحادثة' : 'Back to Chat'}
+                </button>
+              </div>
+            </div>
 
-                  {/* ACTIVE INGREDIENT HIGHLIGHT CARD (Cosmetic Guidance) */}
-                  {msg.activeIngredientCard && (
-                    <div className="mt-3 p-3.5 rounded-2xl bg-gradient-to-br from-[#121B3A] to-[#0A1024] border-2 border-[#D4AF37]/60 shadow-xl text-left">
-                      <div className="flex items-center justify-between pb-2 border-b border-[#D4AF37]/30 mb-2">
-                        <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-lg bg-[#D4AF37]/20 text-[#D4AF37] flex items-center justify-center font-bold">
-                            <Pill className="w-4 h-4" />
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                              {language === 'ar' ? 'المكون الفعال التجميلي الأنسب' : 'Key Cosmetic Active Ingredient'}
-                            </span>
-                            <h4 className="text-sm font-bold text-[#F3E5AB]">
-                              {language === 'ar'
-                                ? msg.activeIngredientCard.nameAr
-                                : msg.activeIngredientCard.nameEn}
-                            </h4>
-                          </div>
-                        </div>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-mono">
-                          COSMETIC GRADE
-                        </span>
-                      </div>
-
-                      <div className="space-y-2 text-[11px]">
-                        <div>
-                          <span className="font-bold text-[#D4AF37] block font-arabic mb-0.5">
-                            {language === 'ar' ? 'الفوائد التجميلية وآلية التأثير:' : 'Cosmetic Benefits & Action:'}
-                          </span>
-                          <p className="text-slate-200 font-arabic leading-relaxed">
-                            {language === 'ar'
-                              ? msg.activeIngredientCard.benefitAr
-                              : msg.activeIngredientCard.benefitEn}
-                          </p>
-                        </div>
-
-                        {/* Synergies & Incompatibilities */}
-                        {(msg.activeIngredientCard.compatibilityAr || msg.activeIngredientCard.compatibilityEn) && (
-                          <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-700/80 text-[10px] font-arabic space-y-1">
-                            <span className="font-bold text-[#D4AF37] block uppercase tracking-wider flex items-center gap-1">
-                              <ShieldCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
-                              <span>{language === 'ar' ? 'التوافق والتعارض التجميلي:' : 'Compatibility & Layering:'}</span>
-                            </span>
-                            <p className="text-slate-300 leading-relaxed">
-                              {language === 'ar'
-                                ? msg.activeIngredientCard.compatibilityAr
-                                : msg.activeIngredientCard.compatibilityEn}
-                            </p>
-                          </div>
-                        )}
-
-                        <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 font-arabic text-[10px]">
-                          <strong>{language === 'ar' ? 'إرشادات الاستخدام الآمن:' : 'Safe Application Guidelines:'} </strong>
-                          {language === 'ar'
-                            ? msg.activeIngredientCard.cautionAr
-                            : msg.activeIngredientCard.cautionEn}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* MATCHING PRODUCTS FROM DATABASE WITH "Why I chose this for you" */}
-                  {msg.recommendations && (
-                    <div className="mt-3.5 space-y-2.5 pt-2 border-t border-slate-700/60">
-                      <span className="text-[10px] font-bold text-[#D4AF37] uppercase tracking-wider block font-arabic">
-                        {language === 'ar'
-                          ? 'عينات 2ml مطابقة في قاعدة بيانات مصر:'
-                          : 'Matching 2ml Samples from Database:'}
+            {totalHistoryCount === 0 ? (
+              <div
+                className={`p-10 rounded-2xl border text-center text-xs ${
+                  isDark ? 'border-slate-800 text-slate-400' : 'border-[#E5E5DF] text-slate-600'
+                }`}
+              >
+                {language === 'ar'
+                  ? 'لا توجد استشارات محفوظة بعد. ابدئي محادثة مع خبيرة زوق وسيتم حفظها هنا تلقائياً.'
+                  : 'No saved consultations yet. Start a conversation with Zawq Beauty Advisor and it will be saved here.'}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {sessions.map((session) => (
+                  <div
+                    key={session.id}
+                    onClick={() => {
+                      setMessages(session.messages);
+                      setShowHistory(false);
+                    }}
+                    className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
+                      isDark
+                        ? 'bg-[#0C142B] border-slate-800 hover:border-[#D4AF37]'
+                        : 'bg-[#FAF9F5] border-[#E5E5DF] hover:border-[#D4AF37]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+                      <span className={`font-bold truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                        {session.title}
                       </span>
-                      {msg.recommendations.map((item) => (
-                        <div
-                          key={item.id}
-                          className="p-3 rounded-xl bg-[#090F24] border border-[#D4AF37]/40 flex flex-col gap-2 shadow-md hover:border-[#D4AF37] transition-all"
-                        >
-                          <div className="flex items-center gap-3">
-                            <div className="w-14 h-14 rounded-xl overflow-hidden bg-white/5 border border-slate-700 shrink-0 p-1 flex items-center justify-center">
-                              <img
-                                src={item.image}
-                                alt={item.name}
-                                className="w-full h-full object-contain"
-                                referrerPolicy="no-referrer"
-                              />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between">
-                                <span className="text-[10px] text-[#D4AF37] font-bold uppercase tracking-wider truncate">
-                                  {item.brand}
-                                </span>
-                                <span className="text-[11px] font-bold text-[#D4AF37] font-mono">
-                                  {item.samplePriceEgp} EGP <span className="text-[9px] text-slate-400 font-normal">/ 2ml</span>
-                                </span>
-                              </div>
-                              <h5 className="text-xs font-bold text-white truncate">{item.name}</h5>
-                              <p className="text-[10px] text-slate-400 font-mono">
-                                Full Size: {item.priceEgp} EGP (Save ~90% sampling)
+                      <span className="font-mono text-slate-500 shrink-0">
+                        {session.createdAt.slice(0, 10)}
+                      </span>
+                    </div>
+                    <p className={`text-xs line-clamp-2 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                      {session.messages[session.messages.length - 1]?.text}
+                    </p>
+                  </div>
+                ))}
+
+                {legacyPlans.map((plan) => (
+                  <div
+                    key={plan.id}
+                    onClick={() => {
+                      const stepsText = [
+                        plan.summary,
+                        plan.amSteps?.length
+                          ? `\nAM: ${plan.amSteps.join(' · ')}`
+                          : '',
+                        plan.pmSteps?.length
+                          ? `\nPM: ${plan.pmSteps.join(' · ')}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join('');
+                      setMessages([
+                        createWelcomeMessage(language),
+                        {
+                          id: `user-${plan.id}`,
+                          role: 'user',
+                          text: plan.concern,
+                          timestamp: plan.createdAt.slice(0, 10),
+                        },
+                        {
+                          id: `assistant-${plan.id}`,
+                          role: 'assistant',
+                          text: stepsText,
+                          recommendations: (plan.recommendedProducts || []).map((p) => ({
+                            productId: p.id,
+                            rationale: language === 'ar' ? 'ترشيح محفوظ من خطتكِ السابقة.' : 'Saved recommendation from your previous routine plan.',
+                          })),
+                          timestamp: plan.createdAt.slice(0, 10),
+                        },
+                      ]);
+                      setShowHistory(false);
+                    }}
+                    className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
+                      isDark
+                        ? 'bg-[#0C142B] border-slate-800 hover:border-[#D4AF37]'
+                        : 'bg-[#FAF9F5] border-[#E5E5DF] hover:border-[#D4AF37]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+                      <span className={`font-bold truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                        {plan.concern}
+                      </span>
+                      <span className="font-mono text-slate-500 shrink-0">
+                        {plan.createdAt.slice(0, 10)}
+                      </span>
+                    </div>
+                    <p className={`text-xs line-clamp-2 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                      {plan.summary}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* MAIN CONVERSATION FEED */
+          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
+            {messages.map((msg) => {
+              const isUser = msg.role === 'user';
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} animate-in fade-in duration-200`}
+                >
+                  <div
+                    dir="auto"
+                    className={`max-w-[90%] sm:max-w-[82%] rounded-2xl px-4 py-3.5 text-xs sm:text-[13px] leading-relaxed ${
+                      isUser
+                        ? isDark
+                          ? 'bg-[#1C2C5E] text-white border border-[#D4AF37]/30'
+                          : 'bg-[#0A1128] text-white'
+                        : msg.redFlag
+                        ? isDark
+                          ? 'bg-rose-950/25 border border-rose-500/40 text-rose-100'
+                          : 'bg-rose-50 border border-rose-200 text-rose-950'
+                        : isDark
+                        ? 'bg-[#0E1736] border border-slate-800 text-slate-100'
+                        : 'bg-[#FAF9F5] border border-[#E5E5DF] text-[#0A1128]'
+                    }`}
+                  >
+                    {msg.redFlag && msg.redFlagTitle && (
+                      <div className="flex items-center gap-2 font-bold text-rose-500 mb-1.5 font-arabic">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        <span>{msg.redFlagTitle}</span>
+                      </div>
+                    )}
+
+                    <p className="font-arabic whitespace-pre-line">{msg.text}</p>
+
+                    {/* Shelf Scan Context Summary */}
+                    {msg.shelfScanSummary && (
+                      <div
+                        className={`mt-3 pt-2.5 border-t text-[11px] font-arabic flex flex-wrap items-center gap-2 ${
+                          isDark ? 'border-slate-700/60 text-slate-300' : 'border-[#E5E5DF] text-slate-700'
+                        }`}
+                      >
+                        <Camera className="w-3.5 h-3.5 text-[#8C6D1F] dark:text-[#D4AF37] shrink-0" />
+                        <span>
+                          {language === 'ar'
+                            ? `المنتجات المرصودة: ${msg.shelfScanSummary.detectedCount}`
+                            : `Items detected: ${msg.shelfScanSummary.detectedCount}`}
+                        </span>
+                        {msg.shelfScanSummary.gapsCount > 0 && (
+                          <span>
+                            ·{' '}
+                            {language === 'ar'
+                              ? `ملاحظات روتين: ${msg.shelfScanSummary.gapsCount}`
+                              : `Routine notes: ${msg.shelfScanSummary.gapsCount}`}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Deterministic Active Ingredient Safety / Conflict Notices */}
+                    {msg.conflictNotices && msg.conflictNotices.length > 0 && (
+                      <div
+                        className={`mt-3 p-3 rounded-xl border text-[11px] font-arabic space-y-1.5 ${
+                          isDark
+                            ? 'bg-amber-950/25 border-amber-500/30 text-amber-200'
+                            : 'bg-amber-50 border-amber-200 text-amber-950'
+                        }`}
+                      >
+                        {msg.conflictNotices.map((notice) => (
+                          <div key={notice.id} className="flex items-start gap-2">
+                            <ShieldAlert className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                            <div>
+                              <p className="font-bold">
+                                {language === 'ar' ? notice.titleAr : notice.titleEn}
+                              </p>
+                              <p className="opacity-90 mt-0.5 leading-relaxed">
+                                {language === 'ar' ? notice.detailAr : notice.detailEn}
                               </p>
                             </div>
                           </div>
+                        ))}
+                      </div>
+                    )}
 
-                          {/* Requirement: "Why I chose this for you" */}
-                          <div className="bg-[#121B38] p-2.5 rounded-xl border border-slate-700/60 text-[11px] font-arabic">
-                            <span className="font-bold text-[#D4AF37] block mb-1 flex items-center gap-1.5">
-                              <Info className="w-3.5 h-3.5 text-[#D4AF37]" />
-                              <span>
-                                {language === 'ar' ? 'لماذا اخترت هذا لكِ صيدلانياً:' : 'Why I chose this for you:'}
-                              </span>
-                            </span>
-                            <span className="text-slate-300 leading-relaxed block">
-                              {language === 'ar' ? item.whyChosenAr : item.whyChosen}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Quick Reply Chips */}
-                {msg.chips && msg.chips.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mt-2.5 max-w-[95%]">
-                    {msg.chips.map((chip, idx) => (
-                      <button
-                        key={idx}
-                        onClick={() => handleChipClick(chip)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-all cursor-pointer font-arabic ${
-                          chip.includes('135') || chip.includes('البوكس')
-                            ? 'bg-[#D4AF37] text-slate-950 font-bold border-[#D4AF37] shadow-md hover:brightness-105'
-                            : isDark
-                            ? 'bg-[#141F40] hover:bg-[#D4AF37] hover:text-slate-950 text-slate-200 border-slate-700/80 hover:border-[#D4AF37]'
-                            : 'bg-white hover:bg-[#D4AF37] hover:text-slate-950 text-slate-700 border-[#E5E5DF] hover:border-[#D4AF37] shadow-xs'
+                    {/* Contextual Catalog Product Recommendations (Verified Facts vs AI Rationale) */}
+                    {msg.recommendations && msg.recommendations.length > 0 && (
+                      <div
+                        className={`mt-3.5 pt-3 border-t space-y-2.5 ${
+                          isDark ? 'border-slate-700/50' : 'border-[#E5E5DF]'
                         }`}
                       >
-                        {chip}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
+                        <p
+                          className={`text-[11px] font-bold font-arabic ${
+                            isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                          }`}
+                        >
+                          {language === 'ar'
+                            ? 'خيارات مطابقة من كتالوج زوق الموثق:'
+                            : 'Relevant Verified Catalog Matches:'}
+                        </p>
 
-          {/* Interactive Input Form */}
-          <form onSubmit={handleSendMessage} className="relative flex items-center pt-2">
+                        <div className="space-y-2">
+                          {msg.recommendations.map((rec) => {
+                            const prod = products.find((p) => p.id === rec.productId);
+                            if (!prod) return null;
+                            const isSaved = savedProductIds.includes(prod.id);
+                            const isOwned = ownedProductIds.includes(prod.id);
+                            const verifiedPrice =
+                              typeof prod.priceEgp === 'number' && prod.priceEgp > 0
+                                ? `${prod.priceEgp.toLocaleString()} EGP`
+                                : language === 'ar'
+                                ? 'السعر غير متوفر'
+                                : 'Price unavailable';
+
+                            return (
+                              <div
+                                key={prod.id}
+                                onClick={() => onOpenProductDetail?.(prod)}
+                                className={`p-3 rounded-xl border transition-colors cursor-pointer ${
+                                  isDark
+                                    ? 'bg-[#091024] border-slate-700/80 hover:border-[#D4AF37]'
+                                    : 'bg-white border-[#E5E5DF] hover:border-[#D4AF37]'
+                                }`}
+                              >
+                                <div className="flex items-start gap-3">
+                                  <img
+                                    src={prod.imageUrl}
+                                    alt={prod.name}
+                                    className="w-12 h-12 rounded-lg object-cover border border-slate-700/20 shrink-0"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span
+                                        className={`text-[10px] font-bold uppercase tracking-wide truncate ${
+                                          isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                                        }`}
+                                      >
+                                        {prod.brand}
+                                        {isOwned
+                                          ? ` · ${language === 'ar' ? 'لديكِ بالفعل' : 'Owned'}`
+                                          : ''}
+                                      </span>
+                                      <span
+                                        className={`text-[11px] font-mono font-bold tabular-nums shrink-0 ${
+                                          isDark ? 'text-slate-200' : 'text-[#0A1128]'
+                                        }`}
+                                      >
+                                        {verifiedPrice}
+                                      </span>
+                                    </div>
+
+                                    <h4
+                                      className={`text-xs font-bold truncate mt-0.5 ${
+                                        isDark ? 'text-white' : 'text-[#0A1128]'
+                                      }`}
+                                    >
+                                      {language === 'ar' && prod.nameAr ? prod.nameAr : prod.name}
+                                    </h4>
+
+                                    <p
+                                      className={`text-[10px] mt-0.5 ${
+                                        isDark ? 'text-slate-400' : 'text-slate-600'
+                                      }`}
+                                    >
+                                      {prod.size || prod.category}
+                                      {typeof prod.rating === 'number' ? ` · ★ ${prod.rating.toFixed(1)}` : ''}
+                                      {' · '}
+                                      {language === 'ar' ? 'بيانات موثقة' : 'Catalog info'}
+                                    </p>
+
+                                    {rec.rationale && (
+                                      <p
+                                        className={`text-[11px] font-arabic mt-1.5 leading-relaxed ${
+                                          isDark ? 'text-slate-300' : 'text-slate-700'
+                                        }`}
+                                      >
+                                        {rec.rationale}
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  {onUpdateRank && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleSaveCatalogProduct(prod.id);
+                                      }}
+                                      aria-label={language === 'ar' ? 'حفظ في المكتبة' : 'Save to Library'}
+                                      title={language === 'ar' ? 'حفظ في المكتبة' : 'Save to Library'}
+                                      className={`p-2 rounded-lg border transition-colors shrink-0 cursor-pointer ${
+                                        isSaved
+                                          ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#8C6D1F] dark:text-[#D4AF37]'
+                                          : isDark
+                                          ? 'border-slate-700 text-slate-400 hover:text-[#D4AF37]'
+                                          : 'border-[#E5E5DF] text-slate-500 hover:text-[#8C6D1F]'
+                                      }`}
+                                    >
+                                      <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Optional Conversation Starters: Shown ONLY before the first user message */}
+            {!hasStartedChat && !isLoading && (
+              <div className="pt-1 space-y-2 animate-in fade-in duration-300">
+                <p
+                  className={`text-[11px] font-medium font-arabic ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  {language === 'ar'
+                    ? 'يمكنكِ البدء بأحد المواضيع أو كتابة سؤالكِ بحرية:'
+                    : 'Optional starters, or type anything in your own words:'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {CONVERSATION_STARTERS.map((starter) => (
+                    <button
+                      key={starter.id}
+                      type="button"
+                      onClick={() =>
+                        sendMessage(language === 'ar' ? starter.promptAr : starter.promptEn)
+                      }
+                      className={`px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer font-arabic ${
+                        isDark
+                          ? 'bg-[#0E1736] border-slate-700/80 text-slate-200 hover:border-[#D4AF37] hover:text-[#D4AF37]'
+                          : 'bg-white border-[#E5E5DF] text-[#0A1128] hover:border-[#D4AF37] hover:bg-[#FAF9F5]'
+                      }`}
+                    >
+                      {language === 'ar' ? starter.ar : starter.en}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Loading Indicator while Advisor responds */}
+            {isLoading && (
+              <div className="flex items-start animate-in fade-in duration-200">
+                <div
+                  className={`px-4 py-3 rounded-2xl border flex items-center gap-2 text-xs font-arabic ${
+                    isDark
+                      ? 'bg-[#0E1736] border-slate-800 text-slate-300'
+                      : 'bg-[#FAF9F5] border-[#E5E5DF] text-slate-700'
+                  }`}
+                >
+                  <Loader2 className="w-3.5 h-3.5 text-[#D4AF37] animate-spin" />
+                  <span>{language === 'ar' ? 'خبيرة زوق تفكر في إجابتكِ...' : 'Thinking about your question...'}</span>
+                </div>
+              </div>
+            )}
+
+            <div ref={messagesEndRef} />
+          </div>
+        )}
+
+        {/* Persistent Message Composer + Subtle Shelf Scanner Camera Action */}
+        <div
+          className={`px-4 sm:px-5 pt-3 pb-3.5 border-t ${
+            isDark ? 'border-slate-800 bg-[#0A1128]' : 'border-[#E5E5DF] bg-[#FAF9F5]'
+          }`}
+        >
+          <form onSubmit={handleFormSubmit} className="flex items-center gap-2">
+            {/* Subtle Optional Smart Shelf Scanner Trigger */}
+            <button
+              type="button"
+              onClick={() => setShowScannerModal(true)}
+              aria-label={language === 'ar' ? 'فتح ماسح رف المنتجات بالكاميرا' : 'Open Smart Shelf Scanner'}
+              title={language === 'ar' ? 'ماسح رف المنتجات (اختياري)' : 'Smart Shelf Scanner (Optional)'}
+              className={`p-2.5 rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                isDark
+                  ? 'border-slate-700/80 bg-[#0E1736] text-slate-400 hover:text-[#D4AF37] hover:border-[#D4AF37]/50'
+                  : 'border-[#E5E5DF] bg-white text-slate-600 hover:text-[#8C6D1F] hover:border-[#D4AF37]'
+              }`}
+            >
+              <Camera className="w-4 h-4" />
+            </button>
+
             <input
+              ref={inputRef}
               type="text"
-              value={inputMessage}
-              onChange={(e) => setInputMessage(e.target.value)}
+              dir="auto"
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              disabled={isLoading}
               placeholder={
                 language === 'ar'
-                  ? 'اسألي د. نورهان (مثال: عندي رؤوس سوداء ودهون في الأنف)...'
-                  : 'Ask Dr. Nourhan (e.g. My cheeks are red and flaking)...'
+                  ? 'اكتبي سؤالكِ هنا بحرية (مثال: لمعان، فراغات، تعارض مكونات، أو اسم منتج)...'
+                  : 'Ask anything about your skin, hair, ingredients, or a product...'
               }
-              className={`w-full py-3.5 pl-4 pr-20 rounded-full text-xs placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37] ${
-                isDark ? 'bg-[#0E1736] border border-slate-700 text-white' : 'bg-slate-50 border border-slate-200 text-slate-900'
+              className={`flex-1 py-2.5 px-4 rounded-xl border text-xs sm:text-sm font-arabic focus:outline-none focus:border-[#D4AF37] transition-colors ${
+                isDark
+                  ? 'bg-[#0E1736] border-slate-700/80 text-white placeholder:text-slate-500'
+                  : 'bg-white border-[#E5E5DF] text-[#0A1128] placeholder:text-slate-400'
               }`}
             />
+
             <button
               type="submit"
-              className="absolute right-1.5 w-9 h-9 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 flex items-center justify-center font-bold hover:brightness-110 transition-all cursor-pointer shadow-md"
+              disabled={isLoading || !inputText.trim()}
+              aria-label={language === 'ar' ? 'إرسال' : 'Send'}
+              className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shrink-0 ${
+                inputText.trim() && !isLoading
+                  ? 'bg-[#D4AF37] text-slate-950 hover:brightness-105 cursor-pointer shadow-sm'
+                  : isDark
+                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                  : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+              }`}
             >
-              <ArrowRight className="w-4 h-4" />
+              {isLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <>
+                  <Send className={`w-3.5 h-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />
+                  <span className="hidden sm:inline font-arabic">
+                    {language === 'ar' ? 'إرسال' : 'Send'}
+                  </span>
+                </>
+              )}
             </button>
           </form>
-        </div>
-      )}
 
-      {/* ========================================================
-          SUB-VIEW 2: DISCOVERY ROUTINE BOX BUILDER
-         ======================================================== */}
-      {activeSubView === 'thinking' && (
-        <div
-          className={`max-w-md mx-auto rounded-[32px] border shadow-2xl p-6 relative overflow-hidden flex flex-col justify-between min-h-[660px] ${
-            isDark ? 'border-slate-800 bg-[#070D1E]' : 'border-[#E5E5DF] bg-white'
-          }`}
-        >
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800/60">
-            <button onClick={() => setActiveSubView('concierge')} className="p-1 hover:text-[#D4AF37] cursor-pointer">
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <div className="flex items-center gap-1.5">
-              <Box className="w-4 h-4 text-[#D4AF37]" />
-              <span className="font-bold text-sm">
-                {language === 'ar' ? 'بوكس استكشاف ذوق الطبي' : 'Zawq Discovery Routine Box'}
-              </span>
-            </div>
-            <div className="w-5" />
-          </div>
-
-          <div className="my-auto py-4 space-y-4 text-center">
-            <div className="relative w-28 h-28 mx-auto rounded-3xl bg-gradient-to-br from-[#D4AF37]/30 to-[#0E162E] border-2 border-[#D4AF37] flex items-center justify-center p-3 shadow-2xl">
-              <Box className="w-14 h-14 text-[#D4AF37] animate-bounce" />
-              <span className="absolute -top-2 -right-2 px-2 py-0.5 rounded-full bg-emerald-500 text-slate-950 font-bold text-[10px]">
-                3 x 2ml
-              </span>
-            </div>
-
-            <div>
-              <h3 className="text-lg font-bold text-white font-arabic">
-                {language === 'ar' ? 'بوكس العينات السريري المخصص' : 'Your Prescribed Clinical Box'}
-              </h3>
-              <p className="text-xs text-slate-400 max-w-xs mx-auto mt-1 font-arabic">
-                {language === 'ar'
-                  ? '3 عينات 2ml بأعلى تركيز من المواد الفعالة تناسب نوع بشرتكِ بالضبط لحمايتكِ من الشراء الخاطئ.'
-                  : '3 targeted 2ml samples formulated with exact actives for your barrier before full investment.'}
-              </p>
-            </div>
-
-            <div className="bg-[#0A1128] border border-slate-700/80 rounded-2xl p-4 text-left">
-              <div className="flex items-center justify-between text-xs mb-2">
-                <span className="text-slate-400">Total Samples Value (Full Size Equiv):</span>
-                <span className="line-through text-slate-500">1,850 EGP</span>
-              </div>
-              <div className="flex items-center justify-between text-sm font-bold border-t border-slate-800 pt-2">
-                <span className="text-white">Zawq Discovery Price:</span>
-                <span className="text-[#D4AF37] text-base font-mono">135 EGP</span>
-              </div>
-            </div>
-          </div>
-
-          <button
-            onClick={handleAddToCart}
-            className="w-full py-3.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-sm shadow-xl shadow-[#D4AF37]/30 hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic flex items-center justify-center gap-2"
+          {/* Calm, Unobtrusive Cosmetic Guidance Disclaimer */}
+          <p
+            className={`mt-2 text-[11px] font-arabic flex items-center justify-center gap-1.5 text-center ${
+              isDark ? 'text-slate-500' : 'text-slate-500'
+            }`}
           >
-            <ShoppingCart className="w-4 h-4 fill-slate-950" />
-            <span>{language === 'ar' ? 'اطلبي بوكس العينات الآن (135 ج.م)' : 'Order Discovery Box (135 EGP)'}</span>
-          </button>
+            <Info className="w-3 h-3 shrink-0 opacity-75" />
+            <span>
+              {language === 'ar'
+                ? 'إرشادات خبيرة زوق تجميلية وتوعوية، ولا تُعد تشخيصًا طبيًا أو بديلًا عن استشارة الطبيب المختص.'
+                : 'Zawq Beauty Advisor provides cosmetic educational guidance and is not a medical diagnosis or substitute for a dermatologist.'}
+            </span>
+          </p>
         </div>
-      )}
+      </div>
 
-      {/* ========================================================
-          SUB-VIEW 2: AI BATHROOM SHELF SCANNER
-         ======================================================== */}
-      {activeSubView === 'shelf-scanner' && (
-        <div className="max-w-3xl mx-auto">
-          <BathroomShelfScanner
-            products={products}
-            onAddToLibrary={onUpdateRank}
-            onOrderSample={(prod) => onOrderSampleBox([prod])}
-            onOpenProductDetail={onOpenProductDetail}
-            onAddEcoPoints={onAddEcoPoints}
-            language={language}
-            theme={theme}
-            onClose={() => setActiveSubView('concierge')}
-          />
-        </div>
-      )}
-
-      {/* ========================================================
-          SUB-VIEW 4: SMART RECYCLING VERIFICATION (+50 ECO POINTS)
-         ======================================================== */}
-      {activeSubView === 'recycling' && (
+      {/* Optional Smart Shelf Scanner Overlay Modal (Accessible from Composer Camera Icon) */}
+      {showScannerModal && (
         <div
-          className={`max-w-md mx-auto rounded-[32px] border shadow-2xl p-6 relative overflow-hidden flex flex-col justify-between min-h-[660px] ${
-            isDark ? 'border-slate-800 bg-[#070D1E]' : 'border-[#E5E5DF] bg-white'
-          }`}
+          onClick={() => setShowScannerModal(false)}
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto animate-in fade-in duration-200"
         >
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800/60">
-            <button onClick={() => setActiveSubView('concierge')} className="p-1 hover:text-[#D4AF37] cursor-pointer">
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <div className="flex items-center gap-1.5">
-              <Sprout className="w-4 h-4 text-emerald-400" />
-              <span className="font-bold text-sm">
-                {language === 'ar' ? 'التحقق الذكي من التدوير' : 'Smart Bottle Return'}
-              </span>
-            </div>
-            <div className="w-5" />
-          </div>
-
-          <div className="my-auto py-4 text-center space-y-4">
-            <div className="relative w-48 h-48 mx-auto rounded-3xl bg-slate-900 border-2 border-emerald-500/50 overflow-hidden flex flex-col items-center justify-center p-4">
-              {isScanningVideo ? (
-                <div className="flex flex-col items-center gap-2">
-                  <div className="w-12 h-12 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-                  <p className="text-xs text-emerald-400 font-bold animate-pulse font-arabic">
-                    {language === 'ar' ? 'جارٍ فحص قارورة العينة والباركود...' : 'Scanning sample vial barcode...'}
-                  </p>
-                </div>
-              ) : recyclingVerified ? (
-                <div className="flex flex-col items-center gap-2 animate-in zoom-in-50 duration-300">
-                  <CheckCircle2 className="w-14 h-14 text-emerald-400" />
-                  <p className="text-xs font-bold text-white font-arabic">
-                    {language === 'ar' ? 'تم تأكيد التدوير بنجاح!' : 'Recycling Verified!'}
-                  </p>
-                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold font-mono">
-                    +50 Eco Points Added
-                  </span>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-2">
-                  <Camera className="w-12 h-12 text-slate-500" />
-                  <p className="text-[11px] text-slate-400 font-arabic">
-                    {language === 'ar' ? 'وجهي الكاميرا نحو قارورة العينة الفارغة' : 'Point camera at empty 2ml vial'}
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div>
-              <h4 className="text-sm font-bold text-white font-arabic">
-                {language === 'ar' ? 'نظام الوديعة الخضراء في زوق' : 'Zawq Zero-Waste Eco Deposit'}
-              </h4>
-              <p className="text-xs text-slate-400 max-w-xs mx-auto mt-1 font-arabic">
-                {language === 'ar'
-                  ? 'أعيدي عبوات 2ml الفارغة في طلبكِ القادم واحصلي على 50 نقطة بيئية قابلة للخصم كـ 50 ج.م على مشترياتك!'
-                  : 'Return empty 2ml glass vials with your courier to receive 50 Eco Points (redeemable for 50 EGP).'}
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={startRecycleScan}
-            disabled={isScanningVideo}
-            className="w-full py-3.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-xl shadow-emerald-900/40 transition-all cursor-pointer font-arabic flex items-center justify-center gap-2"
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl my-auto max-h-[90vh] overflow-y-auto rounded-3xl"
           >
-            <Camera className="w-4 h-4" />
-            <span>{language === 'ar' ? 'افحصي العبوة الآن بالكاميرا (+50 نقطة)' : 'Scan Vial Now (+50 Eco Points)'}</span>
-          </button>
+            <BathroomShelfScanner
+              products={products}
+              onAddToLibrary={onUpdateRank}
+              onMarkOwned={onMarkProductOwned}
+              onOpenProductDetail={(prod) => {
+                setShowScannerModal(false);
+                onOpenProductDetail?.(prod);
+              }}
+              onScanComplete={(result) => {
+                // Keep context ready even if user closes modal manually
+                setLastShelfScan({
+                  detectedItems: result.detectedItems || [],
+                  routineGaps: result.routineGaps || [],
+                  diagnosisSummary: result.diagnosisSummary || '',
+                });
+              }}
+              onContinueInAdvisor={(result) => handleShelfScanIntoConversation(result, true)}
+              language={language}
+              theme={theme}
+              onClose={() => setShowScannerModal(false)}
+            />
+          </div>
         </div>
       )}
     </div>

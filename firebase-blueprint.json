@@ -26,7 +26,16 @@
         "product_name": { "type": "string" },
         "full_price_egp": { "type": "number" },
         "sample_price_egp": { "type": "number" },
-        "image_url": { "type": "string" }
+        "image_url": { "type": "string" },
+        "barcode": { "type": "string" },
+        "texture": { "type": "string" },
+        "fragranceProfile": { "type": "string" },
+        "priceSource": { "type": "string" },
+        "lastUpdatedAt": { "type": "string" },
+        "availabilityStatus": { "type": "string" },
+        "sourceSeller": { "type": "string" },
+        "claims": { "type": "array" },
+        "limitations": { "type": "array" }
       },
       "required": ["id", "name", "brand", "category"]
     },

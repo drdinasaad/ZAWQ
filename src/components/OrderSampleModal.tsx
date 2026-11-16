@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { X, FlaskConical, CheckCircle2, Tag } from 'lucide-react';
+import { X, FlaskConical, CheckCircle2, Tag, Info } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, UserProfile } from '../types';
+import { trackEvent } from '../services/analyticsService';
 
 interface OrderSampleModalProps {
   isOpen: boolean;
@@ -30,7 +31,7 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
 
   if (!isOpen || productsToSample.length === 0) return null;
 
-  const basePrice = productsToSample.reduce((acc, p) => acc + p.samplePriceEgp, 0);
+  const basePrice = productsToSample.reduce((acc, p) => acc + (p.samplePriceEgp ?? 0), 0);
   const deliveryFee = 35;
   const voucherDiscount = selectedVoucher
     ? userProfile.redeemedVouchers.find((v) => v.code === selectedVoucher)?.discountEgp || 0
@@ -41,6 +42,7 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
   const handlePlaceOrder = (e: React.FormEvent) => {
     e.preventDefault();
     setIsOrdered(true);
+    trackEvent('sample_reservation');
     confetti({
       particleCount: 100,
       spread: 70,
@@ -79,12 +81,12 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
               </div>
               <div>
                 <h3 className="text-xl font-bold font-serif-brand font-arabic">
-                  {language === 'ar' ? 'طلب عينات تجربة (2ml - 5ml)' : 'Order Discovery Samples'}
+                  {language === 'ar' ? 'طلب حجز عينات التجربة (2ml - 5ml)' : 'Request Discovery Sample Reservation'}
                 </h3>
-                <p className="text-xs text-slate-400">
+                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                   {language === 'ar'
-                    ? 'جربي المنتج أولاً قبل شراء الحجم الكامل واحمِي ميزانيتكِ'
-                    : 'De-risk your skincare routine with affordable mini-doses'}
+                    ? 'احجزي عينات للتجربة قبل شراء العبوة الكاملة — تأكيد الموعد عبر الهاتف بدون دفع إلكتروني مسبق'
+                    : 'Reserve mini-doses to patch-test before buying full-size — coordinator confirms by phone, no online card charge'}
                 </p>
               </div>
             </div>
@@ -111,12 +113,12 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
                     <div>
                       <p className="text-xs font-bold line-clamp-1">{p.name}</p>
                       <p className="text-[11px] text-slate-400">
-                        {p.brand} · <span className="text-[#D4AF37] font-semibold">{p.sampleSize}</span>
+                        {p.brand} · <span className="text-[#D4AF37] font-semibold">{p.sampleSize || '2ml'}</span>
                       </p>
                     </div>
                   </div>
                   <span className="text-xs font-mono font-bold tabular-nums">
-                    {p.samplePriceEgp} EGP
+                    {typeof p.samplePriceEgp === 'number' ? `${p.samplePriceEgp} EGP` : 'Unavailable'}
                   </span>
                 </div>
               ))}
@@ -234,16 +236,29 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
                   </div>
                 )}
                 <div className={`pt-2 border-t flex justify-between font-bold text-sm ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
-                  <span>Total (Cash on Delivery / Fawry):</span>
-                  <span className="text-[#D4AF37] font-mono tabular-nums">{finalTotal} EGP</span>
+                  <span>{language === 'ar' ? 'الإجمالي المقدر (الدفع عند الاستلام):' : 'Estimated Total (Pay on Delivery):'}</span>
+                  <span className="text-[#8C6D1F] dark:text-[#D4AF37] font-mono tabular-nums">{finalTotal} EGP</span>
                 </div>
+              </div>
+
+              <div
+                className={`p-2.5 rounded-xl border flex items-start gap-2 text-[11px] font-arabic ${
+                  isDark ? 'bg-[#0A1128] border-slate-800 text-slate-300' : 'bg-amber-50/70 border-amber-200 text-amber-900'
+                }`}
+              >
+                <Info className="w-4 h-4 text-[#D4AF37] shrink-0 mt-0.5" />
+                <span>
+                  {language === 'ar'
+                    ? 'هذا النموذج يسجل طلب حجز عينة فقط ولا يتم خصم أي بطاقة ائتمان أو معالجة دفع إلكتروني عبر المتصفح.'
+                    : 'This form submits a sample reservation request only — no live payment gateway or card charge is processed online.'}
+                </span>
               </div>
 
               <button
                 type="submit"
                 className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-sm shadow-md hover:brightness-105 active:scale-98 transition-all cursor-pointer font-arabic"
               >
-                {language === 'ar' ? `تأكيد طلب العينات (${finalTotal} ج.م دَفْع عند الاستلام)` : `Confirm Sample Order (${finalTotal} EGP - COD)`}
+                {language === 'ar' ? `إرسال طلب حجز العينات (${finalTotal} ج.م عند الاستلام)` : `Submit Sample Reservation (${finalTotal} EGP COD)`}
               </button>
             </form>
           </div>
@@ -254,17 +269,17 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
             </div>
 
             <h3 className="text-xl font-bold font-serif-brand mb-1 font-arabic">
-              {language === 'ar' ? 'تم تأكيد طلب العينات بنجاح! 📦' : 'Sample Order Confirmed! 📦'}
+              {language === 'ar' ? 'تم استلام طلب حجز العينات! 📦' : 'Sample Reservation Request Received! 📦'}
             </h3>
-            <p className="text-xs text-slate-400 mb-6 max-w-sm font-arabic">
+            <p className={`text-xs mb-6 max-w-sm font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
               {language === 'ar'
-                ? `سيصلكِ بوكس العينات المعقم خلال 24-48 ساعة إلى ${address} عبر مندوب ذوق السريع.`
-                : `Your sterile 2ml/5ml discovery box will arrive in 24–48 hours at ${address}.`}
+                ? `سيتواصل معكِ منسق ذوق لتأكيد توفر العينات وموعد التسليم إلى ${address} (الدفع عند الاستلام فقط).`
+                : `A Zawq coordinator will confirm vial availability and delivery scheduling to ${address} (Pay on Delivery only).`}
             </p>
 
             <button
               onClick={onClose}
-              className="py-3 px-8 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-xs uppercase tracking-wider shadow hover:brightness-105"
+              className="py-3 px-8 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-xs uppercase tracking-wider shadow hover:brightness-105 cursor-pointer"
             >
               {language === 'ar' ? 'العودة للتصفح' : 'Back to Browsing'}
             </button>

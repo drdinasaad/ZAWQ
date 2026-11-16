@@ -39,7 +39,7 @@ const CURATED_SHARED_LIBRARIES: Record<string, SharedLibraryProfile> = {
   sarah_a: {
     username: 'sarah_a',
     displayName: 'Sarah A. (سارة أحمد)',
-    bio: 'Clean beauty enthusiast. Testing 2ml discovery vials to find barrier holy-grails without blind-buying!',
+    bio: 'Clean beauty enthusiast curating gentle, barrier-safe skincare staples without guesswork.',
     avatarUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=240&q=80',
     isPublic: true,
     shareWishlist: true,
@@ -125,10 +125,37 @@ export async function publishSharedLibrary(profile: SharedLibraryProfile): Promi
   const cleanUsername = normalizeUsername(profile.username);
   if (!cleanUsername) return false;
 
+  // Explicitly construct public-only payload; private notes, logs, owned items, and Taste DNA never leave local storage
+  const publicRanks: Record<string, ProductStatus> = {};
+  for (const [productId, status] of Object.entries(profile.ranks || {})) {
+    if (!status || status === 'unranked') continue;
+    if (status === 'wishlist' && !profile.shareWishlist) continue;
+    publicRanks[productId] = status;
+  }
+
+  const publicShelves: CustomShelf[] = profile.shareShelves
+    ? (profile.shelves || []).map((shelf) => ({
+        id: String(shelf.id),
+        name: String(shelf.name),
+        description: shelf.description ? String(shelf.description) : '',
+        coverImage: String(shelf.coverImage || ''),
+        productIds: Array.isArray(shelf.productIds) ? [...shelf.productIds] : [],
+        createdAt: String(shelf.createdAt || ''),
+      }))
+    : [];
+
   const payload: SharedLibraryProfile = {
-    ...profile,
     username: cleanUsername,
+    displayName: profile.displayName || cleanUsername,
+    bio: profile.bio || '',
+    avatarUrl: profile.avatarUrl || '',
+    isPublic: Boolean(profile.isPublic),
+    shareWishlist: Boolean(profile.shareWishlist),
+    shareShelves: Boolean(profile.shareShelves),
+    ranks: publicRanks,
+    shelves: publicShelves,
     updatedAt: new Date().toISOString(),
+    ecoPoints: typeof profile.ecoPoints === 'number' ? profile.ecoPoints : 0,
   };
 
   // 1. Persist to local storage cache immediately

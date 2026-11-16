@@ -19,16 +19,20 @@ import {
   Copy,
   AlertTriangle,
   RotateCcw,
+  PackageCheck,
+  Lock,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus, RankTier } from '../types';
 import { CustomShelf, zawqStore } from '../services/store';
+import { LibraryMetadataMap } from '../services/libraryMetadataService';
 import { ProductCard } from './ProductCard';
 
 interface LibraryViewProps {
   products: Product[];
   userRanks: Record<string, ProductStatus>;
   shelves: CustomShelf[];
+  libraryMeta?: LibraryMetadataMap;
   onOpenQuickAction: (product: Product, e: React.MouseEvent) => void;
   onCardClick: (product: Product) => void;
   onExploreTrends: () => void;
@@ -51,6 +55,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   products,
   userRanks,
   shelves,
+  libraryMeta = {},
   onOpenQuickAction,
   onCardClick,
   onExploreTrends,
@@ -69,6 +74,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [mainTab, setMainTab] = useState<MainLibraryTab>('tried');
   const [tierFilter, setTierFilter] = useState<TierFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [ownedOnly, setOwnedOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedShelf, setSelectedShelf] = useState<CustomShelf | null>(null);
 
@@ -113,6 +119,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const filteredTriedProducts = triedProducts.filter((p) => {
     if (tierFilter !== 'all' && userRanks[p.id] !== tierFilter) return false;
     if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
+    if (ownedOnly && !libraryMeta[p.id]?.alreadyOwned) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     const matchName = p.name.toLowerCase().includes(q) || (p.nameAr && p.nameAr.includes(q));
@@ -123,6 +130,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   // Filtered Want to Try Products
   const filteredWantToTryProducts = wantToTryProducts.filter((p) => {
     if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
+    if (ownedOnly && !libraryMeta[p.id]?.alreadyOwned) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     const matchName = p.name.toLowerCase().includes(q) || (p.nameAr && p.nameAr.includes(q));
@@ -323,7 +331,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <ArrowRightLeft className="w-3.5 h-3.5" />
               <span className="font-arabic">
                 {language === 'ar' ? 'مقارنة' : 'Compare'}
-                {comparingProductIds.length > 0 && ` (${comparingProductIds.length}/2)`}
+                {comparingProductIds.length > 0 && ` (${comparingProductIds.length}/3)`}
               </span>
             </button>
           )}
@@ -436,29 +444,48 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         )}
       </div>
 
-      {/* Category filter strip for Tried and Want to Try */}
-      {mainTab !== 'my_shelves' && availableCategories.length > 2 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-3 no-scrollbar text-xs">
-          <span className="text-[11px] text-slate-400 shrink-0 mr-1 font-arabic">
-            {language === 'ar' ? 'القسم:' : 'Category:'}
-          </span>
-          {availableCategories.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => setCategoryFilter(cat)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                categoryFilter === cat
-                  ? 'bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/50 font-bold'
-                  : isDark
-                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                  : 'text-slate-600 hover:text-black hover:bg-slate-100'
-              }`}
-            >
-              {cat === 'all'
-                ? language === 'ar' ? 'الكل' : 'All'
-                : cat}
-            </button>
-          ))}
+      {/* Category & Already-Owned filter strip for Tried and Want to Try */}
+      {mainTab !== 'my_shelves' && (
+        <div className="flex flex-wrap items-center gap-1.5 pb-2 mb-3 text-xs">
+          {availableCategories.length > 2 && (
+            <>
+              <span className={`text-[11px] shrink-0 mr-1 font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                {language === 'ar' ? 'القسم:' : 'Category:'}
+              </span>
+              {availableCategories.map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => setCategoryFilter(cat)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                    categoryFilter === cat
+                      ? 'bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/50 font-bold'
+                      : isDark
+                      ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      : 'text-slate-600 hover:text-black hover:bg-slate-100'
+                  }`}
+                >
+                  {cat === 'all'
+                    ? language === 'ar' ? 'الكل' : 'All'
+                    : cat}
+                </button>
+              ))}
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setOwnedOnly((prev) => !prev)}
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors flex items-center gap-1 whitespace-nowrap border ${
+              ownedOnly
+                ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/40 font-bold'
+                : isDark
+                ? 'border-slate-800 text-slate-400 hover:text-emerald-400'
+                : 'border-[#E5E5DF] bg-white text-slate-700 hover:border-emerald-500'
+            }`}
+          >
+            <PackageCheck className="w-3.5 h-3.5" />
+            <span className="font-arabic">{language === 'ar' ? 'أملكها بالفعل فقط' : 'Already Owned'}</span>
+          </button>
         </div>
       )}
 
@@ -562,7 +589,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-              {filteredTriedProducts.map((p) => (
+              {filteredTriedProducts.map((p) => {
+                const meta = libraryMeta[p.id];
+                const hasNote = Boolean(meta?.personalNote?.trim() || (meta?.experienceLogs && meta.experienceLogs.length > 0));
+                return (
                 <div key={p.id} className="relative group flex flex-col">
                   <ProductCard
                     product={p}
@@ -574,6 +604,23 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     language={language}
                     theme={theme}
                   />
+
+                  {(meta?.alreadyOwned || hasNote) && (
+                    <div className="mt-1.5 px-1 flex flex-wrap items-center gap-2 text-[10px] font-arabic">
+                      {meta?.alreadyOwned && (
+                        <span className="inline-flex items-center gap-1 text-emerald-500 font-semibold">
+                          <PackageCheck className="w-3 h-3" />
+                          <span>{language === 'ar' ? 'أملكه' : 'Owned'}</span>
+                        </span>
+                      )}
+                      {hasNote && (
+                        <span className="inline-flex items-center gap-1 text-[#D4AF37] font-semibold">
+                          <Lock className="w-3 h-3" />
+                          <span>{language === 'ar' ? 'ملاحظات خاصة' : 'Private note'}</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {/* Card Action Controls: Add to Shelf + Remove from Library */}
                   <div className="absolute top-3 left-3 z-20 flex items-center gap-1">
@@ -598,7 +645,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -619,8 +667,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </h4>
               <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto font-arabic">
                 {language === 'ar'
-                  ? 'تصفحي المنتجات الرائجة واضغطي على "نفسي أجربه" لحفظ ما ترغبين في طلبه كعينة تجربة.'
-                  : 'Explore trending products and click "Want to Try" to save what you plan to sample.'}
+                  ? 'تصفحي المنتجات الرائجة واضغطي على "نفسي أجربه" لحفظ المنتجات التي تخططين لتجربتها لاحقاً.'
+                  : 'Explore trending products and click "Want to Try" to save products you want to try later.'}
               </p>
               <button
                 onClick={onExploreTrends}
@@ -631,7 +679,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-              {filteredWantToTryProducts.map((p) => (
+              {filteredWantToTryProducts.map((p) => {
+                const meta = libraryMeta[p.id];
+                const hasNote = Boolean(meta?.personalNote?.trim() || (meta?.experienceLogs && meta.experienceLogs.length > 0));
+                return (
                 <div key={p.id} className="relative group flex flex-col">
                   <ProductCard
                     product={p}
@@ -643,6 +694,23 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     language={language}
                     theme={theme}
                   />
+
+                  {(meta?.alreadyOwned || hasNote) && (
+                    <div className="mt-1.5 px-1 flex flex-wrap items-center gap-2 text-[10px] font-arabic">
+                      {meta?.alreadyOwned && (
+                        <span className="inline-flex items-center gap-1 text-emerald-500 font-semibold">
+                          <PackageCheck className="w-3 h-3" />
+                          <span>{language === 'ar' ? 'أملكه' : 'Owned'}</span>
+                        </span>
+                      )}
+                      {hasNote && (
+                        <span className="inline-flex items-center gap-1 text-[#D4AF37] font-semibold">
+                          <Lock className="w-3 h-3" />
+                          <span>{language === 'ar' ? 'ملاحظات خاصة' : 'Private note'}</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {/* Card Action Controls: Add to Shelf + Remove from Library */}
                   <div className="absolute top-3 left-3 z-20 flex items-center gap-1">
@@ -667,7 +735,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

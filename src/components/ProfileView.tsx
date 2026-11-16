@@ -20,24 +20,36 @@ import {
   Lock,
   Send,
   Package,
-  Recycle,
   CheckCheck,
   Bell,
   Globe,
   Truck,
   Gift,
+  Dna,
+  BarChart3,
+  Trash2,
 } from 'lucide-react';
 import { UserProfile, Product, ProductStatus } from '../types';
 import { CustomShelf } from '../services/store';
+import {
+  loadReminderPrefs,
+  saveReminderPrefs,
+  isAnalyticsOptedOut,
+  setAnalyticsOptedOut,
+  getAnalyticsSummary,
+  clearAnalyticsEvents,
+  ReminderPreferences,
+} from '../services/analyticsService';
 
 interface ProfileViewProps {
   userProfile: UserProfile;
   products?: Product[];
   userRanks?: Record<string, ProductStatus>;
   shelves?: CustomShelf[];
+  ownedProductIds?: string[];
+  onOpenTasteDNA?: () => void;
   onOpenProductDetail?: (product: Product) => void;
   onNavigateToTab: (tab: 'home' | 'rank' | 'library' | 'community') => void;
-  onOpenEcoPoints: () => void;
   onOpenSavedBrand: (brand: string) => void;
   onOpenAuth?: () => void;
   language: 'en' | 'ar';
@@ -60,7 +72,6 @@ interface ChatMessage {
   details?: {
     orderId?: string;
     items?: string;
-    pointsDelta?: number;
     trackingStatus?: string;
     actionLabel?: string;
   };
@@ -71,70 +82,32 @@ const INITIAL_SYSTEM_MESSAGES: ChatMessage[] = [
   {
     id: 'msg-1',
     sender: 'system',
-    text: 'Welcome to Zawq (ذوق)! ✨ We have credited your account with 120 Eco Points to start your clean beauty discovery journey. Explore our sample vials and curate your personalized routine.',
-    textAr: 'أهلاً بكِ في ذوق (Zawq)! ✨ تم إيداع 120 نقطة بيئية في حسابك لتبدأي رحلة استكشاف الجمال النظيف. تصفحي عينات المنتجات ورتبي روتينكِ الخاص.',
+    text: 'Welcome to Zawq (ذوق)! ✨ Explore verified skincare & fragrance formulas, check ingredient compatibility, and organize your personal beauty library.',
+    textAr: 'أهلاً بكِ في ذوق (Zawq)! ✨ استكشفي مستحضرات العناية والعطور الموثقة، راجعي توافق المكونات، ورتبي مكتبتكِ الجمالية الخاصة.',
     time: '10:14 AM',
     category: 'welcome',
     details: {
-      pointsDelta: 120,
-      actionLabel: 'Explore Samples',
+      actionLabel: 'Open Taste DNA',
     },
     read: true,
   },
   {
     id: 'msg-2',
     sender: 'user',
-    text: 'Thank you! Can I order a curated sample box directly to New Cairo?',
-    textAr: 'شكراً جزيلاً! هل يمكنني طلب صندوق عينات مختار لمنطقة القاهرة الجديدة؟',
+    text: 'How can I get better product matches for combination skin?',
+    textAr: 'كيف أحصل على ترشيحات أدق لبشرتي المختلطة؟',
     time: '10:16 AM',
     read: true,
   },
   {
     id: 'msg-3',
     sender: 'system',
-    text: 'Yes absolutely! Your custom 5-piece sample box order #ZQ-9482 has been confirmed and packed at our Cairo dispensary.',
-    textAr: 'نعم بالتأكيد! تم تأكيد طلبك #ZQ-9482 لصندوق العينات المكون من 5 قطع وتم تجهيزه في معمل التعبئة بالقاهرة.',
+    text: 'You can complete your 3-step Taste DNA profile and rank products you have already tried as Favorite, Recommend, Maybe, or Skip.',
+    textAr: 'يمكنكِ تحديد بصمة ذوقكِ في 3 خطوات بسيطة وتقييم المستحضرات التي جربتها بالفعل في لوحة التقييم.',
     time: '10:17 AM',
-    category: 'order',
+    category: 'alert',
     details: {
-      orderId: 'ZQ-9482',
-      items: '5x 2ml Discovery Vials (Niacinamide, Snail Mucin, SPF50)',
-      trackingStatus: 'Dispatched via Aramex Express',
-    },
-    read: true,
-  },
-  {
-    id: 'msg-4',
-    sender: 'system',
-    text: '📦 Order Update #ZQ-9482: Your shipment is Out for Delivery with Captain Ahmed. Estimated delivery window: Today, 3:30 PM - 5:30 PM.',
-    textAr: '📦 تحديث الشحنة #ZQ-9482: طلبك الآن في مرحلة التوصيل مع الكابتن أحمد. موعد الوصول المتوقع: اليوم بين 3:30 و 5:30 مساءً.',
-    time: '01:25 PM',
-    category: 'order',
-    details: {
-      orderId: 'ZQ-9482',
-      trackingStatus: 'Out for delivery (New Cairo - Sector 1)',
-      actionLabel: 'Track Delivery',
-    },
-    read: true,
-  },
-  {
-    id: 'msg-5',
-    sender: 'user',
-    text: 'Confirmed! I deposited 2 empty glass vials at the Arkan Plaza Can Bank station today.',
-    textAr: 'تم الاستلام والتأكيد! كما قمت بإيداع عبوتين زجاجيتين فارغتين في ماكينة Can Bank في أركان بلازا اليوم.',
-    time: '03:40 PM',
-    read: true,
-  },
-  {
-    id: 'msg-6',
-    sender: 'system',
-    text: '🌿 Eco Points Earned! +50 Eco Points successfully deposited into your wallet for recycling 2 glass cosmetic containers. You are 30 points away from a FREE 5ml luxury sample!',
-    textAr: '🌿 تم كسب نقاط بيئية! +50 نقطة بيئية أضيفت لمحفظتك بعد إعادة تدوير عبوتين زجاجيتين. أنتِ على بعد 30 نقطة فقط من عينة مجانية فاخرة 5ml!',
-    time: '03:42 PM',
-    category: 'points',
-    details: {
-      pointsDelta: 50,
-      actionLabel: 'View Eco Wallet',
+      actionLabel: 'Rank Products',
     },
     read: true,
   },
@@ -145,9 +118,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   products = [],
   userRanks = {},
   shelves = [],
+  ownedProductIds = [],
+  onOpenTasteDNA,
   onOpenProductDetail,
   onNavigateToTab,
-  onOpenEcoPoints,
   onOpenSavedBrand,
   onOpenAuth,
   language,
@@ -165,6 +139,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(() => loadReminderPrefs());
+  const [analyticsOptOut, setAnalyticsOptOutState] = useState<boolean>(() => isAnalyticsOptedOut());
+  const [analyticsTick, setAnalyticsTick] = useState(0);
 
   const [joinedClubs, setJoinedClubs] = useState<Record<string, boolean>>({
     'club-skincare': true,
@@ -210,16 +187,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       let details: ChatMessage['details'] = undefined;
 
       const lower = text.toLowerCase();
-      if (lower.includes('track') || lower.includes('order') || lower.includes('شحن') || lower.includes('طلب')) {
-        replyText = '📦 Order #ZQ-9482 is in transit with Aramex Cairo. Driver phone: +20 10 9876 5432.';
-        replyAr = '📦 الطلب #ZQ-9482 قيد التوصيل مع أرامكس القاهرة. هاتف المندوب: +20 10 9876 5432.';
-        category = 'order';
-        details = { orderId: 'ZQ-9482', trackingStatus: 'Driver nearby in District 5' };
-      } else if (lower.includes('point') || lower.includes('eco') || lower.includes('نقاط') || lower.includes('تدوير')) {
-        replyText = `🌿 Your active balance is ${userProfile.points} Eco Points. You can redeem 100 points for a 50 EGP voucher!`;
-        replyAr = `🌿 رصيدك الحالي هو ${userProfile.points} نقطة بيئية. يمكنك استبدال 100 نقطة بكوبون خصم 50 جنيه!`;
-        category = 'points';
-        details = { pointsDelta: 0, actionLabel: 'Redeem Voucher' };
+      if (lower.includes('dna') || lower.includes('taste') || lower.includes('library') || lower.includes('بصمة') || lower.includes('مكتبة')) {
+        replyText = '🧬 Your Taste DNA updates automatically as you save, mark owned products, and rank formulas in your Library.';
+        replyAr = '🧬 تتحدث بصمة ذوقكِ تلقائياً مع كل منتج تحفظينه أو تقيّميه في مكتبتكِ.';
+        category = 'alert';
       } else if (lower.includes('doctor') || lower.includes('routine') || lower.includes('بشرة') || lower.includes('روتين')) {
         replyText = '✨ Tip from Dr. Nourhan: Keep your routine simple. Cleanser, Niacinamide, Moisturizer, and SPF50.';
         replyAr = '✨ نصيحة د. نورهان: حافظي على بساطة الروتين: غسول، نياسيناميد، مرطب، وواقي شمس SPF50.';
@@ -241,74 +212,77 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }, 900);
   };
 
-  // Sample User Curated Shelves
-  const defaultLibraryShelves = [
+  // Live derived counts & real shelves
+  const joinedClubCount = Object.values(joinedClubs).filter(Boolean).length;
+  const rankedCount = Object.values(userRanks).filter((s) => s && s !== 'unranked' && s !== 'wishlist').length;
+  const wishlistCount = Object.values(userRanks).filter((s) => s === 'wishlist').length;
+  const favoriteCount = Object.values(userRanks).filter((s) => s === 'favorite').length;
+
+  const liveLibrarySummaryCards = [
     {
-      id: 'shelf-holy-grail',
-      nameEn: 'Top Picks (Holy Grails)',
-      nameAr: 'أفضل الاختيارات (Holy Grails)',
-      count: '8 Products',
+      id: 'status-tried',
+      nameEn: 'Tried & Ranked',
+      nameAr: 'منتجات مجربة ومصنفة',
+      count: `${rankedCount} ${language === 'ar' ? 'منتج' : 'items'}`,
       cover: 'https://images.unsplash.com/photo-1556228720-195a672e8a03?w=500&auto=format&fit=crop&q=80',
-      badge: 'Tier 1 Favorites',
+      badge: `${favoriteCount} Favorites`,
     },
     {
-      id: 'shelf-wishlist',
+      id: 'status-wishlist',
       nameEn: 'Want to Try (Wishlist)',
-      nameAr: 'قائمة الرغبات (Wishlist)',
-      count: '14 Products',
+      nameAr: 'أرغب بتجربتها (Wishlist)',
+      count: `${wishlistCount} ${language === 'ar' ? 'منتج' : 'items'}`,
       cover: 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?w=500&auto=format&fit=crop&q=80',
       badge: 'Discovery Queue',
     },
-    {
-      id: 'shelf-tested',
-      nameEn: 'Tested & Verified',
-      nameAr: 'تمت تجربتها والتقييم',
-      count: '12 Reviews',
-      cover: 'https://images.unsplash.com/photo-1512290900672-1f413a967732?w=500&auto=format&fit=crop&q=80',
-      badge: 'Community Proven',
-    },
-    {
-      id: 'shelf-routine',
-      nameEn: 'Glass Skin Morning Routine',
-      nameAr: 'روتين الصباح للبشرة الزجاجية',
-      count: '6 Products',
-      cover: 'https://images.unsplash.com/photo-1508214751196-bcfd4ca60f91?w=500&auto=format&fit=crop&q=80',
-      badge: 'AM Routine',
-    },
+    ...shelves.map((shelf) => ({
+      id: shelf.id,
+      nameEn: shelf.name,
+      nameAr: shelf.name,
+      count: `${shelf.productIds.length} ${language === 'ar' ? 'منتج' : 'items'}`,
+      cover: shelf.coverImage || 'https://images.unsplash.com/photo-1512290900672-1f413a967732?w=500&auto=format&fit=crop&q=80',
+      badge: language === 'ar' ? 'رف مخصص' : 'Custom Shelf',
+    })),
   ];
 
   return (
-    <div className="w-full max-w-xl mx-auto px-2 sm:px-4 py-4 animate-in fade-in duration-300 text-left">
-      {/* Top Mobile Frame Header matching Zawq_Social_Community_App_profile_fa1501a5.png */}
-      <div className="relative rounded-3xl border border-slate-800 bg-[#070D1E] p-3 sm:p-6 shadow-2xl overflow-hidden">
+    <div className="w-full max-w-xl mx-auto px-2 sm:px-4 py-4 animate-in fade-in duration-300">
+      <div
+        className={`relative rounded-3xl border p-3 sm:p-6 shadow-2xl overflow-hidden ${
+          isDark ? 'border-slate-800 bg-[#070D1E] text-[#F5F5F0]' : 'border-[#E5E5DF] bg-white text-[#0A1128]'
+        }`}
+      >
         {/* Soft Background Radial Glow */}
         <div className="absolute -top-24 -right-24 w-64 h-64 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none" />
 
         {/* Top bar with Back and Quick Moved Controls */}
-        <div className="flex items-center justify-between pb-3 sm:pb-4 border-b border-slate-800/80 mb-4 sm:mb-5">
+        <div className={`flex items-center justify-between pb-3 sm:pb-4 border-b mb-4 sm:mb-5 ${isDark ? 'border-slate-800/80' : 'border-[#E5E5DF]'}`}>
           <button
             onClick={onBack}
-            className="flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-[#D4AF37] transition-colors cursor-pointer"
+            className={`flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              isDark ? 'text-slate-400 hover:text-[#D4AF37]' : 'text-slate-600 hover:text-[#8C6D1F]'
+            }`}
           >
             <ArrowLeft className="w-4 h-4" />
             <span className="font-arabic">{language === 'ar' ? 'الرئيسية' : 'Back'}</span>
           </button>
 
-          {/* Quick Header Indicators (Language, Eco Points, Settings) */}
+          {/* Quick Header Indicators */}
           <div className="flex items-center gap-2">
-            {/* Eco Points Quick Badge */}
-            <button
-              onClick={onOpenEcoPoints}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-mono cursor-pointer transition-all ${
-                isDark
-                  ? 'bg-[#1C2541] border border-[#D4AF37]/30 text-[#D4AF37] hover:border-[#D4AF37]'
-                  : 'bg-[#F5F5F0] border border-[#D4AF37]/50 text-[#8C6D1F] hover:border-[#8C6D1F]'
-              }`}
-              title="Eco Points Balance"
-            >
-              <Star className="w-3.5 h-3.5 fill-current" />
-              <span>{userProfile.points}</span>
-            </button>
+            {onOpenTasteDNA && (
+              <button
+                type="button"
+                onClick={onOpenTasteDNA}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer transition-all border ${
+                  isDark
+                    ? 'bg-[#10192d] border-slate-700 text-[#D4AF37] hover:border-[#D4AF37]'
+                    : 'bg-[#FAF9F5] border-[#D4AF37]/40 text-[#8C6D1F] hover:border-[#8C6D1F]'
+                }`}
+              >
+                <Dna className="w-3.5 h-3.5" />
+                <span>{language === 'ar' ? 'بصمتي' : 'Taste DNA'}</span>
+              </button>
+            )}
 
             {/* Language Switch */}
             <button
@@ -340,45 +314,67 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
 
-        {/* Profile Card Header (Avatar + Name + Tagline + Stats) */}
+        {/* Profile Card Header (Avatar + Name + Tagline + Live Stats) */}
         <div className="flex flex-col items-center text-center pb-4 sm:pb-5">
           <div className="relative mb-3">
             <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full p-1 bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] shadow-xl shadow-[#D4AF37]/20">
               <img
-                src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=300&q=80"
-                alt="Doaa Saad"
+                src={userProfile.avatarUrl || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=240&q=80'}
+                alt={userProfile.name}
                 className="w-full h-full object-cover rounded-full filter brightness-95"
                 referrerPolicy="no-referrer"
               />
             </div>
-            <span className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-[#070D1E]" />
+            <span className={`absolute bottom-1 right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 ${isDark ? 'border-[#070D1E]' : 'border-white'}`} />
           </div>
 
-          <h3 className="text-xl sm:text-2xl font-bold font-serif-brand text-white tracking-tight">
-            {userProfile.name || 'Doaa Saad'}
+          <h3 className={`text-xl sm:text-2xl font-bold font-serif-brand tracking-tight ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
+            {userProfile.name || 'Sarah A.'}
           </h3>
-          <p className="text-xs text-slate-400 mt-0.5 font-medium">
-            Skincare Lover · Cairo, Egypt
+          <p className={`text-xs mt-0.5 font-medium max-w-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+            {userProfile.bio || 'Beauty Discovery Curator · Cairo, Egypt'}
           </p>
 
-          {/* 3 Stats Row matching image: 12 Clubs | 248 Followers | 356 Following */}
-          <div className="grid grid-cols-3 gap-2 w-full max-w-xs mt-4 pt-3.5 border-t border-slate-800/80 text-center font-mono">
+          {/* Real Live Stats Row */}
+          <div className={`grid grid-cols-4 gap-2 w-full max-w-sm mt-4 pt-3.5 border-t text-center font-mono ${isDark ? 'border-slate-800/80' : 'border-[#E5E5DF]'}`}>
             <div
               onClick={() => setProfileTab('clubs')}
               className="cursor-pointer hover:opacity-80 transition-opacity"
             >
-              <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block">12</span>
-              <span className="text-[11px] text-slate-400 font-sans">Clubs</span>
+              <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block">{joinedClubCount}</span>
+              <span className={`text-[11px] font-sans ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                {language === 'ar' ? 'نوادي' : 'Clubs'}
+              </span>
             </div>
 
-            <div className="border-x border-slate-800">
-              <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block">248</span>
-              <span className="text-[11px] text-slate-400 font-sans">Followers</span>
+            <div
+              onClick={() => onNavigateToTab('library')}
+              className={`border-x cursor-pointer hover:opacity-80 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}
+            >
+              <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block">{rankedCount}</span>
+              <span className={`text-[11px] font-sans ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                {language === 'ar' ? 'تقييمات' : 'Ranked'}
+              </span>
             </div>
 
-            <div>
-              <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block">356</span>
-              <span className="text-[11px] text-slate-400 font-sans">Following</span>
+            <div
+              onClick={() => onNavigateToTab('library')}
+              className={`border-r cursor-pointer hover:opacity-80 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}
+            >
+              <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block">{shelves.length}</span>
+              <span className={`text-[11px] font-sans ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                {language === 'ar' ? 'رفوف' : 'Shelves'}
+              </span>
+            </div>
+
+            <div
+              onClick={() => onNavigateToTab('library')}
+              className="cursor-pointer hover:opacity-80"
+            >
+              <span className="text-base sm:text-lg font-extrabold text-emerald-500 block">{ownedProductIds.length}</span>
+              <span className={`text-[11px] font-sans ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                {language === 'ar' ? 'مملوك' : 'Owned'}
+              </span>
             </div>
           </div>
         </div>
@@ -386,12 +382,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {/* ========================================================
             NAVIGATION TABS (My Clubs | My Library | My Messages | Saved | Reviews | Settings)
            ======================================================== */}
-        <div className="flex items-center justify-between border-b border-slate-800/80 pt-2 pb-1 overflow-x-auto no-scrollbar gap-1">
+        <div className={`flex items-center justify-between border-b pt-2 pb-1 overflow-x-auto no-scrollbar gap-1 ${isDark ? 'border-slate-800/80' : 'border-[#E5E5DF]'}`}>
           {/* Tab 1: My Clubs */}
           <button
             onClick={() => setProfileTab('clubs')}
             className={`relative flex flex-col items-center gap-1 py-2 px-2.5 sm:px-3 transition-all cursor-pointer shrink-0 ${
-              profileTab === 'clubs' ? 'text-[#D4AF37] font-bold' : 'text-slate-400 hover:text-slate-200'
+              profileTab === 'clubs'
+                ? isDark ? 'text-[#D4AF37] font-bold' : 'text-[#8C6D1F] font-bold'
+                : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-[#0A1128]'
             }`}
           >
             <Users className="w-4 h-4" />
@@ -407,7 +405,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <button
             onClick={() => setProfileTab('library')}
             className={`relative flex flex-col items-center gap-1 py-2 px-2.5 sm:px-3 transition-all cursor-pointer shrink-0 ${
-              profileTab === 'library' ? 'text-[#D4AF37] font-bold' : 'text-slate-400 hover:text-slate-200'
+              profileTab === 'library'
+                ? isDark ? 'text-[#D4AF37] font-bold' : 'text-[#8C6D1F] font-bold'
+                : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-[#0A1128]'
             }`}
           >
             <Bookmark className="w-4 h-4" />
@@ -419,11 +419,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
           </button>
 
-          {/* Tab 3: System Messages (WhatsApp Chat Interface - USER REQUIREMENT) */}
+          {/* Tab 3: System Messages */}
           <button
             onClick={() => setProfileTab('messages')}
             className={`relative flex flex-col items-center gap-1 py-2 px-2.5 sm:px-3 transition-all cursor-pointer shrink-0 ${
-              profileTab === 'messages' ? 'text-[#D4AF37] font-bold' : 'text-slate-400 hover:text-slate-200'
+              profileTab === 'messages'
+                ? isDark ? 'text-[#D4AF37] font-bold' : 'text-[#8C6D1F] font-bold'
+                : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-[#0A1128]'
             }`}
           >
             <div className="relative">
@@ -442,7 +444,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <button
             onClick={() => setProfileTab('saved')}
             className={`relative flex flex-col items-center gap-1 py-2 px-2.5 sm:px-3 transition-all cursor-pointer shrink-0 ${
-              profileTab === 'saved' ? 'text-[#D4AF37] font-bold' : 'text-slate-400 hover:text-slate-200'
+              profileTab === 'saved'
+                ? isDark ? 'text-[#D4AF37] font-bold' : 'text-[#8C6D1F] font-bold'
+                : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-[#0A1128]'
             }`}
           >
             <Shield className="w-4 h-4" />
@@ -458,7 +462,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <button
             onClick={() => setProfileTab('reviews')}
             className={`relative flex flex-col items-center gap-1 py-2 px-2.5 sm:px-3 transition-all cursor-pointer shrink-0 ${
-              profileTab === 'reviews' ? 'text-[#D4AF37] font-bold' : 'text-slate-400 hover:text-slate-200'
+              profileTab === 'reviews'
+                ? isDark ? 'text-[#D4AF37] font-bold' : 'text-[#8C6D1F] font-bold'
+                : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-[#0A1128]'
             }`}
           >
             <Star className="w-4 h-4" />
@@ -474,7 +480,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <button
             onClick={() => setProfileTab('settings')}
             className={`relative flex flex-col items-center gap-1 py-2 px-2.5 sm:px-3 transition-all cursor-pointer shrink-0 ${
-              profileTab === 'settings' ? 'text-[#D4AF37] font-bold' : 'text-slate-400 hover:text-slate-200'
+              profileTab === 'settings'
+                ? isDark ? 'text-[#D4AF37] font-bold' : 'text-[#8C6D1F] font-bold'
+                : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-[#0A1128]'
             }`}
           >
             <Settings className="w-4 h-4" />
@@ -494,103 +502,82 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="pt-4 space-y-5 animate-in fade-in duration-200">
             <div>
               <div className="flex items-center justify-between mb-3">
-                <h4 className="text-sm font-bold text-white font-arabic">
+                <h4 className={`text-sm font-bold font-arabic ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
                   {language === 'ar' ? 'نواديي (My Clubs)' : 'My Clubs'}
                 </h4>
                 <button
                   onClick={() => onNavigateToTab('community')}
-                  className="text-xs text-[#D4AF37] hover:underline font-semibold font-arabic cursor-pointer"
+                  className={`text-xs hover:underline font-semibold font-arabic cursor-pointer ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}
                 >
                   {language === 'ar' ? 'عرض الكل >' : 'See all >'}
                 </button>
               </div>
 
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#090F24] border border-slate-800/90 hover:border-[#D4AF37]/50 transition-all">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src="https://images.unsplash.com/photo-1556228720-195a672e8a03?w=200&auto=format&fit=crop&q=80"
-                      alt="Skincare Routine Club"
-                      className="w-11 h-11 rounded-2xl object-cover border border-[#D4AF37]/40 shrink-0"
-                      referrerPolicy="no-referrer"
-                    />
-                    <div className="min-w-0">
-                      <h5 className="text-xs sm:text-sm font-bold text-white truncate">
-                        Skincare Routine Club
-                      </h5>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        6.2K members · <span className="text-[#D4AF37]">Member</span>
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => onNavigateToTab('community')}
-                    className="px-4 py-1.5 rounded-full border border-[#D4AF37] text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950 font-bold text-xs transition-all cursor-pointer shrink-0"
+                {[
+                  {
+                    name: 'Skincare Routine Club',
+                    members: '6.2K members',
+                    img: 'https://images.unsplash.com/photo-1556228720-195a672e8a03?w=200&auto=format&fit=crop&q=80',
+                  },
+                  {
+                    name: 'Eastern Perfume Lovers',
+                    members: '4.8K members',
+                    img: 'https://images.unsplash.com/photo-1615397349754-cfa2066a298e?w=200&auto=format&fit=crop&q=80',
+                  },
+                  {
+                    name: 'Makeup Addicts',
+                    members: '3.9K members',
+                    img: 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?w=200&auto=format&fit=crop&q=80',
+                  },
+                ].map((club) => (
+                  <div
+                    key={club.name}
+                    className={`flex items-center justify-between p-3 rounded-2xl border hover:border-[#D4AF37]/50 transition-all ${
+                      isDark ? 'bg-[#090F24] border-slate-800/90' : 'bg-[#FAF9F5] border-[#E5E5DF]'
+                    }`}
                   >
-                    View
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#090F24] border border-slate-800/90 hover:border-[#D4AF37]/50 transition-all">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src="https://images.unsplash.com/photo-1615397349754-cfa2066a298e?w=200&auto=format&fit=crop&q=80"
-                      alt="Eastern Perfume Lovers"
-                      className="w-11 h-11 rounded-2xl object-cover border border-[#D4AF37]/40 shrink-0"
-                      referrerPolicy="no-referrer"
-                    />
-                    <div className="min-w-0">
-                      <h5 className="text-xs sm:text-sm font-bold text-white truncate">
-                        Eastern Perfume Lovers
-                      </h5>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        4.8K members · <span className="text-[#D4AF37]">Member</span>
-                      </p>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={club.img}
+                        alt={club.name}
+                        className="w-11 h-11 rounded-2xl object-cover border border-[#D4AF37]/40 shrink-0"
+                        referrerPolicy="no-referrer"
+                      />
+                      <div className="min-w-0">
+                        <h5 className={`text-xs sm:text-sm font-bold truncate ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
+                          {club.name}
+                        </h5>
+                        <p className={`text-[11px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                          {club.members} · <span className={isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}>Member</span>
+                        </p>
+                      </div>
                     </div>
+                    <button
+                      onClick={() => onNavigateToTab('community')}
+                      className={`px-4 py-1.5 rounded-full border border-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950 font-bold text-xs transition-all cursor-pointer shrink-0 ${
+                        isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                      }`}
+                    >
+                      View
+                    </button>
                   </div>
-                  <button
-                    onClick={() => onNavigateToTab('community')}
-                    className="px-4 py-1.5 rounded-full border border-[#D4AF37] text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950 font-bold text-xs transition-all cursor-pointer shrink-0"
-                  >
-                    View
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#090F24] border border-slate-800/90 hover:border-[#D4AF37]/50 transition-all">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src="https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?w=200&auto=format&fit=crop&q=80"
-                      alt="Makeup Addicts"
-                      className="w-11 h-11 rounded-2xl object-cover border border-[#D4AF37]/40 shrink-0"
-                      referrerPolicy="no-referrer"
-                    />
-                    <div className="min-w-0">
-                      <h5 className="text-xs sm:text-sm font-bold text-white truncate">
-                        Makeup Addicts
-                      </h5>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        3.9K members · <span className="text-[#D4AF37]">Member</span>
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => onNavigateToTab('community')}
-                    className="px-4 py-1.5 rounded-full border border-[#D4AF37] text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950 font-bold text-xs transition-all cursor-pointer shrink-0"
-                  >
-                    View
-                  </button>
-                </div>
+                ))}
               </div>
             </div>
 
             {/* Suggested Communities */}
             <div>
               <div className="flex items-center justify-between mb-2.5">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                <h4 className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                   {language === 'ar' ? 'مجتمعات مقترحة' : 'Suggested Communities'}
                 </h4>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-2xl bg-[#090F24] border border-slate-800">
+              <div
+                className={`flex items-center justify-between p-3 rounded-2xl border ${
+                  isDark ? 'bg-[#090F24] border-slate-800' : 'bg-[#FAF9F5] border-[#E5E5DF]'
+                }`}
+              >
                 <div className="flex items-center gap-3 min-w-0">
                   <img
                     src="https://images.unsplash.com/photo-1571781926291-c477ebfd024b?w=200&auto=format&fit=crop&q=80"
@@ -599,15 +586,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     referrerPolicy="no-referrer"
                   />
                   <div>
-                    <h5 className="text-xs sm:text-sm font-bold text-white">Body Care & Glow</h5>
-                    <p className="text-[11px] text-slate-400">2.7K members</p>
+                    <h5 className={`text-xs sm:text-sm font-bold ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>Body Care & Glow</h5>
+                    <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>2.7K members</p>
                   </div>
                 </div>
                 <button
                   onClick={() => toggleJoinClub('club-body')}
                   className={`px-4 py-1.5 rounded-full font-bold text-xs transition-all cursor-pointer ${
                     joinedClubs['club-body']
-                      ? 'border border-slate-700 text-slate-400'
+                      ? isDark ? 'border border-slate-700 text-slate-400' : 'border border-slate-300 text-slate-600'
                       : 'bg-[#D4AF37] text-slate-950'
                   }`}
                 >
@@ -684,11 +671,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {defaultLibraryShelves.map((sh) => (
+              {liveLibrarySummaryCards.map((sh) => (
                 <div
                   key={sh.id}
                   onClick={() => onNavigateToTab('library')}
-                  className="group relative rounded-2xl overflow-hidden border border-slate-800 hover:border-[#D4AF37]/60 transition-all cursor-pointer bg-[#090F24]"
+                  className={`group relative rounded-2xl overflow-hidden border hover:border-[#D4AF37]/60 transition-all cursor-pointer ${
+                    isDark ? 'border-slate-800 bg-[#090F24]' : 'border-[#E5E5DF] bg-white shadow-xs'
+                  }`}
                 >
                   <div className="h-24 w-full relative overflow-hidden">
                     <img
@@ -697,16 +686,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 filter brightness-90"
                       referrerPolicy="no-referrer"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#090F24] via-[#090F24]/50 to-transparent" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#090F24]/90 via-[#090F24]/30 to-transparent" />
                     <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900/80 text-[#D4AF37] border border-[#D4AF37]/30">
                       {sh.badge}
                     </span>
                   </div>
                   <div className="p-3">
-                    <h5 className="text-xs sm:text-sm font-bold text-white group-hover:text-[#D4AF37] transition-colors truncate">
+                    <h5 className={`text-xs sm:text-sm font-bold group-hover:text-[#D4AF37] transition-colors truncate ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
                       {language === 'ar' ? sh.nameAr : sh.nameEn}
                     </h5>
-                    <p className="text-[11px] text-slate-400 mt-0.5">{sh.count}</p>
+                    <p className={`text-[11px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>{sh.count}</p>
                   </div>
                 </div>
               ))}
@@ -781,18 +770,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             : 'bg-gradient-to-r from-[#D4AF37] to-[#C59B27] text-slate-950 font-medium rounded-br-xs'
                         }`}
                       >
-                        {/* System Tag if Order or Points */}
+                        {/* System Tag */}
                         {isSys && msg.category && (
                           <div className="flex items-center gap-1 text-[10px] font-bold text-[#D4AF37] mb-1 uppercase tracking-wider">
                             {msg.category === 'order' && <Truck className="w-3 h-3" />}
-                            {msg.category === 'points' && <Recycle className="w-3 h-3 text-emerald-400" />}
+                            {msg.category === 'alert' && <Sparkles className="w-3 h-3" />}
                             {msg.category === 'welcome' && <Gift className="w-3 h-3" />}
                             <span>
                               {msg.category === 'order'
-                                ? 'Order Update'
-                                : msg.category === 'points'
-                                ? 'Eco Points Earned'
-                                : 'Welcome Bonus'}
+                                ? 'Update'
+                                : msg.category === 'alert'
+                                ? 'Library Tip'
+                                : 'Welcome'}
                             </span>
                           </div>
                         )}
@@ -818,14 +807,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               <p className="text-[10px] text-slate-400 truncate">
                                 {msg.details.items}
                               </p>
-                            )}
-                            {msg.details.pointsDelta !== undefined && (
-                              <div className="flex items-center justify-between font-mono">
-                                <span className="text-emerald-400 font-bold">
-                                  +{msg.details.pointsDelta} pts deposited
-                                </span>
-                                <span className="text-[10px] text-slate-400">Instant Verification</span>
-                              </div>
                             )}
                           </div>
                         )}
@@ -858,19 +839,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {/* Quick Reply Chips */}
               <div className="px-3 py-1.5 bg-[#0D1630]/70 border-t border-slate-800/80 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 <button
-                  onClick={() => handleSendMessage('Track my order #ZQ-9482')}
+                  onClick={() => handleSendMessage('How does Taste DNA improve matches?')}
                   className="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-[#1C2541] hover:bg-[#D4AF37] hover:text-slate-950 text-slate-300 transition-colors shrink-0 cursor-pointer"
                 >
-                  📦 Track Order #ZQ-9482
+                  🧬 Taste DNA Guide
                 </button>
                 <button
-                  onClick={() => handleSendMessage('How many eco points do I have?')}
-                  className="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-[#1C2541] hover:bg-[#D4AF37] hover:text-slate-950 text-slate-300 transition-colors shrink-0 cursor-pointer"
-                >
-                  🌿 Check Eco Points
-                </button>
-                <button
-                  onClick={() => handleSendMessage('Dermatologist usage advice')}
+                  onClick={() => handleSendMessage('Dermatologist routine advice')}
                   className="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-[#1C2541] hover:bg-[#D4AF37] hover:text-slate-950 text-slate-300 transition-colors shrink-0 cursor-pointer"
                 >
                   ✨ Routine Advice
@@ -909,7 +884,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
            ======================================================== */}
         {profileTab === 'saved' && (
           <div className="pt-4 space-y-3 animate-in fade-in duration-200">
-            <h4 className="text-sm font-bold text-white font-arabic">
+            <h4 className={`text-sm font-bold font-arabic ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
               {language === 'ar' ? 'العناصر المحفوظة وقائمة الرغبات' : 'Saved & Wishlist Items'}
             </h4>
 
@@ -918,25 +893,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div
                   key={prod.id}
                   onClick={() => onOpenProductDetail && onOpenProductDetail(prod)}
-                  className="flex items-center justify-between p-2.5 rounded-2xl bg-[#090F24] border border-slate-800 hover:border-[#D4AF37]/50 transition-all cursor-pointer"
+                  className={`flex items-center justify-between p-2.5 rounded-2xl border hover:border-[#D4AF37]/50 transition-all cursor-pointer ${
+                    isDark ? 'bg-[#090F24] border-slate-800' : 'bg-[#FAF9F5] border-[#E5E5DF]'
+                  }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <img
                       src={prod.imageUrl}
                       alt={prod.name}
-                      className="w-10 h-10 rounded-xl object-contain bg-white/5 p-1 border border-slate-800"
+                      className={`w-10 h-10 rounded-xl object-contain p-1 border ${isDark ? 'bg-white/5 border-slate-800' : 'bg-white border-[#E5E5DF]'}`}
                       referrerPolicy="no-referrer"
                     />
                     <div className="min-w-0">
-                      <span className="text-[9px] text-[#D4AF37] font-bold uppercase block truncate">
+                      <span className={`text-[9px] font-bold uppercase block truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                         {prod.brand}
                       </span>
-                      <h5 className="text-xs font-bold text-white truncate">{prod.name}</h5>
+                      <h5 className={`text-xs font-bold truncate ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>{prod.name}</h5>
                     </div>
                   </div>
 
-                  <span className="text-xs font-mono text-[#D4AF37] font-bold">
-                    {prod.samplePriceEgp} EGP
+                  <span className={`text-xs font-mono font-bold shrink-0 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                    {typeof prod.priceEgp === 'number' && prod.priceEgp > 0
+                      ? `${prod.priceEgp.toLocaleString()} EGP`
+                      : language === 'ar' ? 'السعر غير متوفر' : 'Unavailable'}
                   </span>
                 </div>
               ))}
@@ -949,20 +928,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
            ======================================================== */}
         {profileTab === 'reviews' && (
           <div className="pt-4 space-y-3 animate-in fade-in duration-200">
-            <h4 className="text-sm font-bold text-white font-arabic">
+            <h4 className={`text-sm font-bold font-arabic ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
               {language === 'ar' ? 'تجاربي وتقييماتي المنشورة' : 'My Published Reviews'}
             </h4>
 
-            <div className="p-3.5 rounded-2xl bg-[#090F24] border border-slate-800 space-y-2">
+            <div className={`p-3.5 rounded-2xl border space-y-2 ${isDark ? 'bg-[#090F24] border-slate-800' : 'bg-[#FAF9F5] border-[#E5E5DF]'}`}>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-white">The Ordinary · Niacinamide 10% + Zinc 1%</span>
+                <span className={`text-xs font-bold ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>The Ordinary · Niacinamide 10% + Zinc 1%</span>
                 <span className="text-[10px] text-slate-500 font-mono">2d ago</span>
               </div>
-              <p className="text-xs text-slate-300 font-arabic leading-relaxed">
-                "فرق ملحوظ في تنظيم إفراز الدهون وتصغير حجم المسام. استخدمت عينة الـ 2ml أولاً وتأكدت إنه آمن على بشرتي."
+              <p className={`text-xs font-arabic leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                "فرق ملحوظ في تنظيم إفراز الدهون وتصغير حجم المسام. راجعت المكونات والتجارب هنا قبل إضافته لروتيني وتأكدت إنه آمن ومناسب لبشرتي."
               </p>
-              <div className="flex items-center gap-3 text-[11px] text-slate-400 pt-1">
-                <span className="flex items-center gap-1 text-rose-400 font-bold">
+              <div className={`flex items-center gap-3 text-[11px] pt-1 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                <span className="flex items-center gap-1 text-rose-500 font-bold">
                   <Heart className="w-3.5 h-3.5 fill-current" /> 42
                 </span>
                 <span className="flex items-center gap-1">
@@ -976,116 +955,197 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {/* ========================================================
             TAB 6: SETTINGS (MOVED ICONS: Language, Eco Points, Notifications, Theme)
            ======================================================== */}
-        {profileTab === 'settings' && (
-          <div className="pt-4 space-y-3.5 animate-in fade-in duration-200">
+        {profileTab === 'settings' && (() => {
+          const summary = getAnalyticsSummary();
+          const cardClass = isDark
+            ? 'p-3.5 rounded-2xl bg-[#090F24] border border-slate-800'
+            : 'p-3.5 rounded-2xl bg-[#FAF9F5] border border-[#E5E5DF]';
+          const titleClass = isDark ? 'text-white' : 'text-[#0A1128]';
+          const subClass = isDark ? 'text-slate-400' : 'text-slate-600';
+          const iconBoxClass = isDark
+            ? 'w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center text-[#D4AF37]'
+            : 'w-9 h-9 rounded-xl bg-white border border-[#E5E5DF] flex items-center justify-center text-[#8C6D1F]';
+          const btnClass = isDark
+            ? 'px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-[#D4AF37] hover:text-slate-950 font-bold text-xs text-[#D4AF37] transition-all cursor-pointer'
+            : 'px-3.5 py-1.5 rounded-xl bg-white border border-[#D4AF37]/50 hover:bg-[#D4AF37] hover:text-slate-950 font-bold text-xs text-[#8C6D1F] transition-all cursor-pointer';
+
+          return (
+          <div className="pt-4 space-y-3.5 animate-in fade-in duration-200 font-arabic">
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-white font-arabic">
+              <h4 className={`text-sm font-bold ${titleClass}`}>
                 {language === 'ar' ? 'إعدادات الحساب والتطبيق' : 'Account & App Settings'}
               </h4>
-              <span className="text-[10px] text-[#D4AF37] font-semibold bg-[#D4AF37]/10 px-2 py-0.5 rounded-full border border-[#D4AF37]/20">
+              <span className="text-[10px] text-[#8C6D1F] dark:text-[#D4AF37] font-semibold bg-[#D4AF37]/10 px-2 py-0.5 rounded-full border border-[#D4AF37]/20">
                 Preferences
               </span>
             </div>
 
-            {/* 1. Language Selection (Moved from Header) */}
-            <div className="p-3.5 rounded-2xl bg-[#090F24] border border-slate-800 flex items-center justify-between">
+            {/* 1. Language Selection */}
+            <div className={`${cardClass} flex items-center justify-between`}>
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center text-[#D4AF37]">
+                <div className={iconBoxClass}>
                   <Globe className="w-4 h-4" />
                 </div>
                 <div>
-                  <span className="text-xs font-bold text-white block">
+                  <span className={`text-xs font-bold block ${titleClass}`}>
                     {language === 'ar' ? 'لغة التطبيق' : 'App Language'}
                   </span>
-                  <span className="text-[11px] text-slate-400">
+                  <span className={`text-[11px] ${subClass}`}>
                     {language === 'ar' ? 'العربية (Arabic Active)' : 'English (Active)'}
                   </span>
                 </div>
               </div>
-              <button
-                onClick={onToggleLanguage}
-                className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-[#D4AF37] hover:text-slate-950 font-bold text-xs text-[#D4AF37] transition-all cursor-pointer"
-              >
+              <button onClick={onToggleLanguage} className={btnClass}>
                 {language === 'ar' ? 'Switch to English' : 'التحويل للعربية'}
               </button>
             </div>
 
-            {/* 2. Eco-Reward Points (Moved from Header) */}
-            <div
-              onClick={onOpenEcoPoints}
-              className="p-3.5 rounded-2xl bg-[#090F24] border border-emerald-500/30 flex items-center justify-between cursor-pointer hover:border-emerald-500 transition-all group"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-400">
-                  <Star className="w-4 h-4 fill-emerald-400" />
-                </div>
-                <div>
-                  <span className="text-xs font-bold text-white flex items-center gap-1 group-hover:text-emerald-400 transition-colors">
-                    Eco-Reward Wallet 🌿
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    {userProfile.points} points · Redeem for free sample vouchers
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-mono font-bold text-emerald-400">
-                  {userProfile.points} pts
-                </span>
-                <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-400" />
-              </div>
-            </div>
-
-            {/* 3. System & Social Notifications Bell Setting (Moved from Header) */}
+            {/* 2. Notifications & Messages */}
             <div
               onClick={() => setProfileTab('messages')}
-              className="p-3.5 rounded-2xl bg-[#090F24] border border-slate-800 flex items-center justify-between cursor-pointer hover:border-[#D4AF37]/40 transition-all group"
+              className={`${cardClass} flex items-center justify-between cursor-pointer hover:border-[#D4AF37]/40 transition-all group`}
             >
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center text-[#D4AF37]">
+                <div className={iconBoxClass}>
                   <Bell className="w-4 h-4" />
                 </div>
                 <div>
-                  <span className="text-xs font-bold text-white group-hover:text-[#D4AF37] transition-colors">
+                  <span className={`text-xs font-bold group-hover:text-[#D4AF37] transition-colors block ${titleClass}`}>
                     {language === 'ar' ? 'إشعارات النظام والرسائل' : 'System Notifications & Chat'}
                   </span>
-                  <span className="text-[11px] text-slate-400">
-                    Order updates, restock alerts, & WhatsApp concierge
+                  <span className={`text-[11px] ${subClass}`}>
+                    {language === 'ar' ? 'تحديثات الطلبات ورسائل الكونسيرج' : 'Order updates & concierge messages'}
                   </span>
                 </div>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                <span className="text-xs text-[#D4AF37] font-semibold">Active</span>
+                <span className="text-xs text-[#8C6D1F] dark:text-[#D4AF37] font-semibold">Open</span>
                 <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-[#D4AF37]" />
               </div>
             </div>
 
             {/* 4. Appearance Theme */}
-            <div className="p-3.5 rounded-2xl bg-[#090F24] border border-slate-800 flex items-center justify-between">
+            <div className={`${cardClass} flex items-center justify-between`}>
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center text-[#D4AF37]">
+                <div className={iconBoxClass}>
                   {isDark ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
                 </div>
                 <div>
-                  <span className="text-xs font-bold text-white block">
+                  <span className={`text-xs font-bold block ${titleClass}`}>
                     {language === 'ar' ? 'المظهر' : 'Appearance'}
                   </span>
-                  <span className="text-[11px] text-slate-400">
+                  <span className={`text-[11px] ${subClass}`}>
                     {isDark ? 'Dark Mode (Luxury Blue)' : 'Light Mode (Pearl)'}
                   </span>
                 </div>
               </div>
-              <button
-                onClick={onToggleTheme}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-[#D4AF37] hover:text-slate-950 font-bold text-xs text-[#D4AF37] transition-all cursor-pointer"
-              >
+              <button onClick={onToggleTheme} className={`flex items-center gap-1.5 ${btnClass}`}>
                 {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 <span>{isDark ? 'Light' : 'Dark'}</span>
               </button>
             </div>
+
+            {/* 5. User-Controlled Reminder Preferences */}
+            <div className={`${cardClass} space-y-2.5`}>
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-[#D4AF37]" />
+                <span className={`text-xs font-bold ${titleClass}`}>
+                  {language === 'ar' ? 'تفضيلات التذكير الاختيارية' : 'Optional Reminder Preferences'}
+                </span>
+              </div>
+
+              <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
+                <span className={subClass}>
+                  {language === 'ar'
+                    ? 'تذكير أسبوعي بمراجعة روتين البشرة والملاحظات'
+                    : 'Weekly routine & library log check-in reminder'}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={reminderPrefs.weeklyRoutineCheckIn}
+                  onChange={(e) =>
+                    setReminderPrefs(
+                      saveReminderPrefs({ ...reminderPrefs, weeklyRoutineCheckIn: e.target.checked })
+                    )
+                  }
+                  className="w-4 h-4 accent-[#D4AF37] cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
+                <span className={subClass}>
+                  {language === 'ar'
+                    ? 'ملخص الاكتشافات الجديدة المطابقة لبصمة ذوقكِ'
+                    : 'Personalized Taste DNA discovery digest'}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={reminderPrefs.discoveryDigest}
+                  onChange={(e) =>
+                    setReminderPrefs(
+                      saveReminderPrefs({ ...reminderPrefs, discoveryDigest: e.target.checked })
+                    )
+                  }
+                  className="w-4 h-4 accent-[#D4AF37] cursor-pointer"
+                />
+              </label>
+            </div>
+
+            {/* 6. Privacy-Safe Local Activity & Analytics Controls */}
+            <div className={`${cardClass} space-y-2.5`} data-tick={analyticsTick}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <BarChart3 className="w-4 h-4 text-[#D4AF37]" />
+                  <span className={`text-xs font-bold ${titleClass}`}>
+                    {language === 'ar' ? 'خصوصية الإحصائيات المحلية (بدون بيانات شخصية)' : 'Privacy-Safe Local Activity Log'}
+                  </span>
+                </div>
+                <span className="text-[11px] font-mono text-[#8C6D1F] dark:text-[#D4AF37]">
+                  {summary.totalEvents} {language === 'ar' ? 'حدث' : 'events'}
+                </span>
+              </div>
+
+              <p className={`text-[11px] leading-relaxed ${subClass}`}>
+                {language === 'ar'
+                  ? 'يتم حفظ عدادات الاستخدام المجهولة محلياً في متصفحكِ فقط لتحسين تجربتكِ. تتبع المشتريات الخارجية بعد النقر على روابط المتاجر غير متاح.'
+                  : 'Anonymous usage counts are stored locally in your browser only with zero PII. External merchant purchase conversions beyond outbound link clicks are unavailable.'}
+              </p>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={!analyticsOptOut}
+                    onChange={(e) => {
+                      const nextOptOut = !e.target.checked;
+                      setAnalyticsOptedOut(nextOptOut);
+                      setAnalyticsOptOutState(nextOptOut);
+                    }}
+                    className="w-4 h-4 accent-[#D4AF37] cursor-pointer"
+                  />
+                  <span className={titleClass}>
+                    {language === 'ar' ? 'تفعيل الإحصائيات المحلية المجهولة' : 'Enable anonymous local activity counts'}
+                  </span>
+                </label>
+
+                {summary.totalEvents > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearAnalyticsEvents();
+                      setAnalyticsTick((t) => t + 1);
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-500 text-[11px] font-semibold hover:bg-rose-500/10 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>{language === 'ar' ? 'مسح السجل' : 'Clear Data'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

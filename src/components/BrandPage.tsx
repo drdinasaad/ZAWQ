@@ -122,8 +122,8 @@ export const BrandPage: React.FC<BrandPageProps> = ({
                 onClick={() => setActiveTab(tab.id as any)}
                 className={`pb-3 text-xs sm:text-sm font-semibold relative transition-colors cursor-pointer ${
                   activeTab === tab.id
-                    ? 'text-[#D4AF37]'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                    : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-[#0A1128]'
                 }`}
               >
                 {language === 'ar' ? tab.labelAr : tab.label}
@@ -181,8 +181,8 @@ export const BrandPage: React.FC<BrandPageProps> = ({
               <span className="text-xs font-bold">Salma K. (New Cairo)</span>
               <div className="flex text-amber-500 text-xs">★★★★★</div>
             </div>
-            <p className="text-xs text-slate-400">
-              "The Ordinary serums are a game changer for Egyptian skin. Ordering the 2ml sample first gave me full confidence before committing to the full size bottle."
+            <p className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+              "The Ordinary serums are a game changer for Egyptian skin. Checking the ingredients and honest reviews here gave me full confidence before committing to the full size bottle."
             </p>
           </div>
         </div>

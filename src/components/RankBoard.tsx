@@ -450,7 +450,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             ctx.fillText(p.name.substring(0, 24), px + 12, py + 50);
             ctx.fillStyle = '#D4AF37';
             ctx.font = '10px monospace';
-            ctx.fillText(`${p.priceEgp} EGP`, px + 12, py + 75);
+            ctx.fillText(typeof p.priceEgp === 'number' ? `${p.priceEgp} EGP` : 'Price unavailable', px + 12, py + 75);
           });
         }
 
@@ -1471,7 +1471,9 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                           />
                           <div className="min-w-0">
                             <p className="text-xs font-bold truncate line-clamp-1">{p.name}</p>
-                            <p className="text-[10px] text-slate-400">{p.brand} · {p.samplePriceEgp} EGP</p>
+                            <p className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                              {p.brand} · {typeof p.priceEgp === 'number' ? `${p.priceEgp} EGP` : (p.size || (language === 'ar' ? 'السعر غير متوفر' : 'Price unavailable'))}
+                            </p>
                           </div>
                         </div>
 
@@ -1664,7 +1666,9 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                           <div className="min-w-0 flex-1">
                             <p className="text-[10px] font-bold text-white truncate">{p.brand}</p>
                             <p className="text-[9px] text-slate-300 truncate">{p.name}</p>
-                            <p className="text-[9px] text-[#D4AF37] font-mono font-bold">{p.priceEgp} EGP</p>
+                            <p className="text-[9px] text-[#D4AF37] font-mono font-bold">
+                              {typeof p.priceEgp === 'number' ? `${p.priceEgp} EGP` : (language === 'ar' ? 'السعر غير متوفر' : 'Unavailable')}
+                            </p>
                           </div>
                         </div>
 
@@ -1975,8 +1979,10 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         {/* Rating Badge on top right */}
                         <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-slate-950/85 border border-[#D4AF37]/50 text-[#D4AF37] text-[11px] font-bold flex items-center gap-1 shadow-md">
                           <span>★</span>
-                          <span className="font-mono tabular-nums">{currentProduct.rating.toFixed(1)}</span>
-                          <span className="text-[9px] text-slate-400">({currentProduct.reviewsCount})</span>
+                          <span className="font-mono tabular-nums">
+                            {typeof currentProduct.rating === 'number' ? currentProduct.rating.toFixed(1) : '—'}
+                          </span>
+                          <span className="text-[9px] text-slate-400">({currentProduct.reviewsCount ?? 0})</span>
                         </div>
                       </div>
 
@@ -1989,7 +1995,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                           {language === 'ar' && currentProduct.nameAr ? currentProduct.nameAr : currentProduct.name}
                         </p>
                         <p className="text-[10px] text-slate-400 truncate max-w-full">
-                          {currentProduct.category} · {currentProduct.priceEgp} EGP
+                          {currentProduct.category} · {typeof currentProduct.priceEgp === 'number' ? `${currentProduct.priceEgp} EGP` : (language === 'ar' ? 'السعر غير متوفر' : 'Price unavailable')}
                         </p>
                       </div>
                     </div>

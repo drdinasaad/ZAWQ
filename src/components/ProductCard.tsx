@@ -11,6 +11,8 @@ interface ProductCardProps {
   onAddToShelf?: (product: Product, e: React.MouseEvent) => void;
   isComparing?: boolean;
   onToggleCompare?: (product: Product, e: React.MouseEvent) => void;
+  matchScore?: number;
+  matchReason?: string;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -23,6 +25,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   onAddToShelf,
   isComparing = false,
   onToggleCompare,
+  matchScore,
+  matchReason,
   language,
   theme,
 }) => {
@@ -164,19 +168,32 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           {language === 'ar' && product.nameAr ? product.nameAr : product.name}
         </h3>
 
-        {/* Volume & Price */}
-        <div className={`flex items-center gap-1.5 text-xs mb-3 font-mono tabular-nums ${
-          isDark ? 'text-slate-400' : 'text-slate-500'
+        {/* Full-Size Volume & Price */}
+        <div className={`flex items-center gap-1.5 text-xs mb-2 font-mono tabular-nums ${
+          isDark ? 'text-slate-400' : 'text-slate-600'
         }`}>
-          <span>{product.sampleSize}</span>
-          <span className="opacity-40">·</span>
-          <span className={`font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
-            {product.samplePriceEgp} {language === 'ar' ? 'ج.م' : 'EGP'}
-          </span>
-          <span className="text-[10px] font-sans font-normal opacity-70">
-            ({language === 'ar' ? 'عينة تجربة' : 'Sample'})
-          </span>
+          {product.size && (
+            <>
+              <span>{product.size}</span>
+              <span className="opacity-40">·</span>
+            </>
+          )}
+          {typeof product.priceEgp === 'number' && product.priceEgp > 0 ? (
+            <span className={`font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+              {product.priceEgp.toLocaleString()} {language === 'ar' ? 'ج.م' : 'EGP'}
+            </span>
+          ) : (
+            <span className="text-[11px] font-sans opacity-75">
+              {language === 'ar' ? 'السعر غير متوفر' : 'Price unavailable'}
+            </span>
+          )}
         </div>
+
+        {matchReason && (
+          <p className={`text-[11px] line-clamp-1 mb-2 font-arabic ${isDark ? 'text-amber-300/90' : 'text-[#8C6D1F]'}`}>
+            {typeof matchScore === 'number' ? `${matchScore}% · ` : ''}{matchReason}
+          </p>
+        )}
 
         {/* Tags: Vegan, Cruelty-free & Compare Action */}
         <div

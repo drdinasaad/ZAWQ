@@ -10,6 +10,8 @@ import {
   DocumentData,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import type { Product, ProductStatus } from '../types';
+import type { TasteDNAProfile } from './tasteDnaService';
 
 export interface FeedComment {
   id: string;
@@ -49,6 +51,13 @@ export interface FeedPost {
   isLiked?: boolean;
   isFollowed?: boolean;
   showTranslation?: boolean;
+  usageDuration?: '< 1 week' | '1-4 weeks' | '1-3 months' | '3+ months';
+  reviewerSkinType?: 'Oily' | 'Dry' | 'Sensitive' | 'Combination' | 'All';
+  reviewerTasteTags?: string[];
+  acquisitionType?: 'self_purchased' | 'sample' | 'gifted';
+  isSponsored?: boolean;
+  likedAspects?: string;
+  dislikedAspects?: string;
   comments: FeedComment[];
 }
 
@@ -72,13 +81,18 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
     samplePriceEgp: 50,
     tier: 'favorite',
     reviewTextEn:
-      'After 3 weeks of using Cicaplast with the 2ml discovery sample, the persistent flaking around my nose completely vanished! Redness calmed down in 48 hours.',
+      'After 3 weeks of using Cicaplast Baume B5+, the persistent flaking around my nose completely vanished! Redness calmed down in 48 hours.',
     reviewTextAr:
-      'بعد 3 أسابيع من استخدام سيكابلاست بدءاً من عينة التجربة الـ 2ml، القشور حول الأنف اختفت تماماً والاحمرار هدي خلال 48 ساعة فقط! مستحيل أستغنى عنه.',
+      'بعد 3 أسابيع من استخدام سيكابلاست بوم B5+، القشور حول الأنف اختفت تماماً والاحمرار هدي خلال 48 ساعة فقط! مستحيل أستغنى عنه.',
     likesCount: 142,
     isLiked: false,
     isFollowed: false,
     showTranslation: false,
+    usageDuration: '1-4 weeks',
+    reviewerSkinType: 'Sensitive',
+    reviewerTasteTags: ['Barrier', 'Redness', 'Calm', 'Fragrance-free'],
+    acquisitionType: 'self_purchased',
+    isSponsored: false,
     comments: [
       {
         id: 'c1',
@@ -167,12 +181,17 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
     isLiked: true,
     isFollowed: true,
     showTranslation: false,
+    usageDuration: '1-4 weeks',
+    reviewerSkinType: 'Oily',
+    reviewerTasteTags: ['Sebum', 'Pores', 'Brightening', 'Acne'],
+    acquisitionType: 'self_purchased',
+    isSponsored: false,
     comments: [
       {
         id: 'c3',
         userName: 'Heba Adel',
         userAvatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=120&auto=format&fit=crop&q=80',
-        text: 'Ordered the 2ml sample to test tingling first!',
+        text: 'Did you start with 2-3 drops a few nights a week to avoid tingling?',
         timestamp: '2h ago',
         likesCount: 3,
         isLiked: false,
@@ -181,7 +200,7 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
             id: 'c3-1',
             userName: 'Sama Karim',
             userAvatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=120&auto=format&fit=crop&q=80',
-            text: 'Smart move! Testing the 2ml sample first protects your skin barrier and saves money.',
+            text: 'Yes! Starting slowly every other night protects your skin barrier and lets it adjust.',
             timestamp: '1h ago',
             isAuthor: true,
             parentId: 'c3',
@@ -212,13 +231,18 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
     samplePriceEgp: 55,
     tier: 'recommend',
     reviewTextEn:
-      'Rich cinnamon and dates opening. Projection easily 6+ hours, sillage filled the room. The decant was worth every penny before buying 100ml.',
+      'Rich cinnamon and dates opening. Projection easily 6+ hours, sillage filled the room. An incredible cool-weather gourmand addition to my shelf.',
     reviewTextAr:
-      'قرفة فاخرة وبداية دافئة بريحة البلح والفانيلا. الفوحان أكتر من 6 ساعات في الجو البارد. عينة الديكانت وفرت عليا قرار شراء الزجاجة كاملة.',
+      'قرفة فاخرة وبداية دافئة بريحة البلح والفانيلا. الفوحان أكتر من 6 ساعات في الجو البارد. إضافة غنية جداً لرف العطور الشتوي.',
     likesCount: 187,
     isLiked: false,
     isFollowed: false,
     showTranslation: false,
+    usageDuration: '1-4 weeks',
+    reviewerSkinType: 'All',
+    reviewerTasteTags: ['Warm', 'Gourmand', 'Vanilla', 'Cinnamon'],
+    acquisitionType: 'self_purchased',
+    isSponsored: false,
     comments: [],
   },
 ];
@@ -253,6 +277,13 @@ export function mapDocToFeedPost(id: string, data: DocumentData): FeedPost {
     isLiked: Boolean(data.isLiked),
     isFollowed: Boolean(data.isFollowed),
     showTranslation: Boolean(data.showTranslation),
+    usageDuration: data.usageDuration,
+    reviewerSkinType: data.reviewerSkinType,
+    reviewerTasteTags: Array.isArray(data.reviewerTasteTags) ? data.reviewerTasteTags : undefined,
+    acquisitionType: data.acquisitionType,
+    isSponsored: Boolean(data.isSponsored),
+    likedAspects: typeof data.likedAspects === 'string' ? data.likedAspects : undefined,
+    dislikedAspects: typeof data.dislikedAspects === 'string' ? data.dislikedAspects : undefined,
     comments: Array.isArray(data.comments) ? data.comments : [],
   };
 }
@@ -398,4 +429,123 @@ export async function syncNewPostToFirestore(post: FeedPost): Promise<void> {
   } catch (error) {
     console.warn('Could not create new post in Firestore, kept local:', error);
   }
+}
+
+export interface BeautyTwinMatch {
+  score: number;
+  labelEn: string;
+  labelAr: string;
+}
+
+/**
+ * Deterministic Beauty Twin compatibility score between current user's Taste DNA / ranked items and a community reviewer.
+ * Returns null if insufficient profile/post overlap signals exist rather than fabricating a fake match.
+ */
+export function computeBeautyTwinScore(
+  post: FeedPost,
+  tasteDna: TasteDNAProfile | undefined,
+  products: Product[],
+  userRanks: Record<string, ProductStatus>
+): BeautyTwinMatch | null {
+  if (!tasteDna) return null;
+  let score = 0;
+  const reasonsEn: string[] = [];
+  const reasonsAr: string[] = [];
+
+  if (tasteDna.skinType && tasteDna.skinType !== 'All' && post.reviewerSkinType) {
+    if (post.reviewerSkinType === tasteDna.skinType) {
+      score += 45;
+      reasonsEn.push(`Same skin type (${tasteDna.skinType})`);
+      reasonsAr.push('نفس نوع البشرة');
+    } else if (post.reviewerSkinType === 'All') {
+      score += 18;
+    }
+  }
+
+  const concernKeywords = [
+    ...tasteDna.skinConcerns,
+    ...tasteDna.fragrancePrefs,
+  ].map((s) => s.toLowerCase());
+  const postKeywords = [
+    ...(post.reviewerTasteTags || []),
+    post.benefitTag || '',
+    post.userTag || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  let tagOverlap = 0;
+  for (const kw of concernKeywords) {
+    const token = kw.split(/\s+/)[0];
+    if (token.length >= 3 && postKeywords.includes(token)) {
+      tagOverlap += 1;
+    }
+  }
+  if (tagOverlap > 0) {
+    score += Math.min(35, tagOverlap * 20);
+    reasonsEn.push('Shared beauty goals');
+    reasonsAr.push('نفس الأهداف الجمالية');
+  }
+
+  const userFavProd = products.find(
+    (p) => p.id === post.productId && (userRanks[p.id] === 'favorite' || userRanks[p.id] === 'recommend')
+  );
+  if (userFavProd) {
+    score += 25;
+    reasonsEn.push('Shared favorite');
+    reasonsAr.push('منتج مفضل مشترك');
+  }
+
+  if (score < 40) return null;
+
+  return {
+    score: Math.min(96, score),
+    labelEn: reasonsEn[0] || 'Similar Taste',
+    labelAr: reasonsAr[0] || 'ذوق مشابه',
+  };
+}
+
+const MODERATION_STORAGE_KEY = 'zawq_moderated_posts_v1';
+
+export interface ModeratedPostsState {
+  hiddenIds: string[];
+  reportedIds: Record<string, string>;
+}
+
+export function loadModerationState(): ModeratedPostsState {
+  try {
+    const raw = localStorage.getItem(MODERATION_STORAGE_KEY);
+    if (!raw) return { hiddenIds: [], reportedIds: {} };
+    const parsed = JSON.parse(raw);
+    return {
+      hiddenIds: Array.isArray(parsed.hiddenIds) ? parsed.hiddenIds : [],
+      reportedIds: parsed.reportedIds && typeof parsed.reportedIds === 'object' ? parsed.reportedIds : {},
+    };
+  } catch {
+    return { hiddenIds: [], reportedIds: {} };
+  }
+}
+
+export function hidePostLocally(postId: string): ModeratedPostsState {
+  const curr = loadModerationState();
+  const next: ModeratedPostsState = {
+    ...curr,
+    hiddenIds: Array.from(new Set([...curr.hiddenIds, postId])),
+  };
+  try {
+    localStorage.setItem(MODERATION_STORAGE_KEY, JSON.stringify(next));
+  } catch {}
+  return next;
+}
+
+export function reportPostLocally(postId: string, reason: string): ModeratedPostsState {
+  const curr = loadModerationState();
+  const next: ModeratedPostsState = {
+    hiddenIds: Array.from(new Set([...curr.hiddenIds, postId])),
+    reportedIds: { ...curr.reportedIds, [postId]: reason || 'reported' },
+  };
+  try {
+    localStorage.setItem(MODERATION_STORAGE_KEY, JSON.stringify(next));
+  } catch {}
+  return next;
 }

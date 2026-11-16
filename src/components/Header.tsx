@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, SlidersHorizontal, Globe, Star, User, Sun, Moon, Sparkles, X, Bell } from 'lucide-react';
+import { Search, SlidersHorizontal, Globe, User, Sun, Moon, Sparkles, X, Bell } from 'lucide-react';
 
 export type TabType = 'home' | 'rank' | 'library' | 'community' | 'for-brands' | 'brand' | 'profile' | 'ai-agent';
 
@@ -10,8 +10,6 @@ interface HeaderProps {
   onSearchChange: (query: string) => void;
   isFilterOpen: boolean;
   onToggleFilter: () => void;
-  userPoints: number;
-  onOpenEcoPoints: () => void;
   language: 'en' | 'ar';
   onToggleLanguage: () => void;
   theme: 'dark' | 'light';
@@ -29,8 +27,6 @@ export const Header: React.FC<HeaderProps> = ({
   onSearchChange,
   isFilterOpen,
   onToggleFilter,
-  userPoints,
-  onOpenEcoPoints,
   language,
   onToggleLanguage,
   theme,
@@ -251,21 +247,21 @@ export const Header: React.FC<HeaderProps> = ({
                 <Search className="w-4 h-4" />
               </button>
 
-              {/* AI Beauty Agent Button (VISIBLE ON BOTH MOBILE & DESKTOP) */}
+              {/* AI Beauty Advisor Button */}
               <button
                 onClick={onOpenAIAgent}
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                   currentTab === 'ai-agent'
-                    ? 'bg-[#D4AF37] text-slate-950 shadow-md shadow-[#D4AF37]/30'
+                    ? 'bg-[#D4AF37] text-slate-950'
                     : isDark
                     ? 'bg-[#1C2541] border border-[#D4AF37]/40 text-[#D4AF37] hover:bg-[#253256]'
-                    : 'bg-white border border-[#D4AF37]/50 text-[#0A1128] hover:bg-[#F5F5F0]'
+                    : 'bg-[#FAF9F5] border border-[#D4AF37]/50 text-[#0A1128] hover:bg-[#F0EFE9]'
                 }`}
-                title="Open Zawq AI Beauty Assistant"
+                title={language === 'ar' ? 'خبيرة العناية بالبشرة' : 'Zawq Beauty Advisor'}
               >
                 <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
                 <span className="font-arabic text-[11px] sm:text-xs">
-                  {language === 'ar' ? 'الخبيرة' : 'AI'}
+                  {language === 'ar' ? 'المستشارة' : 'Advisor'}
                 </span>
               </button>
 
@@ -322,27 +318,7 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
               )}
 
-              {/* DESKTOP-ONLY: Eco Points */}
-              <button
-                onClick={onOpenEcoPoints}
-                className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors group cursor-pointer border ${
-                  isDark
-                    ? 'bg-[#1C2541] border-[#D4AF37]/30 hover:border-[#D4AF37]'
-                    : 'bg-[#F5F5F0] border-[#D4AF37]/40 hover:border-[#D4AF37]'
-                }`}
-                title="Redeem Eco Points"
-              >
-                <Star className="w-4 h-4 text-[#D4AF37] fill-[#D4AF37]/40 group-hover:fill-[#D4AF37] transition-colors" />
-                <span
-                  className={`text-xs font-semibold font-mono tabular-nums ${
-                    isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
-                  }`}
-                >
-                  {userPoints}
-                </span>
-              </button>
-
-              {/* Profile Avatar (VISIBLE ON BOTH MOBILE & DESKTOP) */}
+              {/* Profile Avatar */}
               <button
                 onClick={onOpenProfile}
                 className={`p-1.5 sm:p-2 rounded-full border transition-all cursor-pointer shrink-0 ${

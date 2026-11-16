@@ -16,23 +16,32 @@ export interface Product {
   category: Category;
   skinTypes: SkinType[];
   size: string;
-  sampleSize: string;
-  priceEgp: number;
-  samplePriceEgp: number;
-  rating: number;
-  reviewsCount: number;
+  sampleSize?: string | null;
+  priceEgp?: number | null;
+  samplePriceEgp?: number | null;
+  rating?: number | null;
+  reviewsCount?: number | null;
   imageUrl: string;
   galleryUrls?: string[];
   isVegan: boolean;
   isCrueltyFree: boolean;
-  inStock: boolean;
-  storesCount: number;
+  inStock?: boolean | null;
+  storesCount?: number | null;
   description: string;
   descriptionAr?: string;
   benefits: { title: string; subtitle: string; icon: string }[];
   ingredients: string[];
   amazonUrl?: string;
   sourceType?: 'trends' | 'vloggers' | 'editors' | 'community';
+  barcode?: string;
+  texture?: string;
+  fragranceProfile?: string;
+  priceSource?: string;
+  lastUpdatedAt?: string;
+  availabilityStatus?: 'in_stock' | 'out_of_stock' | 'unavailable';
+  sourceSeller?: string;
+  claims?: string[];
+  limitations?: string[];
 }
 
 export interface UserRankRecord {

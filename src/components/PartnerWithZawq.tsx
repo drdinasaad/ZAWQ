@@ -15,7 +15,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
 }) => {
   const isDark = theme === 'dark';
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
-  const [selectedModel, setSelectedModel] = useState<string>('Sampling-as-a-Service');
+  const [selectedModel, setSelectedModel] = useState<string>('Featured Brand Collection');
   const [formSubmitted, setFormSubmitted] = useState(false);
 
   // Form states
@@ -25,7 +25,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
 
-  const handleOpenContact = (model = 'Sampling-as-a-Service') => {
+  const handleOpenContact = (model = 'Featured Brand Collection') => {
     setSelectedModel(model);
     setFormSubmitted(false);
     setIsContactModalOpen(true);
@@ -89,8 +89,8 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                 isDark ? 'text-slate-300' : 'text-slate-600'
               }`}
             >
-              We connect your brand with engaged beauty enthusiasts in Egypt through authentic
-              sampling, viral tier lists, and ESG-backed recycling loops.
+              We connect your brand with engaged beauty enthusiasts in Egypt through verified
+              catalog discovery, personal beauty libraries, and honest community reviews.
             </p>
 
             <div className="pt-2">
@@ -259,10 +259,10 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                 isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
               }`}
             >
-              Supply Samples
+              Catalog Onboarding
             </h4>
             <p className="text-xs text-slate-400">
-              You provide us with your products (2ml–5ml samples or minis).
+              Share verified product specs, key ingredients, and Egyptian EGP pricing.
             </p>
           </div>
 
@@ -285,10 +285,10 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                 isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
               }`}
             >
-              We Distribute & Promote
+              Curated Discovery
             </h4>
             <p className="text-xs text-slate-400">
-              We share with our community through AI discovery boxes and create viral buzz.
+              We surface your products through Taste DNA matching, comparisons, and community shelves.
             </p>
           </div>
 
@@ -371,7 +371,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
             </div>
           </div>
 
-          {/* Model 2: Sampling-as-a-Service */}
+          {/* Model 2: Featured Brand Collection */}
           <div
             className={`rounded-3xl border p-7 flex flex-col justify-between relative transition-all ${
               isDark
@@ -391,16 +391,16 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                   isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
                 }`}
               >
-                Sampling-as-a-Service
+                Featured Brand Collection
               </h3>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                We handle everything from curation, packaging 2ml-5ml boxes, AI matching, to
-                delivery and review collection.
+                Highlight curated product lines with verified ingredient guides, Taste DNA matching,
+                and authentic community shelf reviews.
               </p>
             </div>
             <div className="pt-6">
               <button
-                onClick={() => handleOpenContact('Sampling-as-a-Service')}
+                onClick={() => handleOpenContact('Featured Brand Collection')}
                 className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 text-xs font-bold hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-[#D4AF37]/20"
               >
                 <span>Learn More</span>
@@ -469,20 +469,20 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
             >
               Supporting Women & Egypt Vision 2030
             </h3>
-            <p className="text-xs text-slate-400 mt-1 max-w-md">
-              Promoting smart beauty sampling and zero-waste packaging with verified reverse-vending
-              recycling rewards.
+            <p className={`text-xs mt-1 max-w-md ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+              Empowering mindful beauty choices in Egypt through ingredient transparency and
+              authentic community insights.
             </p>
           </div>
         </div>
 
         {/* Vision 2030 Emblem */}
-        <div className="text-center sm:text-right border-t sm:border-t-0 sm:border-l border-slate-700/60 pt-4 sm:pt-0 sm:pl-8 shrink-0">
-          <div className="font-serif-brand text-2xl font-bold text-[#D4AF37] tracking-wider">
+        <div className={`text-center sm:text-right border-t sm:border-t-0 sm:border-l pt-4 sm:pt-0 sm:pl-8 shrink-0 ${isDark ? 'border-slate-700/60' : 'border-[#E5E5DF]'}`}>
+          <div className={`font-serif-brand text-2xl font-bold tracking-wider ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
             VISION
           </div>
-          <div className="text-3xl font-bold text-white tracking-widest font-mono">2030</div>
-          <div className="text-[10px] text-slate-400 font-arabic">رؤية مصر للبيئة المستدامة</div>
+          <div className={`text-3xl font-bold tracking-widest font-mono ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>2030</div>
+          <div className={`text-[10px] font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>رؤية مصر لتمكين المرأة والوعي الجمالي</div>
         </div>
       </section>
 
@@ -530,7 +530,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                 <h3 className="text-2xl font-bold font-serif-brand">Thank You!</h3>
                 <p className="text-sm text-slate-400 max-w-sm mx-auto">
                   Our Brand Partnerships Director in Cairo will contact you within 24 hours with our
-                  brand deck & sampling rates.
+                  brand deck & partnership tiers.
                 </p>
               </div>
             ) : (
@@ -608,13 +608,13 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold mb-1">
-                    Tell us about your products or sampling goals
+                    Tell us about your products or partnership goals
                   </label>
                   <textarea
                     rows={3}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="We want to distribute 1,000 samples of our new hyaluronic acid serum to Gen-Z in Egypt..."
+                    placeholder="We want to showcase our hyaluronic acid serum range to skincare lovers in Egypt..."
                     className={`w-full py-2.5 px-3 rounded-xl text-sm border focus:outline-none focus:border-[#D4AF37] ${
                       isDark ? 'bg-[#141E3D] border-slate-700 text-white' : 'bg-[#F5F5F0] border-[#E5E5DF] text-black'
                     }`}

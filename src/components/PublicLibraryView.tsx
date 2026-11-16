@@ -13,7 +13,6 @@ import {
   Check,
   ShieldCheck,
   Layers,
-  FlaskConical,
   Star,
   Copy,
   ChevronRight,
@@ -29,7 +28,6 @@ interface PublicLibraryViewProps {
   username: string;
   allProducts: Product[];
   onOpenProductDetail: (product: Product) => void;
-  onOrderSample: (product: Product) => void;
   onNavigateHome: () => void;
   onNavigateToMyLibrary?: () => void;
   currentUsername?: string;
@@ -43,7 +41,6 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
   username,
   allProducts,
   onOpenProductDetail,
-  onOrderSample,
   onNavigateHome,
   onNavigateToMyLibrary,
   currentUsername,
@@ -173,7 +170,7 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
             onClick={onNavigateHome}
             className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs shadow-md hover:brightness-105 cursor-pointer font-arabic"
           >
-            {language === 'ar' ? 'استكشاف مستحضرات وعينات ذوق' : 'Explore Zawq Discovery'}
+            {language === 'ar' ? 'استكشاف مستحضرات ذوق' : 'Explore Zawq Discovery'}
           </button>
         </div>
       </div>
@@ -634,28 +631,25 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
                       </h3>
                     </div>
 
-                    {/* Pricing & Sample CTA */}
-                    <div className="mt-2 pt-2 border-t border-slate-700/60 flex items-center justify-between gap-1">
+                    {/* Full-size Pricing & Details Cue */}
+                    <div className={`mt-2 pt-2 border-t flex items-center justify-between gap-1 ${isDark ? 'border-slate-700/60' : 'border-slate-200'}`}>
                       <div>
                         <span className={`text-xs font-bold font-mono block ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
-                          {product.samplePriceEgp} EGP
+                          {typeof product.priceEgp === 'number' && product.priceEgp > 0
+                            ? `${product.priceEgp} EGP`
+                            : language === 'ar'
+                            ? 'السعر غير متوفر'
+                            : 'Unavailable'}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-mono">
-                          {product.sampleSize}
+                        <span className={`text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                          {product.size || '—'}
                         </span>
                       </div>
 
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOrderSample(product);
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-[11px] hover:brightness-105 active:scale-95 transition-all cursor-pointer font-arabic flex items-center gap-1 shadow-xs shrink-0"
-                        title={language === 'ar' ? 'طلب عينة تجربة' : 'Sample'}
-                      >
-                        <FlaskConical className="w-3 h-3" />
-                        <span>{language === 'ar' ? 'عينة' : 'Sample'}</span>
-                      </button>
+                      <span className={`inline-flex items-center gap-0.5 text-[11px] font-semibold font-arabic ${isDark ? 'text-slate-300 group-hover:text-[#D4AF37]' : 'text-slate-700 group-hover:text-[#8C6D1F]'}`}>
+                        <span>{language === 'ar' ? 'التفاصيل' : 'Details'}</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </span>
                     </div>
                   </div>
                 );
@@ -675,14 +669,14 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
           <Sparkles className="w-6 h-6" />
         </div>
         <h3 className="text-lg sm:text-xl font-bold font-serif-brand font-arabic">
-          {language === 'ar' ? 'جرّبي قبل الشراء واحمي ميزانيتكِ مع ذوق' : 'De-Risk Your Beauty Routine with Zawq'}
+          {language === 'ar' ? 'اكتشفي المنتجات المناسبة لكِ مع ذوق' : 'Discover Beauty That Suits You on Zawq'}
         </h3>
         <p className={`text-xs max-w-lg mx-auto font-arabic leading-relaxed ${
           isDark ? 'text-slate-300' : 'text-slate-600'
         }`}>
           {language === 'ar'
-            ? 'لا تشتري عبوات كاملة باهظة الثمن بالصدفة! اطلبي عينات 2ml-5ml معتمدة من أشهر المستحضرات، قيّميها في لوحتكِ، وشاركي مكتبتكِ مع صديقاتكِ.'
-            : 'Never blind-buy expensive full-size bottles again. Order authentic 2ml-5ml discovery vials, classify your holy grails, and share your personal beauty library.'}
+            ? 'اكتشفي تفاصيل المستحضرات ومكوناتها، تحققي من مدى ملاءمتها لروتينكِ، وصنّفي مفضلاتكِ في مكتبتكِ الجمالية لمشاركتها.'
+            : 'Explore ingredients and verified product details, check routine suitability, rank your favorites, and share your personal beauty library.'}
         </p>
 
         <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
@@ -690,7 +684,7 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
             onClick={onNavigateHome}
             className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs shadow-md hover:brightness-105 active:scale-95 cursor-pointer font-arabic"
           >
-            {language === 'ar' ? 'استكشاف جميع المنتجات والعينات' : 'Explore All Products & Samples'}
+            {language === 'ar' ? 'استكشاف منصة ذوق' : 'Explore Zawq'}
           </button>
         </div>
       </div>

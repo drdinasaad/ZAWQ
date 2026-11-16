@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
-import { X, Sparkles, Send, Bot, FlaskConical } from 'lucide-react';
+import { X, Sparkles, Send, Bot } from 'lucide-react';
 import { Product } from '../types';
 
 interface AIAssistantModalProps {
   isOpen: boolean;
   onClose: () => void;
   products: Product[];
-  onOrderBox: (selectedProducts: Product[]) => void;
   onLoadIntoRankBoard: (products: Product[]) => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
@@ -16,13 +15,13 @@ interface Message {
   role: 'assistant' | 'user';
   text: string;
   recommendedProductIds?: string[];
+  isError?: boolean;
 }
 
 export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
   isOpen,
   onClose,
   products,
-  onOrderBox,
   onLoadIntoRankBoard,
   language,
   theme,
@@ -33,8 +32,8 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
       role: 'assistant',
       text:
         language === 'ar'
-          ? 'مرحباً بكِ في مساعد ذوق الذكي! 🌿 أنا هنا لمساعدتكِ في تفادي مخاطر الشراء الأعمى. أخبريني بنوع بشرتكِ أو مشاكلكِ (مثل حب الشباب، الجفاف، أو الرغبة في مظهر البشرة الزجاجية)، وسأقوم بتركيب بوكس عينات مخصص (2ml - 5ml) لتجربته بربع التكلفة!'
-          : 'Welcome to Zawq AI Beauty Concierge! 🌿 I help you eliminate the risk of blind buying expensive full bottles. Tell me your skin type or goals (e.g. oily/acne-prone, dullness, barrier repair), and I will build a tailored 2ml–5ml discovery sample box for you.',
+          ? 'مرحباً بكِ في مساعد ذوق الذكي! 🌿 أنا هنا لمساعدتكِ في اختيار المنتجات الأنسب لبشرتكِ وتجنب الشراء غير المناسب. أخبريني بنوع بشرتكِ أو أهدافكِ (مثل التحكم بالدهون، النضارة، أو ترميم الحاجز)، وسأرشح لكِ اختيارات من الكتالوج!'
+          : 'Welcome to Zawq AI Beauty Advisor! 🌿 I help you check suitability and avoid mismatched purchases. Tell me your skin type or goals (e.g. oily/blemish-prone, glow, barrier repair), and I will suggest catalog matches for you.',
       recommendedProductIds: ['lrp-effaclar', 'ordinary-niacinamide', 'boj-glow-serum'],
     },
   ]);
@@ -44,9 +43,9 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
   if (!isOpen) return null;
 
   const quickPrompts = [
-    { label: 'Oily & Acne-prone Routine', prompt: 'Build me a 3-step sample box for oily, acne-prone skin with large pores.' },
-    { label: 'Glass Skin Glow', prompt: 'I want that viral Korean glass skin glow. What serums should I sample?' },
-    { label: 'Barrier Repair Under 200 EGP', prompt: 'My skin barrier is irritated. Recommend gentle soothing samples under 200 EGP.' },
+    { label: 'Oily & Blemish-prone Routine', prompt: 'Build me a 3-step routine for oily, blemish-prone skin with visible pores.' },
+    { label: 'Glass Skin Glow', prompt: 'I want that glass skin glow. What serums fit combination skin?' },
+    { label: 'Barrier Repair Under 400 EGP', prompt: 'My skin barrier feels irritated. Recommend gentle soothing products under 400 EGP.' },
   ];
 
   const handleSend = async (userText: string) => {
@@ -67,40 +66,41 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
         }),
       });
 
-      if (response.ok) {
-        const data = await response.json();
+      const data = await response.json().catch(() => ({}));
+
+      if (response.ok && data.text) {
         setMessages([
           ...newMsgs,
           {
             role: 'assistant',
             text: data.text,
-            recommendedProductIds: data.recommendedProductIds || ['lrp-effaclar', 'ordinary-niacinamide'],
+            recommendedProductIds: Array.isArray(data.recommendedProductIds) ? data.recommendedProductIds : [],
           },
         ]);
       } else {
-        throw new Error('API request failed');
+        const errorText =
+          language === 'ar'
+            ? data.messageAr || 'عذراً، خدمة الذكاء الاصطناعي غير متاحة حالياً لعدم تفعيل مفتاح الخادم أو تعذر الاتصال. يرجى المحاولة لاحقاً أو تصفح المنتجات يدوياً.'
+            : data.messageEn || 'Sorry, AI recommendation service is currently unavailable (server API key missing or unreachable). Please try again later or browse the catalog directly.';
+        setMessages([
+          ...newMsgs,
+          {
+            role: 'assistant',
+            text: errorText,
+            isError: true,
+          },
+        ]);
       }
     } catch {
-      const lower = userText.toLowerCase();
-      let matchedIds = ['lrp-effaclar', 'ordinary-niacinamide'];
-
-      if (lower.includes('glass') || lower.includes('glow') || lower.includes('korean')) {
-        matchedIds = ['boj-glow-serum', 'cosrx-snail-96', 'ordinary-hyaluronic'];
-      } else if (lower.includes('barrier') || lower.includes('dry') || lower.includes('sensitive')) {
-        matchedIds = ['lrp-cicaplast-baume', 'cerave-hydrating-serum', 'ordinary-hyaluronic'];
-      } else if (lower.includes('antioxidant') || lower.includes('vitamin c') || lower.includes('aging')) {
-        matchedIds = ['skinceuticals-ce-ferulic', 'boj-glow-serum', 'ordinary-niacinamide'];
-      }
-
       setMessages([
         ...newMsgs,
         {
           role: 'assistant',
           text:
             language === 'ar'
-              ? `بناءً على طلبكِ، قمت باختيار هذه التوليفة المثالية لاختبارها بعينات 2ml قبل شراء الحجم الكامل:`
-              : `Based on your skin profile, I recommend testing these 3 targeted mini-samples (2ml each) before committing to full bottles:`,
-          recommendedProductIds: matchedIds,
+              ? 'تعذر الاتصال بخادم الذكاء الاصطناعي حالياً. يرجى التحقق من الاتصال والمحاولة مرة أخرى.'
+              : 'Could not reach the AI service right now. Please check your connection and try again.',
+          isError: true,
         },
       ]);
     } finally {
@@ -130,14 +130,11 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-bold font-serif-brand font-arabic">
-                  {language === 'ar' ? 'مساعد ذوق الذكي لاختيار العينات' : 'Zawq AI Beauty Concierge'}
+                  {language === 'ar' ? 'مستشارة ذوق للروتين' : 'Zawq AI Beauty Advisor'}
                 </h3>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 font-mono">
-                  Gemini Flash 3.8
-                </span>
               </div>
               <p className="text-xs text-slate-400">
-                {language === 'ar' ? 'تصميم روتينكِ وتجربة عينات 2ml بأقل تكلفة' : 'Smart discovery & personalized sample box curation'}
+                {language === 'ar' ? 'ترشيحات مخصصة وتوافق المكونات مع بشرتكِ' : 'Smart discovery & personalized routine guidance'}
               </p>
             </div>
           </div>
@@ -160,6 +157,8 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
                 className={`max-w-[85%] sm:max-w-[80%] rounded-2xl p-4 text-xs sm:text-sm leading-relaxed ${
                   m.role === 'user'
                     ? 'bg-[#D4AF37] text-slate-950 font-semibold'
+                    : m.isError
+                    ? 'bg-rose-500/10 border border-rose-500/30 text-rose-400'
                     : isDark
                     ? 'bg-[#0A1128] border border-slate-800 text-slate-200'
                     : 'bg-[#F5F5F0] border border-[#E5E5DF] text-[#0A1128]'
@@ -169,8 +168,8 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
 
                 {m.recommendedProductIds && m.recommendedProductIds.length > 0 && (
                   <div className="mt-4 pt-3 border-t border-slate-700/40">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#D4AF37] block mb-2">
-                      {language === 'ar' ? 'بوكس العينات المقترح (2ml Samples):' : 'Suggested 2ml Discovery Box:'}
+                    <span className={`text-[11px] font-bold uppercase tracking-wider block mb-2 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                      {language === 'ar' ? 'ترشيحات الكتالوج المناسبة لكِ:' : 'Suggested Catalog Matches:'}
                     </span>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
                       {m.recommendedProductIds.map((pId) => {
@@ -193,8 +192,10 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
                               <p className="text-[11px] font-bold truncate">
                                 {prod.name}
                               </p>
-                              <p className="text-[10px] text-[#D4AF37] font-mono font-bold">
-                                {prod.sampleSize} · {prod.samplePriceEgp} EGP
+                              <p className={`text-[10px] font-mono font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                                {typeof prod.priceEgp === 'number' && prod.priceEgp > 0
+                                  ? `${prod.size ? `${prod.size} · ` : ''}${prod.priceEgp} EGP`
+                                  : prod.size || 'Unavailable'}
                               </p>
                             </div>
                           </div>
@@ -208,28 +209,12 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
                           const matchedProds = products.filter((p) =>
                             m.recommendedProductIds?.includes(p.id)
                           );
-                          onOrderBox(matchedProds);
+                          onLoadIntoRankBoard(matchedProds);
                           onClose();
                         }}
                         className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#D4AF37] text-slate-950 font-bold text-xs shadow hover:brightness-105 transition-all cursor-pointer"
                       >
-                        <FlaskConical className="w-3.5 h-3.5" />
-                        <span>{language === 'ar' ? 'طلب بوكس العينات المخفض' : 'Order This Sample Box'}</span>
-                      </button>
-
-                      <button
-                        onClick={() => {
-                          const matchedProds = products.filter((p) =>
-                            m.recommendedProductIds?.includes(p.id)
-                          );
-                          onLoadIntoRankBoard(matchedProds);
-                          onClose();
-                        }}
-                        className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
-                          isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700' : 'bg-white hover:bg-slate-100 text-[#0A1128] border-[#E5E5DF]'
-                        }`}
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
+                        <Sparkles className="w-3.5 h-3.5" />
                         <span>{language === 'ar' ? 'إرسال للوحة التقييم' : 'Load into Rank Board'}</span>
                       </button>
                     </div>
@@ -282,7 +267,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
               placeholder={
                 language === 'ar'
                   ? 'اكتبي نوع بشرتكِ أو المنتج الذي ترغبين في استكشافه...'
-                  : 'Ask about a routine, skin concern, or 2ml sample box...'
+                  : 'Ask about a routine, skin concern, or ingredient...'
               }
               className={`flex-1 text-xs sm:text-sm px-4 py-3 rounded-xl border focus:border-[#D4AF37] focus:outline-none ${
                 isDark
