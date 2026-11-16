@@ -37,299 +37,295 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAIAgent,
 }) => {
   const isDark = theme === 'dark';
+  const isAr = language === 'ar';
   const [isMobileSearchExpanded, setIsMobileSearchExpanded] = useState(false);
+
+  const navItems: { id: TabType; labelEn: string; labelAr: string; matchAlso?: TabType[] }[] = [
+    { id: 'home', labelEn: 'Home', labelAr: 'الرئيسية', matchAlso: ['brand'] },
+    { id: 'rank', labelEn: 'Rank Board', labelAr: 'لوحة التقييم' },
+    { id: 'library', labelEn: 'Library', labelAr: 'مكتبتي' },
+    { id: 'community', labelEn: 'Community', labelAr: 'المجتمع' },
+    { id: 'for-brands', labelEn: 'For Brands', labelAr: 'للشركاء' },
+  ];
 
   return (
     <header
-      className={`sticky top-0 z-40 w-full backdrop-blur-md transition-colors duration-300 overflow-x-hidden ${
+      className={`sticky top-0 z-40 w-full backdrop-blur-md transition-colors duration-300 ${
         isDark
           ? 'bg-[#0A1128]/95 border-b border-[#1C2541]'
-          : 'bg-[#FFFFFF]/95 border-b border-[#E5E5DF] shadow-[0_2px_12px_rgba(10,17,40,0.04)]'
+          : 'bg-[#FFFFFF]/95 border-b border-[#E5DFD3] shadow-[0_2px_12px_rgba(10,17,40,0.04)]'
       }`}
     >
-      <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-18 flex items-center justify-between gap-2 sm:gap-4">
-        {/* MOBILE EXPANDED SEARCH BAR (WHEN USER CLICKS SEARCH ICON ON MOBILE) */}
+      <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
+        {/* MOBILE EXPANDED SEARCH BAR */}
         {isMobileSearchExpanded ? (
-          <div className="md:hidden w-full flex items-center gap-2 animate-in fade-in duration-200">
+          <div className="md:hidden w-full flex items-center gap-2">
             <div className="relative flex-1 flex items-center">
-              <Search className="absolute left-3 w-4 h-4 text-slate-400 pointer-events-none" />
+              <Search className="absolute start-3 w-4 h-4 text-slate-400 pointer-events-none" />
               <input
                 type="text"
                 autoFocus
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder={
-                  language === 'ar'
-                    ? 'ابحثي عن المنتجات أو الماركات...'
-                    : 'Search products, brands...'
-                }
-                className={`w-full text-xs sm:text-sm pl-9 pr-9 py-2 rounded-full transition-all focus:outline-none focus:ring-1 focus:ring-[#D4AF37] ${
+                placeholder={isAr ? 'ابحثي عن المنتجات أو الماركات...' : 'Search products, brands...'}
+                aria-label={isAr ? 'البحث في المنتجات' : 'Search products'}
+                className={`w-full text-xs sm:text-sm ps-9 pe-9 py-2 rounded-full transition-colors focus:outline-none focus:ring-1 focus:ring-[#D4AF37] ${
                   isDark
                     ? 'bg-[#1C2541] text-[#F5F5F0] border border-slate-700/80 placeholder:text-slate-500'
-                    : 'bg-[#F5F5F0] text-[#0A1128] border border-[#E5E5DF] placeholder:text-slate-400'
+                    : 'bg-[#F6F3ED] text-[#0A1128] border border-[#E5DFD3] placeholder:text-slate-400'
                 }`}
               />
               <button
+                type="button"
                 onClick={onToggleFilter}
-                className={`absolute right-2 p-1 rounded-full transition-colors ${
+                aria-label={isAr ? 'تصفية البحث' : 'Toggle filters'}
+                title={isAr ? 'فلاتر البحث' : 'Filters'}
+                className={`absolute end-2 p-1 rounded-full transition-colors cursor-pointer ${
                   isFilterOpen
-                    ? 'bg-[#D4AF37] text-slate-950'
+                    ? 'bg-[#D4AF37] text-[#0A1128]'
                     : isDark
-                    ? 'text-slate-400'
-                    : 'text-slate-500'
+                    ? 'text-slate-400 hover:text-white'
+                    : 'text-slate-500 hover:text-[#0A1128]'
                 }`}
-                title="Filters"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
               </button>
             </div>
             <button
+              type="button"
               onClick={() => setIsMobileSearchExpanded(false)}
               className={`p-2 rounded-full cursor-pointer shrink-0 transition-colors ${
-                isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'
+                isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-[#0A1128]'
               }`}
-              title="Close search"
+              aria-label={isAr ? 'إغلاق البحث' : 'Close search'}
+              title={isAr ? 'إغلاق البحث' : 'Close search'}
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         ) : (
           <>
-            {/* Brand Zone */}
-            <div className="flex items-center gap-4 lg:gap-8 shrink-0">
+            {/* Brand & Desktop Navigation Zone */}
+            <div className="flex items-center gap-4 lg:gap-7 shrink-0">
               <button
+                type="button"
                 onClick={() => onTabChange('home')}
-                className="group text-left cursor-pointer flex items-baseline gap-1"
+                className="group text-start cursor-pointer flex items-baseline gap-1 whitespace-nowrap shrink-0"
+                aria-label={isAr ? 'ذوق - الصفحة الرئيسية' : 'Zawq Home'}
               >
                 <span
-                  className={`font-serif-brand text-2xl sm:text-3xl font-bold tracking-tight transition-colors ${
+                  className={`font-serif-brand text-xl sm:text-2xl font-bold tracking-tight transition-colors ${
                     isDark
                       ? 'text-[#F5F5F0] group-hover:text-[#D4AF37]'
-                      : 'text-[#0A1128] group-hover:text-[#D4AF37]'
+                      : 'text-[#0A1128] group-hover:text-[#8C6D1F]'
                   }`}
                 >
                   Zawq<span className="text-[#D4AF37]">.</span>
                 </span>
-                <span className="text-xs text-[#D4AF37] font-arabic ml-1 hidden sm:inline font-semibold">
+                <span
+                  className={`text-xs font-arabic ms-1 hidden sm:inline font-semibold ${
+                    isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                  }`}
+                >
                   ذوق
                 </span>
               </button>
 
               {/* Desktop Nav Links */}
-              <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
-                <button
-                  onClick={() => onTabChange('home')}
-                  className={`transition-colors py-1 relative cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
-                    currentTab === 'home' || currentTab === 'brand'
-                      ? 'text-[#D4AF37] font-bold'
-                      : isDark
-                      ? 'text-slate-300 hover:text-[#F5F5F0]'
-                      : 'text-slate-600 hover:text-[#0A1128]'
-                  }`}
-                >
-                  {language === 'ar' ? 'الرئيسية' : 'Home'}
-                  {(currentTab === 'home' || currentTab === 'brand') && (
-                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full" />
-                  )}
-                </button>
-                <button
-                  onClick={() => onTabChange('rank')}
-                  className={`transition-colors py-1 relative cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
-                    currentTab === 'rank'
-                      ? 'text-[#D4AF37] font-bold'
-                      : isDark
-                      ? 'text-slate-300 hover:text-[#F5F5F0]'
-                      : 'text-slate-600 hover:text-[#0A1128]'
-                  }`}
-                >
-                  {language === 'ar' ? 'لوحة التقييم' : 'Rank Board'}
-                  {currentTab === 'rank' && (
-                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full" />
-                  )}
-                </button>
-                <button
-                  onClick={() => onTabChange('library')}
-                  className={`transition-colors py-1 relative cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
-                    currentTab === 'library'
-                      ? 'text-[#D4AF37] font-bold'
-                      : isDark
-                      ? 'text-slate-300 hover:text-[#F5F5F0]'
-                      : 'text-slate-600 hover:text-[#0A1128]'
-                  }`}
-                >
-                  {language === 'ar' ? 'مكتبتي' : 'Library'}
-                  {currentTab === 'library' && (
-                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full" />
-                  )}
-                </button>
-                <button
-                  onClick={() => onTabChange('community')}
-                  className={`transition-colors py-1 relative cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
-                    currentTab === 'community'
-                      ? 'text-[#D4AF37] font-bold'
-                      : isDark
-                      ? 'text-slate-300 hover:text-[#F5F5F0]'
-                      : 'text-slate-600 hover:text-[#0A1128]'
-                  }`}
-                >
-                  {language === 'ar' ? 'المجتمع والنوادي' : 'Community'}
-                  {currentTab === 'community' && (
-                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full" />
-                  )}
-                </button>
-                <button
-                  onClick={() => onTabChange('for-brands')}
-                  className={`transition-colors py-1 relative cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
-                    currentTab === 'for-brands'
-                      ? 'text-[#D4AF37] font-bold'
-                      : isDark
-                      ? 'text-slate-300 hover:text-[#F5F5F0]'
-                      : 'text-slate-600 hover:text-[#0A1128]'
-                  }`}
-                >
-                  {language === 'ar' ? 'تعاون العلامات' : 'For Brands'}
-                  {currentTab === 'for-brands' && (
-                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full" />
-                  )}
-                </button>
+              <nav
+                aria-label={isAr ? 'التنقل الرئيسي' : 'Primary Navigation'}
+                className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium"
+              >
+                {navItems.map((item) => {
+                  const isActive =
+                    currentTab === item.id ||
+                    Boolean(item.matchAlso && item.matchAlso.includes(currentTab));
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onTabChange(item.id)}
+                      className={`transition-colors py-1.5 relative cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
+                        isActive
+                          ? isDark
+                            ? 'text-[#D4AF37] font-bold'
+                            : 'text-[#8C6D1F] font-bold'
+                          : isDark
+                          ? 'text-slate-300 hover:text-[#F5F5F0]'
+                          : 'text-slate-600 hover:text-[#0A1128]'
+                      }`}
+                    >
+                      {isAr ? item.labelAr : item.labelEn}
+                      {isActive && (
+                        <span className="absolute bottom-0 start-0 end-0 h-0.5 bg-[#D4AF37] rounded-full" />
+                      )}
+                    </button>
+                  );
+                })}
               </nav>
             </div>
 
-            {/* Desktop Center Search Input (hidden on mobile) */}
-            <div className="hidden md:flex flex-1 max-w-xl mx-2">
+            {/* Desktop Search Input */}
+            <div className="hidden md:flex flex-1 max-w-md lg:max-w-lg mx-1">
               <div className="relative w-full flex items-center">
-                <Search className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
+                <Search className="absolute start-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder={
-                    language === 'ar'
+                    isAr
                       ? 'ابحثي عن المنتجات أو الماركات أو التصنيفات...'
-                      : 'Search for products, brands, or categories...'
+                      : 'Search products, brands, or categories...'
                   }
-                  className={`w-full text-sm pl-10 pr-10 py-2.5 rounded-full transition-all focus:outline-none focus:ring-1 focus:ring-[#D4AF37] ${
+                  aria-label={isAr ? 'ابحثي عن المنتجات أو الماركات' : 'Search products or brands'}
+                  className={`w-full text-sm ps-10 pe-10 py-2 rounded-full transition-colors focus:outline-none focus:ring-1 focus:ring-[#D4AF37] ${
                     isDark
                       ? 'bg-[#1C2541]/90 text-[#F5F5F0] border border-slate-700/60 focus:border-[#D4AF37] placeholder:text-slate-500'
-                      : 'bg-[#F5F5F0] text-[#0A1128] border border-[#E5E5DF] focus:border-[#D4AF37] placeholder:text-slate-400 focus:bg-white'
+                      : 'bg-[#F6F3ED] text-[#0A1128] border border-[#E5DFD3] focus:border-[#D4AF37] placeholder:text-slate-400 focus:bg-white'
                   }`}
                 />
                 <button
+                  type="button"
                   onClick={onToggleFilter}
-                  aria-label="Toggle filters"
-                  className={`absolute right-2 p-1.5 rounded-full transition-colors cursor-pointer ${
+                  aria-label={isAr ? 'تبديل فلاتر البحث المتقدمة' : 'Toggle advanced filters'}
+                  title={isAr ? 'فلاتر البحث المتقدمة' : 'Advanced Search Filters'}
+                  className={`absolute end-2 p-1.5 rounded-full transition-colors cursor-pointer ${
                     isFilterOpen
-                      ? 'bg-[#D4AF37] text-slate-950 font-bold'
+                      ? 'bg-[#D4AF37] text-[#0A1128] font-bold'
                       : isDark
                       ? 'text-slate-400 hover:text-[#F5F5F0] hover:bg-slate-800'
-                      : 'text-slate-500 hover:text-[#0A1128] hover:bg-slate-200'
+                      : 'text-slate-500 hover:text-[#0A1128] hover:bg-white'
                   }`}
-                  title="Advanced Search Filters"
                 >
                   <SlidersHorizontal className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            {/* Right Tools - Mobile & Desktop Responsive Clusters */}
-            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-              {/* MOBILE SEARCH ICON (EXPANDS ON CLICK) */}
+            {/* Right Utility Controls (Accessible on Mobile & Desktop) */}
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              {/* Mobile Search Trigger */}
               <button
+                type="button"
                 onClick={() => setIsMobileSearchExpanded(true)}
                 className={`md:hidden p-2 rounded-xl transition-colors cursor-pointer ${
                   isDark
                     ? 'text-slate-300 hover:text-[#D4AF37] hover:bg-[#1C2541]'
-                    : 'text-slate-700 hover:text-[#D4AF37] hover:bg-[#F5F5F0]'
+                    : 'text-slate-700 hover:text-[#8C6D1F] hover:bg-[#F6F3ED]'
                 }`}
-                title="Search"
-                aria-label="Search"
+                title={isAr ? 'بحث' : 'Search'}
+                aria-label={isAr ? 'بحث' : 'Search'}
               >
                 <Search className="w-4 h-4" />
               </button>
 
-              {/* AI Beauty Advisor Button */}
+              {/* Beauty Advisor */}
               <button
+                type="button"
                 onClick={onOpenAIAgent}
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   currentTab === 'ai-agent'
-                    ? 'bg-[#D4AF37] text-slate-950'
+                    ? 'bg-[#D4AF37] text-[#0A1128]'
                     : isDark
                     ? 'bg-[#1C2541] border border-[#D4AF37]/40 text-[#D4AF37] hover:bg-[#253256]'
-                    : 'bg-[#FAF9F5] border border-[#D4AF37]/50 text-[#0A1128] hover:bg-[#F0EFE9]'
+                    : 'bg-[#F6F3ED] border border-[#D4AF37]/50 text-[#0A1128] hover:bg-[#EFE9DC]'
                 }`}
-                title={language === 'ar' ? 'خبيرة العناية بالبشرة' : 'Zawq Beauty Advisor'}
+                title={isAr ? 'مستشارة ذوق للجمال' : 'Zawq Beauty Advisor'}
+                aria-label={isAr ? 'مستشارة ذوق للجمال' : 'Zawq Beauty Advisor'}
               >
-                <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <Sparkles className={`w-3.5 h-3.5 ${currentTab === 'ai-agent' ? 'text-[#0A1128]' : 'text-[#D4AF37]'}`} />
                 <span className="font-arabic text-[11px] sm:text-xs">
-                  {language === 'ar' ? 'المستشارة' : 'Advisor'}
+                  {isAr ? 'المستشارة' : 'Advisor'}
                 </span>
               </button>
 
-              {/* DESKTOP-ONLY: Dark / Light Mode Toggle Button */}
+              {/* Theme Toggle (Visible on Mobile & Desktop) */}
               <button
+                type="button"
                 onClick={onToggleTheme}
-                className={`hidden md:flex p-2 rounded-xl transition-all cursor-pointer ${
+                className={`flex p-1.5 sm:p-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
                   isDark
-                    ? 'text-[#F5F5F0] hover:bg-[#1C2541] border border-transparent hover:border-slate-700'
-                    : 'text-[#0A1128] hover:bg-[#F5F5F0] border border-transparent hover:border-[#E5E5DF]'
+                    ? 'text-[#F5F5F0] hover:bg-[#1C2541]'
+                    : 'text-[#0A1128] hover:bg-[#F6F3ED]'
                 }`}
-                title={isDark ? 'Switch to Light Mode' : 'التحويل للوضع الليلي'}
-                aria-label="Toggle dark and light theme"
+                title={
+                  isAr
+                    ? isDark
+                      ? 'التحويل للوضع النهاري'
+                      : 'التحويل للوضع الليلي'
+                    : isDark
+                    ? 'Switch to Light Mode'
+                    : 'Switch to Dark Mode'
+                }
+                aria-label={
+                  isAr
+                    ? isDark
+                      ? 'التحويل للوضع النهاري'
+                      : 'التحويل للوضع الليلي'
+                    : isDark
+                    ? 'Switch to Light Mode'
+                    : 'Switch to Dark Mode'
+                }
               >
                 {isDark ? (
-                  <Sun className="w-4 h-4 text-[#D4AF37] hover:rotate-45 transition-transform" />
+                  <Sun className="w-4 h-4 text-[#D4AF37]" />
                 ) : (
-                  <Moon className="w-4 h-4 text-[#0A1128] hover:-rotate-12 transition-transform" />
+                  <Moon className="w-4 h-4 text-[#0A1128]" />
                 )}
               </button>
 
-              {/* DESKTOP-ONLY: Language Toggle */}
+              {/* Language Toggle (Visible on Mobile & Desktop) */}
               <button
+                type="button"
                 onClick={onToggleLanguage}
-                className={`hidden md:flex p-2 rounded-xl transition-colors items-center gap-1.5 text-xs font-medium cursor-pointer ${
+                className={`flex px-2 py-1.5 rounded-xl transition-colors items-center gap-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
                   isDark
-                    ? 'text-slate-300 hover:text-[#F5F5F0] hover:bg-[#1C2541]'
-                    : 'text-slate-700 hover:text-[#0A1128] hover:bg-[#F5F5F0]'
+                    ? 'text-slate-200 hover:text-[#F5F5F0] hover:bg-[#1C2541]'
+                    : 'text-[#0A1128] hover:bg-[#F6F3ED]'
                 }`}
-                title={language === 'en' ? 'Switch to Arabic' : 'التحويل للإنجليزية'}
+                title={isAr ? 'Switch to English' : 'التحويل للعربية'}
+                aria-label={isAr ? 'Switch to English' : 'التحويل للعربية'}
               >
-                <Globe className="w-4 h-4 text-[#D4AF37]" />
-                <span className="uppercase font-bold">{language}</span>
+                <Globe className={`w-3.5 h-3.5 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`} />
+                <span className="uppercase">{language === 'ar' ? 'EN' : 'AR'}</span>
               </button>
 
-              {/* Notifications Alert Bell (DESKTOP & TABLET) */}
+              {/* Notifications Bell (Desktop/Tablet; Mobile uses Bottom Nav Alerts tab) */}
               {onOpenNotifications && (
                 <button
+                  type="button"
                   onClick={onOpenNotifications}
-                  className={`hidden sm:flex p-2 rounded-xl transition-all cursor-pointer relative ${
+                  className={`hidden sm:flex p-2 rounded-xl transition-colors cursor-pointer relative shrink-0 ${
                     isDark
                       ? 'text-slate-300 hover:text-[#D4AF37] hover:bg-[#1C2541]'
-                      : 'text-slate-600 hover:text-[#D4AF37] hover:bg-[#F5F5F0]'
+                      : 'text-slate-600 hover:text-[#8C6D1F] hover:bg-[#F6F3ED]'
                   }`}
-                  title={language === 'ar' ? 'التنبيهات والإشعارات' : 'Social Alerts & Notifications'}
-                  aria-label="Notifications"
+                  title={isAr ? 'التنبيهات والإشعارات' : 'Alerts & Notifications'}
+                  aria-label={isAr ? 'التنبيهات والإشعارات' : 'Alerts & Notifications'}
                 >
                   <Bell className="w-4 h-4" />
                   {notificationsCount > 0 && (
-                    <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 bg-[#D4AF37] text-slate-950 text-[9px] font-black rounded-full flex items-center justify-center shadow-xs">
+                    <span className="absolute top-1 end-1 min-w-[14px] h-[14px] px-0.5 bg-[#D4AF37] text-[#0A1128] text-[9px] font-black rounded-full flex items-center justify-center tabular-nums">
                       {notificationsCount}
                     </span>
                   )}
                 </button>
               )}
 
-              {/* Profile Avatar */}
+              {/* Profile Button */}
               <button
+                type="button"
                 onClick={onOpenProfile}
-                className={`p-1.5 sm:p-2 rounded-full border transition-all cursor-pointer shrink-0 ${
+                className={`p-1.5 sm:p-2 rounded-full border transition-colors cursor-pointer shrink-0 ${
                   currentTab === 'profile'
-                    ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37] ring-2 ring-[#D4AF37]/40'
+                    ? 'bg-[#D4AF37] text-[#0A1128] border-[#D4AF37]'
                     : isDark
                     ? 'bg-[#1C2541] hover:bg-[#253256] border-slate-700 text-[#F5F5F0] hover:text-[#D4AF37]'
-                    : 'bg-white hover:bg-slate-100 border-[#E5E5DF] text-[#0A1128] hover:text-[#D4AF37]'
+                    : 'bg-white hover:bg-[#F6F3ED] border-[#E5DFD3] text-[#0A1128] hover:text-[#8C6D1F]'
                 }`}
-                aria-label="User profile"
-                title="Profile & Settings"
+                aria-label={isAr ? 'الملف الشخصي والإعدادات' : 'Profile & Settings'}
+                title={isAr ? 'الملف الشخصي والإعدادات' : 'Profile & Settings'}
               >
                 <User className="w-4 h-4" />
               </button>

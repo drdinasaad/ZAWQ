@@ -1,116 +1,152 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Sparkles } from 'lucide-react';
 import { HERO_BANNER_IMAGE } from '../data/products';
 
 interface HeroBannerProps {
   onDiscoverClick: () => void;
+  onExploreTaste?: () => void;
   language: 'en' | 'ar';
+  theme?: 'dark' | 'light';
 }
-
-const SLIDES = [
-  {
-    kicker: 'منصة اكتشاف الجمال في مصر',
-    kickerEn: 'Curated Beauty Discovery',
-    title: 'اكتشفي مستحضرات الجمال الأنسب لكِ',
-    titleEn: 'Discover Beauty That Truly Suits You',
-    subtitle: 'استكشفي المكونات الفعالة، قارني البدائل بوضوح، وابني مكتبتكِ الشخصية بثقة.',
-    subtitleEn: 'Explore products, understand whether they suit your skin, and build your personal beauty library.',
-    cta: 'استكشفي المنتجات',
-    ctaEn: 'Explore Products',
-    image: HERO_BANNER_IMAGE,
-  },
-  {
-    kicker: 'لوحة التقييم ومكتبتكِ الخاصة',
-    kickerEn: 'Your Personal Beauty Library',
-    title: 'رتبي مفضلاتكِ بـ 4 درجات واضحة',
-    titleEn: 'Organize & Rank Your Routine',
-    subtitle: 'احفظي تجاربكِ الحقيقية وملاحظاتكِ وشاركي اختياراتكِ الموثوقة مع من تثقين بهم.',
-    subtitleEn: 'Rate products into Favorite, Recommend, Maybe, or Skip and curate personal shelves.',
-    cta: 'تصفحي المختارات',
-    ctaEn: 'Browse Top Picks',
-    image: HERO_BANNER_IMAGE,
-  },
-];
 
 export const HeroBanner: React.FC<HeroBannerProps> = ({
   onDiscoverClick,
+  onExploreTaste,
   language,
+  theme = 'dark',
 }) => {
-  const [currentSlide, setCurrentSlide] = useState(0);
+  const isDark = theme === 'dark';
+  const isAr = language === 'ar';
+  const [imageFailed, setImageFailed] = useState(false);
 
-  const prevSlide = () => {
-    setCurrentSlide((prev) => (prev === 0 ? SLIDES.length - 1 : prev - 1));
-  };
-
-  const nextSlide = () => {
-    setCurrentSlide((prev) => (prev === SLIDES.length - 1 ? 0 : prev + 1));
-  };
-
-  const slide = SLIDES[currentSlide];
+  const DirectionalArrow = isAr ? ArrowLeft : ArrowRight;
 
   return (
-    <div className="relative w-full rounded-2xl overflow-hidden border border-[#1d273a] bg-[#0A1128]">
-      <div className="relative h-56 sm:h-72 md:h-80 w-full">
-        <img
-          src={slide.image}
-          alt={language === 'ar' ? slide.title : slide.titleEn}
-          className="w-full h-full object-cover object-center brightness-[0.65] transition-all duration-700"
-          referrerPolicy="no-referrer"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#0A1128] via-[#0A1128]/55 to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#0A1128]/90 via-[#0A1128]/45 to-transparent" />
-
-        <div className="absolute inset-0 flex flex-col justify-center px-6 sm:px-12 md:px-16 max-w-2xl">
-          <span className="text-[11px] sm:text-xs font-semibold text-[#D4AF37] tracking-wider uppercase mb-2 font-arabic">
-            {language === 'ar' ? slide.kicker : slide.kickerEn}
-          </span>
-
-          <h2 className="font-serif-brand text-2xl sm:text-4xl font-bold text-[#F5F5F0] tracking-tight leading-tight mb-2 font-arabic">
-            {language === 'ar' ? slide.title : slide.titleEn}
-          </h2>
-
-          <p className="text-xs sm:text-base text-slate-200 font-normal mb-5 max-w-xl leading-relaxed font-arabic">
-            {language === 'ar' ? slide.subtitle : slide.subtitleEn}
+    <section
+      aria-label={isAr ? 'مقدمة ذوق' : 'Zawq Introduction'}
+      className={`relative w-full rounded-2xl overflow-hidden border transition-colors duration-300 ${
+        isDark
+          ? 'bg-[#111936] border-[#1E2A4A] text-[#F5F5F0]'
+          : 'bg-white border-[#E5DFD3] text-[#0A1128] shadow-[0_2px_16px_rgba(10,17,40,0.04)]'
+      }`}
+    >
+      <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+        {/* Editorial Copy Column */}
+        <div className="lg:col-span-7 p-6 sm:p-10 lg:p-12 flex flex-col justify-center">
+          <p
+            className={`text-xs font-semibold tracking-wide mb-3 font-arabic ${
+              isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+            }`}
+          >
+            {isAr
+              ? 'ذوق · منصة اكتشاف الجمال الشخصي في مصر'
+              : 'Zawq · Personal Beauty Discovery'}
           </p>
 
-          <div>
+          <h1
+            className={`font-serif-brand font-bold tracking-tight leading-[1.18] text-balance mb-4 ${
+              isAr
+                ? 'font-arabic text-2xl sm:text-4xl lg:text-[2.6rem] leading-[1.3]'
+                : 'text-3xl sm:text-4xl lg:text-[2.75rem]'
+            } ${isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'}`}
+          >
+            {isAr
+              ? 'الجمال شخصي... وذوقكِ يستحق أن يعكسكِ.'
+              : 'Beauty is personal. Your taste should be too.'}
+          </h1>
+
+          <p
+            className={`text-sm sm:text-base leading-relaxed max-w-xl mb-7 font-arabic ${
+              isDark ? 'text-slate-300' : 'text-slate-600'
+            }`}
+          >
+            {isAr
+              ? 'اكتشفي مستحضرات العناية والعطور، افهمي ما يناسب بشرتكِ وتفضيلاتكِ بوضوح، وابني مكتبتكِ الخاصة بثقة.'
+              : 'Discover beauty products, understand your preferences, and build a library that reflects your taste.'}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-3">
             <button
-              onClick={onDiscoverClick}
-              className="inline-flex items-center justify-center px-6 py-2.5 rounded-full bg-[#D4AF37] hover:bg-[#e2b56e] text-slate-950 font-bold text-xs sm:text-sm transition-colors active:scale-95 cursor-pointer font-arabic"
+              type="button"
+              onClick={onExploreTaste || onDiscoverClick}
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#D4AF37] hover:bg-[#E2BD52] text-[#0A1128] font-bold text-sm transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 font-arabic shadow-sm"
             >
-              {language === 'ar' ? slide.cta : slide.ctaEn}
+              <span>{isAr ? 'استكشفي ذوقكِ' : 'Explore Your Taste'}</span>
+              <DirectionalArrow className="w-4 h-4" />
             </button>
+
+            <button
+              type="button"
+              onClick={onDiscoverClick}
+              className={`inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl border text-sm font-semibold transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
+                isDark
+                  ? 'border-[#D4AF37]/40 text-[#F5F5F0] hover:border-[#D4AF37] hover:bg-[#1C2541]'
+                  : 'border-[#D8D0C2] text-[#0A1128] bg-[#F6F3ED]/60 hover:bg-[#F6F3ED] hover:border-[#8C6D1F]'
+              }`}
+            >
+              <span>{isAr ? 'اكتشفي المنتجات' : 'Discover Products'}</span>
+            </button>
+          </div>
+
+          <div
+            className={`mt-7 pt-4 border-t flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-arabic ${
+              isDark
+                ? 'border-slate-800/80 text-slate-400'
+                : 'border-[#EAE4D8] text-slate-600'
+            }`}
+          >
+            <span>{isAr ? 'عناية بالبشرة وعطور مختارة' : 'Skincare, fragrance & daily care'}</span>
+            <span aria-hidden="true">·</span>
+            <span>{isAr ? 'شفافية المكونات' : 'Ingredient transparency'}</span>
+            <span aria-hidden="true">·</span>
+            <span>{isAr ? 'مكتبة شخصية تحفظ اختياراتكِ' : 'Your personal beauty library'}</span>
           </div>
         </div>
 
-        <button
-          onClick={prevSlide}
-          className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-slate-900/60 hover:bg-slate-900/90 text-slate-200 border border-slate-700/60 transition-colors cursor-pointer"
-          aria-label="Previous slide"
+        {/* Framed Editorial Media Column */}
+        <div
+          className={`lg:col-span-5 relative min-h-[220px] sm:min-h-[270px] lg:min-h-full overflow-hidden ${
+            isDark ? 'bg-[#0A1128]' : 'bg-[#F6F3ED]'
+          }`}
         >
-          <ChevronLeft className="w-4 h-4" />
-        </button>
-        <button
-          onClick={nextSlide}
-          className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-slate-900/60 hover:bg-slate-900/90 text-slate-200 border border-slate-700/60 transition-colors cursor-pointer"
-          aria-label="Next slide"
-        >
-          <ChevronRight className="w-4 h-4" />
-        </button>
-
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 z-10">
-          {SLIDES.map((_, idx) => (
-            <button
-              key={idx}
-              onClick={() => setCurrentSlide(idx)}
-              className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                currentSlide === idx ? 'w-6 bg-[#D4AF37]' : 'w-1.5 bg-slate-500 hover:bg-slate-300'
+          {!imageFailed ? (
+            <>
+              <img
+                src={HERO_BANNER_IMAGE}
+                alt={
+                  isAr
+                    ? 'مستحضرات عناية بالبشرة فاخرة على حجر طبيعي'
+                    : 'Curated skincare bottles on natural stone surface'
+                }
+                onError={() => setImageFailed(true)}
+                className="w-full h-full object-cover object-center lg:absolute lg:inset-0"
+                referrerPolicy="no-referrer"
+              />
+              <div
+                className={`absolute inset-0 pointer-events-none ${
+                  isDark
+                    ? 'bg-gradient-to-t from-[#111936]/75 via-transparent to-transparent lg:bg-gradient-to-l lg:from-transparent lg:via-transparent lg:to-[#111936]/30'
+                    : 'bg-gradient-to-t from-black/20 via-transparent to-transparent'
+                }`}
+              />
+            </>
+          ) : (
+            <div
+              className={`w-full h-full flex flex-col items-center justify-center p-8 text-center ${
+                isDark
+                  ? 'bg-gradient-to-br from-[#1C2541] to-[#0A1128]'
+                  : 'bg-gradient-to-br from-[#F6F3ED] to-[#EAE2D3]'
               }`}
-              aria-label={`Go to slide ${idx + 1}`}
-            />
-          ))}
+            >
+              <Sparkles className="w-8 h-8 text-[#D4AF37] mb-3" />
+              <span className="font-serif-brand text-2xl font-bold tracking-tight">Zawq.</span>
+              <span className="text-xs mt-1 opacity-75 font-arabic">
+                {isAr ? 'اكتشاف شخصي للجمال' : 'Personal Beauty Discovery'}
+              </span>
+            </div>
+          )}
         </div>
       </div>
-    </div>
+    </section>
   );
 };

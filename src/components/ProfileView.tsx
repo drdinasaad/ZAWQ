@@ -59,6 +59,7 @@ interface ProfileViewProps {
   onBack: () => void;
   onShareLibrary?: () => void;
   onViewPublicLibrary?: (username: string) => void;
+  onOpenForBrands?: () => void;
   defaultTab?: 'clubs' | 'library' | 'messages' | 'saved' | 'reviews' | 'settings';
 }
 
@@ -131,6 +132,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onBack,
   onShareLibrary,
   onViewPublicLibrary,
+  onOpenForBrands,
   defaultTab = 'clubs',
 }) => {
   const isDark = theme === 'dark';
@@ -1041,9 +1043,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
               <button onClick={onToggleTheme} className={`flex items-center gap-1.5 ${btnClass}`}>
                 {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-                <span>{isDark ? 'Light' : 'Dark'}</span>
+                <span>{isDark ? (language === 'ar' ? 'نهاري' : 'Light') : (language === 'ar' ? 'ليلي' : 'Dark')}</span>
               </button>
             </div>
+
+            {onOpenForBrands && (
+              <div
+                onClick={onOpenForBrands}
+                className={`${cardClass} flex items-center justify-between cursor-pointer hover:border-[#D4AF37]/40 transition-all group`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className={iconBoxClass}>
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <span className={`text-xs font-bold group-hover:text-[#D4AF37] transition-colors block ${titleClass}`}>
+                      {language === 'ar' ? 'تعاون العلامات التجارية (For Brands)' : 'For Brands & Partners'}
+                    </span>
+                    <span className={`text-[11px] ${subClass}`}>
+                      {language === 'ar' ? 'انضمي كشريك معتمد في كتالوج ذوق' : 'Explore brand collaborations with Zawq'}
+                    </span>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-[#D4AF37]" />
+              </div>
+            )}
 
             {/* 5. User-Controlled Reminder Preferences */}
             <div className={`${cardClass} space-y-2.5`}>

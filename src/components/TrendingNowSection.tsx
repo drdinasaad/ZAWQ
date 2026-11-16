@@ -169,19 +169,25 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
     return null;
   };
 
+  const isAr = language === 'ar';
+
   return (
     <section
       className={`rounded-2xl border p-5 sm:p-6 transition-colors duration-300 relative overflow-hidden ${
         isDark
           ? 'bg-[#0E162E] border-slate-800'
-          : 'bg-white border-[#E5E5DF]'
+          : 'bg-white border-[#E5DFD3] shadow-[0_2px_14px_rgba(10,17,40,0.03)]'
       }`}
     >
       {/* Top Header Bar */}
       <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
         <div>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#D4AF37] block mb-1">
-            {language === 'ar' ? 'أبرز مستحضرات الكتالوج' : 'Top Catalog Highlights'}
+          <span
+            className={`text-[11px] font-semibold uppercase tracking-wider block mb-1 font-arabic ${
+              isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+            }`}
+          >
+            {isAr ? 'أبرز مستحضرات الكتالوج' : 'Top Catalog Highlights'}
           </span>
 
           <h3
@@ -189,10 +195,10 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
               isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
             }`}
           >
-            {language === 'ar' ? 'الأكثر مراجعة وتقييماً في ذوق' : 'Most Reviewed & Rated'}
+            {isAr ? 'الأكثر مراجعة وتقييماً في ذوق' : 'Most Reviewed & Rated'}
           </h3>
           <p className={`text-xs font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-            {language === 'ar'
+            {isAr
               ? 'ترتيب مبني على التقييمات والمراجعات المسجلة وتفاعلات مكتبتكِ'
               : 'Sorted by catalog review counts, verified ratings, and your saved items'}
           </p>
@@ -200,10 +206,10 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
 
         {/* Category Filters & View Toggle */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Category Pills */}
+          {/* Category Filters */}
           <div
             className={`flex items-center p-1 rounded-2xl border text-xs ${
-              isDark ? 'bg-[#0A1128]/80 border-slate-800' : 'bg-white border-[#E5E5DF] shadow-xs'
+              isDark ? 'bg-[#0A1128]/80 border-slate-800' : 'bg-[#F6F3ED] border-[#E5DFD3]'
             }`}
           >
             {[
@@ -214,18 +220,17 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
             ].map((cat) => (
               <button
                 key={cat.id}
+                type="button"
                 onClick={() => setSelectedCategory(cat.id)}
-                className={`px-3 py-1.5 rounded-xl font-medium transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl font-medium transition-colors cursor-pointer whitespace-nowrap font-arabic ${
                   selectedCategory === cat.id
-                    ? isDark
-                      ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-md'
-                      : 'bg-[#D4AF37] text-slate-950 font-bold shadow-sm'
+                    ? 'bg-[#D4AF37] text-[#0A1128] font-bold shadow-xs'
                     : isDark
-                      ? 'text-slate-400 hover:text-white'
-                      : 'text-slate-600 hover:text-slate-900'
+                    ? 'text-slate-300 hover:text-white'
+                    : 'text-slate-700 hover:text-[#0A1128]'
                 }`}
               >
-                {language === 'ar' ? cat.labelAr : cat.labelEn}
+                {isAr ? cat.labelAr : cat.labelEn}
               </button>
             ))}
           </div>
@@ -233,28 +238,40 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
           {/* View Mode Toggle */}
           <div
             className={`hidden sm:flex items-center p-1 rounded-2xl border text-xs ${
-              isDark ? 'bg-[#0A1128]/80 border-slate-800' : 'bg-white border-[#E5E5DF]'
+              isDark ? 'bg-[#0A1128]/80 border-slate-800' : 'bg-[#F6F3ED] border-[#E5DFD3]'
             }`}
           >
             <button
+              type="button"
               onClick={() => setActiveView('split')}
-              className={`p-1.5 rounded-xl transition-all cursor-pointer ${
+              className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
                 activeView === 'split'
-                  ? 'bg-[#1C2541] text-[#D4AF37]'
-                  : 'text-slate-400 hover:text-white'
+                  ? isDark
+                    ? 'bg-[#1C2541] text-[#D4AF37]'
+                    : 'bg-white text-[#8C6D1F] shadow-xs'
+                  : isDark
+                  ? 'text-slate-400 hover:text-white'
+                  : 'text-slate-500 hover:text-[#0A1128]'
               }`}
-              title="Split View (Chart + Podium)"
+              title={isAr ? 'عرض مزدوج (رسم بياني وأبرز 3)' : 'Split View (Chart & Top 3)'}
+              aria-label={isAr ? 'عرض مزدوج' : 'Split View'}
             >
               <BarChart2 className="w-4 h-4" />
             </button>
             <button
+              type="button"
               onClick={() => setActiveView('chart')}
-              className={`p-1.5 rounded-xl transition-all cursor-pointer ${
+              className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
                 activeView === 'chart'
-                  ? 'bg-[#1C2541] text-[#D4AF37]'
-                  : 'text-slate-400 hover:text-white'
+                  ? isDark
+                    ? 'bg-[#1C2541] text-[#D4AF37]'
+                    : 'bg-white text-[#8C6D1F] shadow-xs'
+                  : isDark
+                  ? 'text-slate-400 hover:text-white'
+                  : 'text-slate-500 hover:text-[#0A1128]'
               }`}
-              title="Full Chart View"
+              title={isAr ? 'عرض الرسم البياني الكامل' : 'Full Chart View'}
+              aria-label={isAr ? 'عرض الرسم البياني الكامل' : 'Full Chart View'}
             >
               <List className="w-4 h-4" />
             </button>

@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Sparkles, ArrowRight, Dna, Share2, ArrowUpDown, Search, RotateCcw, X, SlidersHorizontal } from 'lucide-react';
+import { Sparkles, ArrowRight, ArrowLeft, Dna, Share2, ArrowUpDown, Search, RotateCcw, X } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus, FilterState, UserProfile } from './types';
-import { INITIAL_PRODUCTS, INITIAL_USER_RANKS } from './data/products';
+import { INITIAL_PRODUCTS } from './data/products';
 import { Header, TabType } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
 import { CategoryBar } from './components/CategoryBar';
@@ -208,12 +208,15 @@ export default function App() {
     } catch (e) {
       console.warn('Could not read user ranks from localStorage:', e);
     }
-    return INITIAL_USER_RANKS;
+    return {};
   });
 
   useEffect(() => {
     try {
-      localStorage.setItem('zawq_user_ranks', JSON.stringify(userRanks));
+      const hasExisting = localStorage.getItem('zawq_user_ranks') !== null;
+      if (hasExisting || Object.keys(userRanks).length > 0) {
+        localStorage.setItem('zawq_user_ranks', JSON.stringify(userRanks));
+      }
     } catch (e) {
       console.warn('Could not save user ranks to localStorage:', e);
     }
@@ -692,7 +695,7 @@ export default function App() {
       className={`min-h-screen flex flex-col transition-colors duration-300 pb-20 md:pb-12 ${
         isDark
           ? 'bg-[#0A1128] text-[#F5F5F0] selection:bg-[#D4AF37]/30'
-          : 'bg-[#F5F5F0] text-[#0A1128] selection:bg-[#D4AF37]/20'
+          : 'bg-[#F6F3ED] text-[#0A1128] selection:bg-[#D4AF37]/20'
       }`}
     >
       {/* Top Header */}
@@ -761,306 +764,405 @@ export default function App() {
         ) : (
           <>
             {/* TAB 1: HOME DISCOVERY VIEW */}
-        {currentTab === 'home' && (
+        {currentTab === 'home' && (() => {
+          const isAr = language === 'ar';
+          const DirectionalArrow = isAr ? ArrowLeft : ArrowRight;
+          const rankedCount = Object.values(userRanks).filter(
+            (s) => s === 'favorite' || s === 'recommend' || s === 'maybe' || s === 'skip'
+          ).length;
+          const wishlistCount = Object.values(userRanks).filter((s) => s === 'wishlist').length;
+          const lastProduct = lastViewedProductId
+            ? products.find((p) => p.id === lastViewedProductId)
+            : undefined;
+          const hasSavedActivity =
+            rankedCount > 0 || wishlistCount > 0 || ownedProductIds.length > 0 || Boolean(lastProduct);
+          const hasCompletedDna = tasteDna.onboardingCompleted;
+          const hasPartialDna =
+            !hasCompletedDna &&
+            ((Boolean(tasteDna.skinType) && tasteDna.skinType !== 'All') ||
+              tasteDna.interests.length > 0 ||
+              tasteDna.skinConcerns.length > 0 ||
+              tasteDna.fragrancePrefs.length > 0 ||
+              tasteDna.texturePrefs.length > 0 ||
+              tasteDna.favoriteBrands.length > 0 ||
+              tasteDna.avoidIngredients.length > 0 ||
+              tasteDna.budgetMaxEgp !== null);
+
+          const openBeautyDna = () => {
+            if (hasCompletedDna) {
+              setIsScentDNAOpen(true);
+            } else {
+              setIsTasteOnboardingOpen(true);
+            }
+          };
+
+          const scrollToDiscoveryGrid = () => {
+            const el = document.getElementById('top-picks-container');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          };
+
+          const matchesCount = discoveryTabs.find((t) => t.id === 'matches')?.count ?? 0;
+
+          const dnaSummaryParts: string[] = [];
+          if (tasteDna.skinType && tasteDna.skinType !== 'All') {
+            dnaSummaryParts.push(
+              isAr ? `البشرة: ${tasteDna.skinType}` : `Skin: ${tasteDna.skinType}`
+            );
+          }
+          if (tasteDna.interests.length > 0) {
+            dnaSummaryParts.push(
+              tasteDna.interests.slice(0, 2).join(' · ')
+            );
+          }
+          if (tasteDna.budgetMaxEgp) {
+            dnaSummaryParts.push(
+              isAr ? `حتّى ${tasteDna.budgetMaxEgp.toLocaleString()} ج.م` : `Up to ${tasteDna.budgetMaxEgp.toLocaleString()} EGP`
+            );
+          }
+
+          const journeySteps = [
+            {
+              num: '01',
+              titleEn: 'Discover Your Beauty DNA',
+              titleAr: 'اكتشفي بصمة جمالكِ',
+              descEn: 'Set your skin, scent, and budget preferences in minutes.',
+              descAr: 'حددي نوع بشرتكِ، تفضيلات العطور، والميزانية بوضوح.',
+              onClick: openBeautyDna,
+            },
+            {
+              num: '02',
+              titleEn: 'Explore Products',
+              titleAr: 'استكشفي المستحضرات',
+              descEn: 'Filter verified formulas, compare ingredients, and check fit.',
+              descAr: 'تصفحي التركيبات الموثقة وقارني المكونات قبل الاختيار.',
+              onClick: scrollToDiscoveryGrid,
+            },
+            {
+              num: '03',
+              titleEn: 'Build Your Library',
+              titleAr: 'ابني مكتبتكِ الخاصة',
+              descEn: 'Save wishlists, rank tried favorites, and organize personal shelves.',
+              descAr: 'احفظي قائمة رغباتكِ، قيّمي تجاربكِ، ورتبي رفوفكِ الخاصة.',
+              onClick: () => setCurrentTab('library'),
+            },
+            {
+              num: '04',
+              titleEn: 'Get Personalized Beauty Insights',
+              titleAr: 'إرشاد جمالي مخصص',
+              descEn: 'Consult Zawq Beauty Advisor for tailored routines and guidance.',
+              descAr: 'استشيري مستشارة ذوق لبناء روتين يناسب احتياجاتكِ.',
+              onClick: () => setCurrentTab('ai-agent'),
+            },
+          ];
+
+          return (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8 animate-in fade-in duration-300">
-            {/* Hero Campaign Banner */}
+            {/* 1. Editorial Hero */}
             <HeroBanner
-              onDiscoverClick={() => {
-                const el = document.getElementById('top-picks-section');
-                if (el) el.scrollIntoView({ behavior: 'smooth' });
-              }}
-              language={language}
-            />
-
-            {/* Quick Engagement Banner Strip: AI Concierge & Scent/Skin DNA */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Card 1: AI Concierge Routine Advisor */}
-              <div
-                onClick={() => setCurrentTab('ai-agent')}
-                className={`group p-4 rounded-2xl border cursor-pointer transition-all duration-200 flex items-center justify-between ${
-                  isDark
-                    ? 'bg-[#1C2541] hover:bg-[#222e50] border-[#D4AF37]/30 hover:border-[#D4AF37] shadow-lg shadow-black/20'
-                    : 'bg-white hover:bg-white border-[#E5E5DF] hover:border-[#D4AF37] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
-                }`}
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] p-0.5 flex items-center justify-center text-slate-950 font-bold group-hover:scale-105 transition-transform shadow-sm shrink-0">
-                    <Sparkles className="w-5 h-5 text-slate-950" />
-                  </div>
-                  <div>
-                    <h4
-                      className={`text-sm font-bold group-hover:text-[#D4AF37] transition-colors font-arabic leading-snug ${
-                        isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
-                      }`}
-                    >
-                      {language === 'ar' ? 'خبيرة زوق | Zawq Beauty Advisor' : 'Zawq Beauty Advisor | خبيرة زوق'}
-                    </h4>
-                    <p className={`text-xs font-arabic leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                      {language === 'ar'
-                        ? 'مساعدتك الذكية لفهم احتياجات بشرتك وشعرك واختيار العناية المناسبة.'
-                        : 'Your smart assistant for understanding your skin & hair needs and choosing the right care.'}
-                    </p>
-                  </div>
-                </div>
-                <ArrowRight className="w-4 h-4 text-[#D4AF37] group-hover:translate-x-1 transition-transform shrink-0" />
-              </div>
-
-              {/* Card 2: Scent & Skin DNA Profile */}
-              <div
-                onClick={() => setIsScentDNAOpen(true)}
-                className={`group p-4 rounded-2xl border cursor-pointer transition-all duration-200 flex items-center justify-between ${
-                  isDark
-                    ? 'bg-[#1C2541] hover:bg-[#222e50] border-slate-700/80 hover:border-[#D4AF37]/60 shadow-lg shadow-black/20'
-                    : 'bg-white hover:bg-white border-[#E5E5DF] hover:border-[#D4AF37] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
-                }`}
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center group-hover:scale-105 transition-transform shrink-0 ${
-                    isDark ? 'bg-[#D4AF37]/15 border-[#D4AF37]/40 text-[#D4AF37]' : 'bg-amber-50 border-amber-200 text-[#9A7B1C]'
-                  }`}>
-                    <Dna className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4
-                      className={`text-sm font-bold group-hover:text-[#D4AF37] transition-colors font-arabic leading-snug ${
-                        isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
-                      }`}
-                    >
-                      {language === 'ar' ? 'بصمتكِ الجمالية (Skin & Scent DNA)' : 'Skin & Scent DNA Profile'}
-                    </h4>
-                    <p className={`text-xs font-arabic leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      {language === 'ar'
-                        ? 'تحليل المكونات والعطور الأكثر توافقاً معكِ بناءً على تقييماتك'
-                        : 'Ingredient affinities & scent profile synthesized from your taste ratings'}
-                    </p>
-                  </div>
-                </div>
-                <ArrowRight className="w-4 h-4 text-[#D4AF37] group-hover:translate-x-1 transition-transform shrink-0" />
-              </div>
-            </div>
-
-            {/* Compact Personal Journey & Real Activity Summary */}
-            {(() => {
-              const rankedCount = Object.values(userRanks).filter(
-                (s) => s === 'favorite' || s === 'recommend' || s === 'maybe' || s === 'skip'
-              ).length;
-              const wishlistCount = Object.values(userRanks).filter((s) => s === 'wishlist').length;
-              const lastProduct = lastViewedProductId
-                ? products.find((p) => p.id === lastViewedProductId)
-                : undefined;
-
-              if (rankedCount === 0 && wishlistCount === 0 && ownedProductIds.length === 0 && !lastProduct) {
-                return null;
-              }
-
-              return (
-                <div
-                  className={`p-3.5 sm:p-4 rounded-2xl border flex flex-col md:flex-row md:items-center justify-between gap-3 ${
-                    isDark
-                      ? 'bg-[#0F172A]/85 border-slate-800 text-[#F5F5F0]'
-                      : 'bg-white border-[#E5E5DF] text-[#0A1128] shadow-xs'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-3 text-xs font-arabic">
-                    <span className="font-bold text-[#8C6D1F] dark:text-[#D4AF37]">
-                      {language === 'ar' ? 'استكملي رحلتكِ في ذوق:' : 'Continue Your Journey:'}
-                    </span>
-                    <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>
-                      <strong className="tabular-nums">{rankedCount}</strong>{' '}
-                      {language === 'ar' ? 'تقييمات' : 'ranked'}
-                    </span>
-                    <span className={isDark ? 'text-slate-600' : 'text-slate-300'}>·</span>
-                    <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>
-                      <strong className="tabular-nums">{wishlistCount}</strong>{' '}
-                      {language === 'ar' ? 'للتجربة' : 'want to try'}
-                    </span>
-                    <span className={isDark ? 'text-slate-600' : 'text-slate-300'}>·</span>
-                    <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>
-                      <strong className="tabular-nums">{ownedProductIds.length}</strong>{' '}
-                      {language === 'ar' ? 'مملوك لديكِ' : 'owned'}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {lastProduct && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenProductDetail(lastProduct)}
-                        className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors truncate max-w-[230px] ${
-                          isDark
-                            ? 'bg-[#1C2541] border-[#D4AF37]/40 text-[#F5F5F0] hover:border-[#D4AF37]'
-                            : 'bg-[#FAF9F5] border-[#D4AF37]/50 text-[#0A1128] hover:border-[#D4AF37]'
-                        }`}
-                      >
-                        {language === 'ar'
-                          ? `استئناف: ${lastProduct.nameAr || lastProduct.name}`
-                          : `Resume: ${lastProduct.name}`}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setCurrentTab('library')}
-                      className="px-3 py-1.5 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-xs cursor-pointer font-arabic hover:brightness-105"
-                    >
-                      {language === 'ar' ? 'مكتبتي' : 'Open Library'}
-                    </button>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* Optional Non-Blocking Taste DNA Prompt */}
-            {!tasteDna.onboardingCompleted && !tasteDna.onboardingDismissed && (
-              <div
-                className={`p-4 sm:p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                  isDark
-                    ? 'bg-[#121C36] border-[#D4AF37]/40 text-[#F5F5F0]'
-                    : 'bg-white border-[#D4AF37]/45 text-[#0A1128] shadow-xs'
-                }`}
-              >
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0">
-                    <Dna className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold font-arabic">
-                      {language === 'ar'
-                        ? 'حددي بصمة ذوقكِ للحصول على ترشيحات أدق'
-                        : 'Personalize Your Zawq Taste DNA (Optional)'}
-                    </h4>
-                    <p className={`text-xs font-arabic mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                      {language === 'ar'
-                        ? 'رحلة هادئة من 5 خطوات اختيارية لتحديد اهتماماتكِ، المكونات التي تتجنبينها، وميزانيتكِ — مع شرح شفاف لسبب كل ترشيح.'
-                        : 'A calm, optional 5-step profile for your skin, scent, texture, and budget — with transparent reasons behind every match.'}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setIsTasteOnboardingOpen(true)}
-                    className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs cursor-pointer shadow-sm hover:brightness-105"
-                  >
-                    {language === 'ar' ? 'ابدئي التخصيص' : 'Customize'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTasteDna((prev) => saveTasteDNA({ ...prev, onboardingDismissed: true }))}
-                    className={`px-3 py-2 rounded-xl text-xs font-medium cursor-pointer ${
-                      isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {language === 'ar' ? 'لاحقاً' : 'Not now'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Compact Daily Beauty Discovery Card */}
-            {dailyDiscoveries.length > 0 && (
-              <section
-                className={`p-4 sm:p-5 rounded-3xl border ${
-                  isDark
-                    ? 'bg-[#0F1830] border-slate-800/90 text-[#F5F5F0]'
-                    : 'bg-white border-[#E5E5DF] text-[#0A1128] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 mb-3.5">
-                  <div className="flex items-center gap-2">
-                    <Compass className="w-4 h-4 text-[#D4AF37]" />
-                    <h3 className="text-sm sm:text-base font-bold font-arabic">
-                      {language === 'ar' ? 'اكتشاف اليوم المناسب لذوقكِ' : 'Daily Beauty Discovery'}
-                    </h3>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {dailyDiscoveries.map(({ product, match }) => {
-                    const isSaved = userRanks[product.id] === 'wishlist';
-                    const reasonText =
-                      language === 'ar'
-                        ? match.reasonsAr[0] || `${product.category} من ${product.brand}`
-                        : match.reasonsEn[0] || `${product.category} by ${product.brand}`;
-                    return (
-                      <div
-                        key={product.id}
-                        onClick={() => handleOpenProductDetail(product)}
-                        className={`p-3 rounded-2xl border flex items-center gap-3 cursor-pointer transition-all ${
-                          isDark
-                            ? 'bg-[#0A1128]/70 border-slate-800 hover:border-[#D4AF37]/50'
-                            : 'bg-[#FAF9F5] border-[#E5E5DF] hover:border-[#D4AF37]'
-                        }`}
-                      >
-                        <img
-                          src={product.imageUrl}
-                          alt={product.name}
-                          className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-700/30"
-                          referrerPolicy="no-referrer"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <span className="text-[10px] font-bold uppercase text-[#D4AF37] block truncate">
-                            {product.brand}
-                            {match.hasPersonalization ? ` · ${match.score}%` : ''}
-                          </span>
-                          <p className="text-xs font-bold truncate font-arabic">
-                            {language === 'ar' && product.nameAr ? product.nameAr : product.name}
-                          </p>
-                          <p className={`text-[11px] truncate font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                            {reasonText}
-                          </p>
-                        </div>
-                        <div className="flex flex-col gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateRank(product.id, isSaved ? 'unranked' : 'wishlist')}
-                            aria-label="Save discovery"
-                            title={language === 'ar' ? 'حفظ' : 'Save'}
-                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
-                              isSaved
-                                ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37]'
-                                : isDark
-                                ? 'border-slate-700 text-slate-300 hover:border-[#D4AF37]'
-                                : 'border-slate-300 text-slate-700 hover:border-[#D4AF37]'
-                            }`}
-                          >
-                            {isSaved ? <Check className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDismissedDailyIds(dismissDailyPick(product.id));
-                              setTasteDna((prev) => recordInteractionSignal(prev, 'dismiss_daily', product));
-                            }}
-                            aria-label="Dismiss today"
-                            title={language === 'ar' ? 'إخفاء اليوم' : 'Dismiss'}
-                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
-                              isDark
-                                ? 'border-slate-800 text-slate-500 hover:text-slate-200'
-                                : 'border-slate-200 text-slate-500 hover:text-slate-900'
-                            }`}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {/* Trending Now & Community Wishlist Visualizer Section (Recharts) */}
-            <TrendingNowSection
-              products={products}
-              userRanks={userRanks}
-              onOpenProductDetail={handleOpenProductDetail}
-              onToggleWishlist={(p) => {
-                const nextStatus = userRanks[p.id] === 'wishlist' ? 'unranked' : 'wishlist';
-                handleUpdateRank(p.id, nextStatus);
-              }}
+              onExploreTaste={openBeautyDna}
+              onDiscoverClick={scrollToDiscoveryGrid}
               language={language}
               theme={theme}
             />
+
+            {/* 2. Four-Step ZAWQ Journey Overview */}
+            <section aria-label={isAr ? 'رحلة ذوق' : 'How Zawq Works'}>
+              <div className="flex items-baseline justify-between mb-3">
+                <h2
+                  className={`text-sm sm:text-base font-bold font-serif-brand ${
+                    isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
+                  }`}
+                >
+                  {isAr ? 'كيف تبدئين مع ذوق' : 'Your Zawq Discovery Journey'}
+                </h2>
+                <span className={`text-xs font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  {isAr ? 'أربع خطوات لاكتشاف أدق' : 'Four intentional steps'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                {journeySteps.map((step) => (
+                  <button
+                    key={step.num}
+                    type="button"
+                    onClick={step.onClick}
+                    className={`group text-start p-4 rounded-2xl border transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
+                      isDark
+                        ? 'bg-[#111936] border-[#1E2A4A] hover:border-[#D4AF37]/60'
+                        : 'bg-white border-[#E5DFD3] hover:border-[#8C6D1F]'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <span
+                          className={`text-xs font-mono font-bold tabular-nums ${
+                            isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                          }`}
+                        >
+                          {step.num}
+                        </span>
+                        <DirectionalArrow
+                          className={`w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 ${
+                            isDark ? 'text-slate-400 group-hover:text-[#D4AF37]' : 'text-slate-400 group-hover:text-[#8C6D1F]'
+                          }`}
+                        />
+                      </div>
+                      <h3
+                        className={`text-sm font-bold font-arabic mb-1 transition-colors ${
+                          isDark
+                            ? 'text-[#F5F5F0] group-hover:text-[#D4AF37]'
+                            : 'text-[#0A1128] group-hover:text-[#8C6D1F]'
+                        }`}
+                      >
+                        {isAr ? step.titleAr : step.titleEn}
+                      </h3>
+                      <p
+                        className={`text-xs leading-relaxed font-arabic ${
+                          isDark ? 'text-slate-400' : 'text-slate-600'
+                        }`}
+                      >
+                        {isAr ? step.descAr : step.descEn}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* 3. One Adaptive Personalized State Card */}
+            <section aria-label={isAr ? 'حالة ذوقكِ الشخصية' : 'Your Personal Beauty Space'}>
+              <div
+                className={`p-5 sm:p-6 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                  isDark
+                    ? 'bg-[#151F3E] border-[#D4AF37]/30 text-[#F5F5F0]'
+                    : 'bg-white border-[#E5DFD3] text-[#0A1128] shadow-[0_2px_14px_rgba(10,17,40,0.03)]'
+                }`}
+              >
+                {hasSavedActivity ? (
+                  /* State: Returning User with real library/browsing activity */
+                  <>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <Dna className={`w-4 h-4 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`} />
+                        <h3 className="text-sm sm:text-base font-bold font-arabic">
+                          {isAr ? 'مرحباً بعودتكِ — استكملي رحلتكِ في ذوق' : 'Welcome back — continue your beauty library'}
+                        </h3>
+                      </div>
+                      <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-arabic ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                        <span>
+                          <strong className="tabular-nums">{rankedCount}</strong>{' '}
+                          {isAr ? 'تقييمات' : 'ranked'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          <strong className="tabular-nums">{wishlistCount}</strong>{' '}
+                          {isAr ? 'للتجربة' : 'want to try'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          <strong className="tabular-nums">{ownedProductIds.length}</strong>{' '}
+                          {isAr ? 'مملوك لديكِ' : 'owned'}
+                        </span>
+                        {hasCompletedDna && matchesCount > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDiscoveryPath('matches');
+                                scrollToDiscoveryGrid();
+                              }}
+                              className={`font-semibold underline cursor-pointer ${
+                                isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                              }`}
+                            >
+                              <span className="tabular-nums">{matchesCount}</span>{' '}
+                              {isAr ? 'توافقات لبصمتكِ' : 'matches for your DNA'}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {lastProduct && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenProductDetail(lastProduct)}
+                          className={`px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors truncate max-w-[220px] ${
+                            isDark
+                              ? 'bg-[#0A1128] border-[#D4AF37]/40 text-[#F5F5F0] hover:border-[#D4AF37]'
+                              : 'bg-[#F6F3ED] border-[#D8D0C2] text-[#0A1128] hover:border-[#8C6D1F]'
+                          }`}
+                        >
+                          {isAr
+                            ? `متابعة: ${lastProduct.nameAr || lastProduct.name}`
+                            : `Resume: ${lastProduct.name}`}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={openBeautyDna}
+                        className={`px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors whitespace-nowrap ${
+                          isDark
+                            ? 'border-slate-700 text-slate-200 hover:border-[#D4AF37]'
+                            : 'border-[#E5DFD3] text-[#0A1128] hover:border-[#8C6D1F]'
+                        }`}
+                      >
+                        {hasCompletedDna
+                          ? isAr
+                            ? 'بصمة الجمال'
+                            : 'Beauty DNA'
+                          : isAr
+                          ? 'إكمال البصمة'
+                          : 'Set Beauty DNA'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentTab('library')}
+                        className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E2BD52] text-[#0A1128] font-bold text-xs cursor-pointer font-arabic transition-colors whitespace-nowrap"
+                      >
+                        {isAr ? 'مكتبتي' : 'Open Library'}
+                      </button>
+                    </div>
+                  </>
+                ) : hasCompletedDna ? (
+                  /* State: Completed Beauty DNA */
+                  <>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <Dna className={`w-4 h-4 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`} />
+                        <h3 className="text-sm sm:text-base font-bold font-arabic">
+                          {isAr ? 'بصمة جمالكِ جاهزة ومفعّلة' : 'Your Beauty DNA is active'}
+                        </h3>
+                      </div>
+                      <p className={`text-xs font-arabic ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                        {dnaSummaryParts.length > 0
+                          ? dnaSummaryParts.join(' · ')
+                          : isAr
+                          ? 'تفضيلاتكِ محفوظة لتخصيص اكتشاف المستحضرات ونصائح المستشارة.'
+                          : 'Your preferences are saved to tailor product matches and advisor insights.'}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {matchesCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDiscoveryPath('matches');
+                            scrollToDiscoveryGrid();
+                          }}
+                          className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E2BD52] text-[#0A1128] font-bold text-xs cursor-pointer font-arabic transition-colors whitespace-nowrap"
+                        >
+                          {isAr ? `عرض التوافقات (${matchesCount})` : `View Matches (${matchesCount})`}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setIsScentDNAOpen(true)}
+                        className={`px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors whitespace-nowrap ${
+                          isDark
+                            ? 'border-[#D4AF37]/40 text-[#F5F5F0] hover:border-[#D4AF37]'
+                            : 'border-[#D8D0C2] text-[#0A1128] hover:border-[#8C6D1F]'
+                        }`}
+                      >
+                        {isAr ? 'مراجعة أو تعديل البصمة' : 'Edit Beauty DNA'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentTab('ai-agent')}
+                        className={`px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors whitespace-nowrap ${
+                          isDark
+                            ? 'border-slate-700 text-slate-200 hover:border-[#D4AF37]'
+                            : 'border-[#E5DFD3] text-[#0A1128] hover:border-[#8C6D1F]'
+                        }`}
+                      >
+                        {isAr ? 'استشارة ذكية' : 'Ask Advisor'}
+                      </button>
+                    </div>
+                  </>
+                ) : hasPartialDna ? (
+                  /* State: Incomplete / In-Progress Beauty DNA */
+                  <>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <Dna className={`w-4 h-4 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`} />
+                        <h3 className="text-sm sm:text-base font-bold font-arabic">
+                          {isAr ? 'أكملي بصمة ذوقكِ للحصول على ترشيحات أدق' : 'Finish your Beauty DNA profile'}
+                        </h3>
+                      </div>
+                      <p className={`text-xs font-arabic ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                        {isAr
+                          ? 'لقد بدأتِ بتحديد جزء من تفضيلاتكِ — أكملي الخطوات المتبقية لتفعيل التوافق الشخصي.'
+                          : 'You started setting your preferences — complete the remaining steps to unlock tailored matches.'}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setIsTasteOnboardingOpen(true)}
+                        className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E2BD52] text-[#0A1128] font-bold text-xs cursor-pointer font-arabic transition-colors whitespace-nowrap"
+                      >
+                        {isAr ? 'استكمال البصمة' : 'Continue Beauty DNA'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentTab('ai-agent')}
+                        className={`px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors whitespace-nowrap ${
+                          isDark
+                            ? 'border-slate-700 text-slate-200 hover:border-[#D4AF37]'
+                            : 'border-[#E5DFD3] text-[#0A1128] hover:border-[#8C6D1F]'
+                        }`}
+                      >
+                        {isAr ? 'اسألي المستشارة' : 'Ask Beauty Advisor'}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  /* State: New Visitor (Zero Fake Stats) */
+                  <>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className={`w-4 h-4 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`} />
+                        <h3 className="text-sm sm:text-base font-bold font-arabic">
+                          {isAr
+                            ? 'ابدئي بتحديد ذوقكِ — أو استشيري مستشارة ذوق'
+                            : 'Personalize your discovery — or ask Zawq Advisor'}
+                        </h3>
+                      </div>
+                      <p className={`text-xs font-arabic max-w-2xl ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                        {isAr
+                          ? 'رحلة سريعة من 5 خطوات لتحديد احتياجات بشرتكِ وعطوركِ، أو محادثة فورية مع مستشارة ذوق لمساعدتكِ في الاختيار.'
+                          : 'Create your 5-step Beauty DNA for transparent ingredient and budget matches, or chat directly with our Beauty Advisor.'}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setIsTasteOnboardingOpen(true)}
+                        className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E2BD52] text-[#0A1128] font-bold text-xs cursor-pointer font-arabic transition-colors whitespace-nowrap"
+                      >
+                        {isAr ? 'ابدئي بصمة الجمال' : 'Create Beauty DNA'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentTab('ai-agent')}
+                        className={`px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors whitespace-nowrap ${
+                          isDark
+                            ? 'border-[#D4AF37]/40 text-[#F5F5F0] hover:border-[#D4AF37]'
+                            : 'border-[#D8D0C2] text-[#0A1128] hover:border-[#8C6D1F]'
+                        }`}
+                      >
+                        {isAr ? 'تحدثي مع المستشارة' : 'Ask Beauty Advisor'}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </section>
 
             {/* Category Filter Chips Bar */}
             <CategoryBar
@@ -1154,10 +1256,12 @@ export default function App() {
 
                   <button
                     onClick={() => setCurrentTab('rank')}
-                    className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#D4AF37] hover:underline cursor-pointer font-arabic"
+                    className={`flex items-center gap-1.5 text-xs sm:text-sm font-semibold hover:underline cursor-pointer font-arabic ${
+                      isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                    }`}
                   >
                     <span>{language === 'ar' ? 'لوحة التقييم' : 'Rank Board'}</span>
-                    <ArrowRight className="w-4 h-4" />
+                    <DirectionalArrow className="w-4 h-4" />
                   </button>
                 </div>
               </div>
@@ -1349,8 +1453,119 @@ export default function App() {
                 </div>
               )}
             </section>
+
+            {/* 5. Personalized Daily Discovery (Only when user has real personalization or saved items) */}
+            {(hasCompletedDna || rankedCount > 0 || wishlistCount > 0) && dailyDiscoveries.length > 0 && (
+              <section
+                aria-label={isAr ? 'اكتشاف اليوم المناسب لذوقكِ' : 'Daily Beauty Discovery'}
+                className={`p-4 sm:p-5 rounded-3xl border ${
+                  isDark
+                    ? 'bg-[#0F1830] border-slate-800/90 text-[#F5F5F0]'
+                    : 'bg-white border-[#E5DFD3] text-[#0A1128] shadow-[0_2px_14px_rgba(10,17,40,0.03)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-3.5">
+                  <div className="flex items-center gap-2">
+                    <Compass className={`w-4 h-4 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`} />
+                    <h3 className="text-sm sm:text-base font-bold font-arabic">
+                      {isAr ? 'اكتشاف اليوم المناسب لذوقكِ' : 'Daily Beauty Discovery'}
+                    </h3>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {dailyDiscoveries.map(({ product, match }) => {
+                    const isSaved = userRanks[product.id] === 'wishlist';
+                    const reasonText = isAr
+                      ? match.reasonsAr[0] || `${product.category} من ${product.brand}`
+                      : match.reasonsEn[0] || `${product.category} by ${product.brand}`;
+                    return (
+                      <div
+                        key={product.id}
+                        onClick={() => handleOpenProductDetail(product)}
+                        className={`p-3 rounded-2xl border flex items-center gap-3 cursor-pointer transition-colors ${
+                          isDark
+                            ? 'bg-[#0A1128]/70 border-slate-800 hover:border-[#D4AF37]/50'
+                            : 'bg-[#F6F3ED]/70 border-[#E5DFD3] hover:border-[#8C6D1F]'
+                        }`}
+                      >
+                        <img
+                          src={product.imageUrl}
+                          alt={product.name}
+                          className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-700/30"
+                          referrerPolicy="no-referrer"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <span
+                            className={`text-[10px] font-bold uppercase block truncate ${
+                              isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                            }`}
+                          >
+                            {product.brand}
+                            {match.hasPersonalization ? ` · ${match.score}%` : ''}
+                          </span>
+                          <p className="text-xs font-bold truncate font-arabic">
+                            {isAr && product.nameAr ? product.nameAr : product.name}
+                          </p>
+                          <p className={`text-[11px] truncate font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                            {reasonText}
+                          </p>
+                        </div>
+                        <div className="flex flex-col gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateRank(product.id, isSaved ? 'unranked' : 'wishlist')}
+                            aria-label={isAr ? 'حفظ في قائمة الرغبات' : 'Save discovery'}
+                            title={isAr ? 'حفظ' : 'Save'}
+                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                              isSaved
+                                ? 'bg-[#D4AF37] text-[#0A1128] border-[#D4AF37]'
+                                : isDark
+                                ? 'border-slate-700 text-slate-300 hover:border-[#D4AF37]'
+                                : 'border-[#D8D0C2] text-slate-700 hover:border-[#8C6D1F]'
+                            }`}
+                          >
+                            {isSaved ? <Check className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDismissedDailyIds(dismissDailyPick(product.id));
+                              setTasteDna((prev) => recordInteractionSignal(prev, 'dismiss_daily', product));
+                            }}
+                            aria-label={isAr ? 'إخفاء اليوم' : 'Dismiss today'}
+                            title={isAr ? 'إخفاء اليوم' : 'Dismiss'}
+                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                              isDark
+                                ? 'border-slate-800 text-slate-500 hover:text-slate-200'
+                                : 'border-[#E5DFD3] text-slate-500 hover:text-[#0A1128]'
+                            }`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* 6. Simplified Trending & Catalog Highlights (Below Primary Discovery) */}
+            <TrendingNowSection
+              products={products}
+              userRanks={userRanks}
+              onOpenProductDetail={handleOpenProductDetail}
+              onToggleWishlist={(p) => {
+                const nextStatus = userRanks[p.id] === 'wishlist' ? 'unranked' : 'wishlist';
+                handleUpdateRank(p.id, nextStatus);
+              }}
+              language={language}
+              theme={theme}
+            />
           </div>
-        )}
+          );
+        })()}
 
         {/* TAB 2: RANK BOARD VIEW (Quick Swipe & Improved Compact Manual Tiers) */}
         {currentTab === 'rank' && (
@@ -1448,6 +1663,7 @@ export default function App() {
             onBack={() => setCurrentTab('home')}
             onShareLibrary={() => setIsShareLibraryModalOpen(true)}
             onViewPublicLibrary={(u) => handleNavigateToPublicLibrary(u)}
+            onOpenForBrands={() => setCurrentTab('for-brands')}
           />
         )}
 
@@ -1804,19 +2020,60 @@ export default function App() {
         theme={theme}
       />
 
-      {/* Discreet Admin Footer Link (Accessible without polluting header nav) */}
-      <footer className="py-6 text-center text-[11px] text-slate-500 font-sans border-t border-slate-800/40 mt-8 mb-16 md:mb-0">
-        <span>© 2026 Zawq (ذوق) Cairo, Egypt. All rights reserved. </span>
-        <button
-          onClick={() => {
-            setIsAdminRoute(true);
-            window.history.pushState(null, '', '/admin');
-          }}
-          className="text-slate-500 hover:text-[#D4AF37] underline ml-2 cursor-pointer transition-colors"
-          title="Direct link to protected Admin Console"
-        >
-          Admin Console (/admin)
-        </button>
+      {/* Clean Bilingual Footer with For Brands & Admin Console Links */}
+      <footer
+        className={`py-6 px-4 text-center text-xs font-arabic border-t mt-10 mb-16 md:mb-0 ${
+          isDark
+            ? 'border-slate-800/70 text-slate-400'
+            : 'border-[#E5DFD3] text-slate-600'
+        }`}
+      >
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+          <span>
+            {language === 'ar'
+              ? '© 2026 ذوق (Zawq) · القاهرة، مصر. جميع الحقوق محفوظة.'
+              : '© 2026 Zawq (ذوق) · Cairo, Egypt. All rights reserved.'}
+          </span>
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <button
+              type="button"
+              onClick={() => {
+                setCurrentTab('ai-agent');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`hover:underline cursor-pointer transition-colors ${
+                isDark ? 'hover:text-[#D4AF37]' : 'hover:text-[#8C6D1F]'
+              }`}
+            >
+              {language === 'ar' ? 'مستشارة ذوق' : 'Beauty Advisor'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCurrentTab('for-brands');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`hover:underline cursor-pointer transition-colors ${
+                isDark ? 'hover:text-[#D4AF37]' : 'hover:text-[#8C6D1F]'
+              }`}
+            >
+              {language === 'ar' ? 'تعاون العلامات (For Brands)' : 'For Brands'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsAdminRoute(true);
+                window.history.pushState(null, '', '/admin');
+              }}
+              className={`hover:underline cursor-pointer transition-colors ${
+                isDark ? 'hover:text-[#D4AF37]' : 'hover:text-[#8C6D1F]'
+              }`}
+              title={language === 'ar' ? 'لوحة تحكم الإدارة' : 'Admin Console (/admin)'}
+            >
+              {language === 'ar' ? 'لوحة الإدارة' : 'Admin Console'}
+            </button>
+          </div>
+        </div>
       </footer>
 
       {/* MOBILE BOTTOM NAVIGATION */}
