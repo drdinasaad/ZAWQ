@@ -40,6 +40,7 @@ import { Product } from '../types';
 import { AddProductModal } from './AddProductModal';
 import { FirebaseSyncModal } from './FirebaseSyncModal';
 import { subscribeToProductsFromFirestore } from '../services/firebase';
+import { isVerifiedAffiliateUrl, sanitizeImageUrl, sanitizeMerchantUrl } from '../services/catalogSanitizer';
 
 type AdminTab =
   | 'overview'
@@ -130,8 +131,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
   // Filtered Products
   const filteredProducts = products.filter((p) => {
     if (brandFilter !== 'All' && p.brand !== brandFilter) return false;
-    if (statusFilter === 'Active' && !p.inStock) return false;
-    if (statusFilter === 'Out of Stock' && p.inStock) return false;
+    const isInStock = p.availabilityStatus === 'in_stock' || p.inStock === true;
+    const isOutOfStock = p.availabilityStatus === 'out_of_stock' || p.inStock === false;
+    if (statusFilter === 'Active' && !isInStock) return false;
+    if (statusFilter === 'Out of Stock' && !isOutOfStock) return false;
+    if (statusFilter === 'Unverified' && (isInStock || isOutOfStock)) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     return p.name.toLowerCase().includes(q) || p.brand.toLowerCase().includes(q);
@@ -549,6 +553,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                   <option value="All">All Status</option>
                   <option value="Active">Active</option>
                   <option value="Out of Stock">Out of Stock</option>
+                  <option value="Unverified">Unverified</option>
                 </select>
               </div>
 
@@ -566,8 +571,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                       <th className="py-3 px-4">Image</th>
                       <th className="py-3 px-4">Name</th>
                       <th className="py-3 px-4">Brand</th>
-                      <th className="py-3 px-4">Sample (EGP)</th>
-                      <th className="py-3 px-4">Full Price</th>
+                      <th className="py-3 px-4">Est. Sample (EGP)</th>
+                      <th className="py-3 px-4">Est. Full Price</th>
                       <th className="py-3 px-4">Status</th>
                       <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
@@ -576,8 +581,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                     {paginatedProducts.map((p) => (
                       <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-3 px-4">
-                          <div className="w-10 h-12 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
-                            <img src={p.imageUrl} alt={p.name} className="w-full h-full object-cover" />
+                          <div className="w-10 h-12 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 flex items-center justify-center">
+                            {sanitizeImageUrl(p.imageUrl) ? (
+                              <img src={sanitizeImageUrl(p.imageUrl)} alt={p.name} className="w-full h-full object-cover" />
+                            ) : (
+                              <Package className="w-4 h-4 text-slate-400" />
+                            )}
                           </div>
                         </td>
                         <td className="py-3 px-4">
@@ -586,10 +595,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                         </td>
                         <td className="py-3 px-4 font-medium text-slate-700">{p.brand}</td>
                         <td className="py-3 px-4 font-mono font-bold text-[#D4AF37]">
-                          {typeof p.samplePriceEgp === 'number' ? `${p.samplePriceEgp} EGP` : 'Unavailable'}
+                          {typeof p.samplePriceEgp === 'number'
+                            ? `${p.samplePriceEgp} EGP${p.priceVerified ? '' : ' (est.)'}`
+                            : 'Unavailable'}
                         </td>
                         <td className="py-3 px-4 font-mono text-slate-600">
-                          {typeof p.priceEgp === 'number' ? `${p.priceEgp} EGP` : 'Unavailable'}
+                          {typeof p.priceEgp === 'number'
+                            ? `${p.priceEgp} EGP${p.priceVerified ? '' : ' (est.)'}`
+                            : 'Unavailable'}
                         </td>
                         <td className="py-3 px-4">
                           <span
@@ -612,11 +625,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               onClick={() => {
-                                navigator.clipboard.writeText(p.amazonUrl || window.location.href);
-                                showToast('Affiliate link copied!');
+                                const merchantUrl = sanitizeMerchantUrl(p.amazonUrl);
+                                if (isVerifiedAffiliateUrl(p) && merchantUrl) {
+                                  navigator.clipboard.writeText(merchantUrl);
+                                  showToast('Verified affiliate link copied!');
+                                } else if (merchantUrl) {
+                                  navigator.clipboard.writeText(merchantUrl);
+                                  showToast('Merchant product link copied!');
+                                } else {
+                                  navigator.clipboard.writeText(window.location.origin);
+                                  showToast('No verified merchant link — copied catalog link');
+                                }
                               }}
                               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-                              title="Copy Link"
+                              title={sanitizeMerchantUrl(p.amazonUrl) ? 'Copy Merchant Link' : 'No Verified Merchant Link'}
                             >
                               <ExternalLink className="w-4 h-4" />
                             </button>

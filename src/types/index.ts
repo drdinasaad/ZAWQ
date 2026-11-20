@@ -36,12 +36,31 @@ export interface Product {
   barcode?: string;
   texture?: string;
   fragranceProfile?: string;
-  priceSource?: string;
+  priceSource?: string | null;
+  priceType?: 'estimated' | 'verified_merchant';
+  priceVerified?: boolean;
+  lastVerifiedAt?: string | null;
   lastUpdatedAt?: string;
   availabilityStatus?: 'in_stock' | 'out_of_stock' | 'unavailable';
   sourceSeller?: string;
   claims?: string[];
   limitations?: string[];
+}
+
+/**
+ * Future verified merchant offer data model (Phase 1.7E classification type only;
+ * no live product_offers collection or merchant feed is active yet).
+ */
+export interface VerifiedMerchantOffer {
+  productId: string;
+  merchant: string;
+  productUrl: string;
+  currency: string;
+  price: number;
+  source: string;
+  verifiedAt: string;
+  inStock?: boolean;
+  affiliateVerified?: boolean;
 }
 
 export interface UserRankRecord {
@@ -60,10 +79,12 @@ export interface FilterState {
 }
 
 export interface UserProfile {
+  uid?: string;
   name: string;
   email: string;
   points: number;
   isGuest: boolean;
+  emailVerified?: boolean;
   joinedDate: string;
   redeemedVouchers: { code: string; discountEgp: number; date: string }[];
   username?: string;
@@ -75,6 +96,7 @@ export interface UserProfile {
 }
 
 export interface SharedLibraryProfile {
+  ownerUid?: string;
   username: string;
   displayName: string;
   bio?: string;

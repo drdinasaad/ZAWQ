@@ -21,7 +21,13 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus } from '../types';
-import { fetchSharedLibrary, getCanonicalLibraryUrl, getDisplayLibraryUrl } from '../services/sharedLibraryService';
+import {
+  fetchSharedLibraryDetailed,
+  getCanonicalLibraryUrl,
+  getDisplayLibraryUrl,
+  resolveSharedLibraryProducts,
+} from '../services/sharedLibraryService';
+import { findProductByIdOrAlias } from '../services/productIdentity';
 import { SharedLibraryProfile } from '../types';
 
 interface PublicLibraryViewProps {
@@ -51,6 +57,7 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
   const [profile, setProfile] = useState<SharedLibraryProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [activeFilter, setActiveFilter] = useState<TierFilter>('all');
   const [copied, setCopied] = useState(false);
 
@@ -62,11 +69,20 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
 
   useEffect(() => {
     let isMounted = true;
+    setProfile(null);
     setIsLoading(true);
     setNotFound(false);
+    setAccessDenied(false);
+    setActiveFilter('all');
 
-    fetchSharedLibrary(username).then((data) => {
+    fetchSharedLibraryDetailed(username).then((res) => {
       if (!isMounted) return;
+      if (res.accessDenied) {
+        setAccessDenied(true);
+        setIsLoading(false);
+        return;
+      }
+      const data = res.profile;
       if (!data) {
         setNotFound(true);
       } else {
@@ -125,6 +141,33 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
     );
   }
 
+  // Permission-denied private library state (Firestore rejected non-owner read)
+  if (accessDenied) {
+    return (
+      <div className="w-full max-w-md mx-auto px-4 py-20 text-center space-y-4">
+        <div className="w-16 h-16 rounded-full bg-slate-800/80 text-[#D4AF37] border border-[#D4AF37]/40 flex items-center justify-center mx-auto shadow-xl">
+          <Lock className="w-8 h-8" />
+        </div>
+        <h2 className="text-xl font-bold font-serif-brand font-arabic">
+          {language === 'ar' ? 'هذه المكتبة خاصة 🔒' : 'This Library is Private 🔒'}
+        </h2>
+        <p className={`text-xs max-w-sm mx-auto leading-relaxed font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+          {language === 'ar'
+            ? `اختارت صاحبة مكتبة "@${username}" جعل تقييماتها ومكتبتها خاصة. لا يمكن استعراض المنتجات بدون إذن الوصول.`
+            : `The owner of "@${username}" has chosen to keep this beauty library private.`}
+        </p>
+        <div className="pt-2">
+          <button
+            onClick={onNavigateHome}
+            className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs shadow-md hover:brightness-105 cursor-pointer font-arabic"
+          >
+            {language === 'ar' ? 'استكشاف مستحضرات ذوق' : 'Explore Zawq Discovery'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // Not Found State
   if (notFound || !profile) {
     return (
@@ -177,29 +220,23 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
     );
   }
 
-  // Assemble Products grouped by Tiers
-  const productEntries = Object.entries(profile.ranks || {}).filter(([_, status]) => status && status !== 'unranked');
+  // Assemble Products grouped by Tiers (deduplicated & alias-compatible)
+  const { rankedByProduct } = resolveSharedLibraryProducts(profile, allProducts);
 
-  const favoriteProducts = productEntries
-    .filter(([_, s]) => s === 'favorite')
-    .map(([id]) => allProducts.find((p) => p.id === id))
-    .filter(Boolean) as Product[];
+  const favoriteProducts = rankedByProduct
+    .filter((entry) => entry.status === 'favorite')
+    .map((entry) => entry.product);
 
-  const recommendProducts = productEntries
-    .filter(([_, s]) => s === 'recommend')
-    .map(([id]) => allProducts.find((p) => p.id === id))
-    .filter(Boolean) as Product[];
+  const recommendProducts = rankedByProduct
+    .filter((entry) => entry.status === 'recommend')
+    .map((entry) => entry.product);
 
-  const maybeProducts = productEntries
-    .filter(([_, s]) => s === 'maybe')
-    .map(([id]) => allProducts.find((p) => p.id === id))
-    .filter(Boolean) as Product[];
+  const maybeProducts = rankedByProduct
+    .filter((entry) => entry.status === 'maybe')
+    .map((entry) => entry.product);
 
   const wishlistProducts = profile.shareWishlist
-    ? productEntries
-        .filter(([_, s]) => s === 'wishlist')
-        .map(([id]) => allProducts.find((p) => p.id === id))
-        .filter(Boolean) as Product[]
+    ? rankedByProduct.filter((entry) => entry.status === 'wishlist').map((entry) => entry.product)
     : [];
 
   const totalRankedCount = favoriteProducts.length + recommendProducts.length + maybeProducts.length;
@@ -493,8 +530,8 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
             {sharedShelves.map((shelf) => {
               const shelfProducts = shelf.productIds
-                .map((id) => allProducts.find((p) => p.id === id))
-                .filter(Boolean) as Product[];
+                .map((id) => findProductByIdOrAlias(allProducts, id))
+                .filter((p): p is Product => Boolean(p));
 
               return (
                 <div
@@ -636,7 +673,7 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
                       <div>
                         <span className={`text-xs font-bold font-mono block ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                           {typeof product.priceEgp === 'number' && product.priceEgp > 0
-                            ? `${product.priceEgp} EGP`
+                            ? `${product.priceEgp} EGP${product.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
                             : language === 'ar'
                             ? 'السعر غير متوفر'
                             : 'Unavailable'}

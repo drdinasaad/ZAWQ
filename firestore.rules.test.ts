@@ -1,0 +1,910 @@
+import { readFileSync } from 'node:fs';
+import { describe, it, before, after, beforeEach } from 'node:test';
+import {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+  RulesTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import {
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  collection,
+  query,
+  where,
+  serverTimestamp,
+} from 'firebase/firestore';
+
+/**
+ * Dedicated local emulator demo project ID.
+ * Note: These unit tests validate the generic Firestore Security Rules logic locally
+ * against the Firestore Emulator `(default)` database under `demo-zawq-rules-test`.
+ * They do NOT connect to or directly test the live named production database.
+ */
+const PROJECT_ID = 'demo-zawq-rules-test';
+
+let testEnv: RulesTestEnvironment;
+
+describe('ZAWQ Firestore Security Rules - Phase 1.5 Local Emulator Test Suite', () => {
+  before(async () => {
+    testEnv = await initializeTestEnvironment({
+      projectId: PROJECT_ID,
+      firestore: {
+        rules: readFileSync('firestore.rules', 'utf8'),
+      },
+    });
+  });
+
+  after(async () => {
+    await testEnv.cleanup();
+  });
+
+  beforeEach(async () => {
+    await testEnv.clearFirestore();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      const now = new Date();
+      await setDoc(doc(db, 'test', 'connection'), { status: 'ok' });
+      await setDoc(doc(db, 'users', 'user_1'), {
+        uid: 'user_1',
+        displayName: 'Nourhan',
+        email: 'user1@example.com',
+        photoURL: '',
+        emailVerified: true,
+        username: 'nourhan',
+        bio: '',
+        isLibraryPublic: false,
+        shareWishlist: false,
+        shareShelves: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'users', 'victim_uid'), {
+        uid: 'victim_uid',
+        displayName: 'Victim',
+        email: 'victim@example.com',
+        photoURL: '',
+        emailVerified: true,
+        username: 'victim',
+        bio: '',
+        isLibraryPublic: false,
+        shareWishlist: false,
+        shareShelves: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'users', 'victim_uid', 'library', 'p1'), {
+        productId: 'p1',
+        category: 'favorite',
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'products', 'p1'), {
+        id: 'p1',
+        name: 'Effaclar Duo+',
+        brand: 'La Roche-Posay',
+        category: 'Skincare',
+      });
+      await setDoc(doc(db, 'shared_libraries', 'sarah_a'), {
+        username: 'sarah_a',
+        displayName: 'Sarah A.',
+        isPublic: true,
+        shareWishlist: true,
+        shareShelves: true,
+        ranks: {},
+        shelves: [],
+        updatedAt: now.toISOString(),
+      });
+      await setDoc(doc(db, 'shared_libraries', 'victim_public'), {
+        ownerUid: 'victim_uid',
+        username: 'victim_public',
+        displayName: 'Victim Public',
+        isPublic: true,
+        shareWishlist: true,
+        shareShelves: true,
+        ranks: {},
+        shelves: [],
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'shared_libraries', 'private_user'), {
+        ownerUid: 'victim_uid',
+        username: 'private_user',
+        displayName: 'Private User',
+        isPublic: false,
+        shareWishlist: false,
+        shareShelves: false,
+        ranks: {},
+        shelves: [],
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'feed_posts', 'post_abc'), {
+        id: 'post_abc',
+        authorUid: 'victim_uid',
+        userName: 'Victim',
+        productId: 'p1',
+        tier: 'favorite',
+        reviewTextEn: 'Original review',
+        likesCount: 0,
+        comments: [],
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'feed_posts', 'post_abc', 'likes', 'victim_uid'), {
+        uid: 'victim_uid',
+        postId: 'post_abc',
+        createdAt: now,
+      });
+      await setDoc(doc(db, 'feed_posts', 'post_abc', 'comments', 'comment_victim'), {
+        id: 'comment_victim',
+        postId: 'post_abc',
+        authorUid: 'victim_uid',
+        userName: 'Victim',
+        text: 'Victim original comment',
+        parentId: null,
+        rootParentId: null,
+        replyToUserName: null,
+        isAuthor: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'feed_posts', 'post_abc', 'comments', 'comment_victim', 'likes', 'victim_uid'), {
+        uid: 'victim_uid',
+        postId: 'post_abc',
+        commentId: 'comment_victim',
+        createdAt: now,
+      });
+    });
+  });
+
+  // =========================================================================
+  // 1. Positive Baseline & Public Catalog Reads
+  // =========================================================================
+  it('Positive: unauthenticated visitor can read products, feed posts, comments, likes, and test/connection', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    await assertSucceeds(getDoc(doc(anonDb, 'test', 'connection')));
+    await assertSucceeds(getDoc(doc(anonDb, 'products', 'p1')));
+    await assertSucceeds(getDoc(doc(anonDb, 'feed_posts', 'post_abc')));
+    await assertSucceeds(getDocs(collection(anonDb, 'feed_posts', 'post_abc', 'comments')));
+    await assertSucceeds(getDocs(collection(anonDb, 'feed_posts', 'post_abc', 'likes')));
+  });
+
+  it('Positive: authenticated owner can create profile and matching personal library item', async () => {
+    const ownerDb = testEnv
+      .authenticatedContext('new_user', { email: 'new@example.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', 'new_user'), {
+        uid: 'new_user',
+        displayName: 'Salma',
+        email: 'new@example.com',
+        photoURL: '',
+        emailVerified: true,
+        username: '',
+        bio: '',
+        isLibraryPublic: false,
+        shareWishlist: false,
+        shareShelves: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', 'new_user', 'library', 'p1'), {
+        productId: 'p1',
+        category: 'favorite',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  // =========================================================================
+  // 2. Unauthenticated Writes
+  // =========================================================================
+  it('Security #1: blocks all unauthenticated writes across catalog, library, feed, likes, comments, and shared libraries', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    await assertFails(
+      setDoc(doc(anonDb, 'users', 'user_1', 'library', 'p1'), {
+        productId: 'p1',
+        category: 'favorite',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(anonDb, 'products', 'p_anon'), {
+        id: 'p_anon',
+        name: 'Anon Product',
+        brand: 'Fake',
+        category: 'Skincare',
+      })
+    );
+    await assertFails(
+      setDoc(doc(anonDb, 'feed_posts', 'post_anon'), {
+        id: 'post_anon',
+        authorUid: 'anon',
+        userName: 'Anon',
+        productId: 'p1',
+        tier: 'favorite',
+        likesCount: 0,
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(anonDb, 'feed_posts', 'post_abc', 'likes', 'anon'), {
+        uid: 'anon',
+        postId: 'post_abc',
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(anonDb, 'feed_posts', 'post_abc', 'comments', 'c_anon'), {
+        id: 'c_anon',
+        postId: 'post_abc',
+        authorUid: 'anon',
+        userName: 'Anon',
+        text: 'Anon spam',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  // =========================================================================
+  // 3. Cross-User Private Data & Library Access (+ productId consistency)
+  // =========================================================================
+  it('Security #2: blocks cross-user reads, writes, and deletes on /users/{uid} and /users/{uid}/library', async () => {
+    const attackerDb = testEnv
+      .authenticatedContext('attacker_uid', { email: 'attacker@example.com', email_verified: true })
+      .firestore();
+    await assertFails(getDoc(doc(attackerDb, 'users', 'victim_uid')));
+    await assertFails(getDocs(collection(attackerDb, 'users')));
+    await assertFails(getDoc(doc(attackerDb, 'users', 'victim_uid', 'library', 'p1')));
+    await assertFails(
+      setDoc(doc(attackerDb, 'users', 'victim_uid', 'library', 'p2'), {
+        productId: 'p2',
+        category: 'favorite',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(deleteDoc(doc(attackerDb, 'users', 'victim_uid', 'library', 'p1')));
+  });
+
+  it('Security #3: blocks mismatched productId != docId and invalid ID characters on /users/{uid}/library', async () => {
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+    await assertFails(
+      setDoc(doc(userDb, 'users', 'user_1', 'library', 'p1'), {
+        productId: 'different_id',
+        category: 'favorite',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(userDb, 'users', 'user_1', 'library', 'bad$id'), {
+        productId: 'bad$id',
+        category: 'favorite',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  // =========================================================================
+  // 4. Admin Privilege Escalation & Unauthorized Product Updates
+  // =========================================================================
+  it('Security #4: blocks admin privilege escalation (unverified email spoofing, ghost roles, self-adding /admins/{uid})', async () => {
+    const spoofAdminDb = testEnv
+      .authenticatedContext('spoof_admin', { email: 'dinasaad808@gmail.com', email_verified: false })
+      .firestore();
+    await assertFails(
+      setDoc(doc(spoofAdminDb, 'products', 'hacked_prod'), {
+        id: 'hacked_prod',
+        name: 'Fake',
+        brand: 'Fake',
+        category: 'Skincare',
+      })
+    );
+
+    const userDb = testEnv
+      .authenticatedContext('ghost_user', { email: 'ghost@example.com', email_verified: true })
+      .firestore();
+    await assertFails(
+      setDoc(doc(userDb, 'users', 'ghost_user'), {
+        uid: 'ghost_user',
+        displayName: 'Ghost',
+        email: 'ghost@example.com',
+        emailVerified: true,
+        isLibraryPublic: false,
+        shareWishlist: false,
+        shareShelves: false,
+        role: 'admin',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(userDb, 'admins', 'ghost_user'), {
+        uid: 'ghost_user',
+        email: 'ghost@example.com',
+        role: 'admin',
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('Security #5: blocks non-admin catalog & offer writes while allowing verified primary admin', async () => {
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+    await assertFails(
+      setDoc(doc(userDb, 'products', 'p1'), {
+        id: 'p1',
+        name: 'Poisoned',
+        brand: 'Evil',
+        category: 'Skincare',
+      })
+    );
+    await assertFails(
+      setDoc(doc(userDb, 'product_offers', 'offer_1'), {
+        id: 'offer_1',
+        productId: 'p1',
+        merchant: 'EvilStore',
+        country: 'EG',
+        currency: 'EGP',
+        price: 10,
+        inStock: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    const adminDb = testEnv
+      .authenticatedContext('admin_1', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'products', 'p_admin_ok'), {
+        id: 'p_admin_ok',
+        name: 'Verified Serum',
+        brand: 'Zawq Lab',
+        category: 'Skincare',
+      })
+    );
+    await assertFails(
+      setDoc(doc(adminDb, 'products', 'p_big'), {
+        id: 'p_big',
+        name: 'Big Product',
+        brand: 'Brand',
+        category: 'Skincare',
+        description: 'x'.repeat(2500),
+      })
+    );
+  });
+
+  // =========================================================================
+  // 5. Verified vs Unverified Users
+  // =========================================================================
+  it('Security #6: blocks unverified signed-in users from posting, liking, commenting, or publishing shared libraries', async () => {
+    const unverifiedDb = testEnv
+      .authenticatedContext('unverified_uid', { email: 'unverified@example.com', email_verified: false })
+      .firestore();
+
+    await assertFails(
+      setDoc(doc(unverifiedDb, 'feed_posts', 'post_unverified'), {
+        id: 'post_unverified',
+        authorUid: 'unverified_uid',
+        userName: 'Unverified',
+        productId: 'p1',
+        tier: 'favorite',
+        likesCount: 0,
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(unverifiedDb, 'feed_posts', 'post_abc', 'likes', 'unverified_uid'), {
+        uid: 'unverified_uid',
+        postId: 'post_abc',
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(unverifiedDb, 'feed_posts', 'post_abc', 'comments', 'c_unv'), {
+        id: 'c_unv',
+        postId: 'post_abc',
+        authorUid: 'unverified_uid',
+        userName: 'Unverified',
+        text: 'Comment before verification',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(unverifiedDb, 'shared_libraries', 'unverified_slug'), {
+        ownerUid: 'unverified_uid',
+        username: 'unverified_slug',
+        displayName: 'Unverified',
+        isPublic: true,
+        shareWishlist: false,
+        shareShelves: false,
+        ranks: {},
+        shelves: [],
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  // =========================================================================
+  // 6. Unauthorized Post Edits, Deletes, and Like / Array Manipulation
+  // =========================================================================
+  it('Security #7: blocks post impersonation, unauthorized post edits/deletes, and arbitrary likesCount or comments[] overwrites', async () => {
+    const attackerDb = testEnv
+      .authenticatedContext('attacker_uid', { email: 'attacker@example.com', email_verified: true })
+      .firestore();
+
+    await assertFails(
+      setDoc(doc(attackerDb, 'feed_posts', 'post_fake'), {
+        id: 'post_fake',
+        authorUid: 'victim_uid',
+        userName: 'Impersonator',
+        productId: 'p1',
+        tier: 'favorite',
+        likesCount: 0,
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(attackerDb, 'feed_posts', 'post_inflated'), {
+        id: 'post_inflated',
+        authorUid: 'attacker_uid',
+        userName: 'Inflator',
+        productId: 'p1',
+        tier: 'favorite',
+        likesCount: 999,
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(attackerDb, 'feed_posts', 'post_abc'), {
+        reviewTextEn: 'Tampered review text',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(attackerDb, 'feed_posts', 'post_abc'), {
+        likesCount: 500,
+        isLiked: true,
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(attackerDb, 'feed_posts', 'post_abc'), {
+        comments: [{ id: 'wiped', text: 'Overwrote all comments' }],
+      })
+    );
+
+    await assertFails(deleteDoc(doc(attackerDb, 'feed_posts', 'post_abc')));
+
+    const victimDb = testEnv
+      .authenticatedContext('victim_uid', { email: 'victim@example.com', email_verified: true })
+      .firestore();
+    await assertSucceeds(
+      updateDoc(doc(victimDb, 'feed_posts', 'post_abc'), {
+        reviewTextEn: 'Updated by real author',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(victimDb, 'feed_posts', 'post_own_new'), {
+        id: 'post_own_new',
+        authorUid: 'victim_uid',
+        userName: 'Victim',
+        productId: 'p1',
+        tier: 'recommend',
+        likesCount: 0,
+        isLiked: false,
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(deleteDoc(doc(victimDb, 'feed_posts', 'post_own_new')));
+  });
+
+  // =========================================================================
+  // 7. Per-UID Post Likes & Comment Likes Ownership
+  // =========================================================================
+  it('Security #8: enforces per-UID like ownership on posts and comments (blocks tampering with another user like)', async () => {
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(userDb, 'feed_posts', 'post_abc', 'likes', 'user_1'), {
+        uid: 'user_1',
+        postId: 'post_abc',
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(userDb, 'feed_posts', 'post_abc', 'likes', 'user_1'), {
+        postId: 'post_abc',
+      })
+    );
+    await assertSucceeds(deleteDoc(doc(userDb, 'feed_posts', 'post_abc', 'likes', 'user_1')));
+
+    await assertFails(
+      setDoc(doc(userDb, 'feed_posts', 'post_abc', 'likes', 'victim_uid'), {
+        uid: 'victim_uid',
+        postId: 'post_abc',
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(deleteDoc(doc(userDb, 'feed_posts', 'post_abc', 'likes', 'victim_uid')));
+
+    await assertSucceeds(
+      setDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'comment_victim', 'likes', 'user_1'), {
+        uid: 'user_1',
+        postId: 'post_abc',
+        commentId: 'comment_victim',
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      deleteDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'comment_victim', 'likes', 'victim_uid'))
+    );
+    await assertSucceeds(
+      deleteDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'comment_victim', 'likes', 'user_1'))
+    );
+  });
+
+  // =========================================================================
+  // 8. Comment Ownership & Isolation
+  // =========================================================================
+  it('Security #9: enforces comment ownership (blocks editing/deleting others comments and spoofed authorUid)', async () => {
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+
+    await assertFails(
+      setDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'c_spoof'), {
+        id: 'c_spoof',
+        postId: 'post_abc',
+        authorUid: 'victim_uid',
+        userName: 'Victim',
+        text: 'Impersonated comment',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'comment_victim'), {
+        text: 'Hacked comment text',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      deleteDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'comment_victim'))
+    );
+
+    await assertSucceeds(
+      setDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'c_user1'), {
+        id: 'c_user1',
+        postId: 'post_abc',
+        authorUid: 'user_1',
+        userName: 'Nourhan',
+        text: 'Love this serum!',
+        parentId: null,
+        rootParentId: null,
+        replyToUserName: null,
+        isAuthor: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'c_user1'), {
+        text: 'Love this serum even more after week 2!',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      deleteDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'c_user1'))
+    );
+  });
+
+  // =========================================================================
+  // 9. Private & Public Shared Libraries Ownership / Takeover
+  // =========================================================================
+  it('Security #10: blocks private shared_libraries reads and public shared_libraries / legacy sarah_a takeover', async () => {
+    const attackerDb = testEnv
+      .authenticatedContext('attacker_uid', { email: 'attacker@example.com', email_verified: true })
+      .firestore();
+
+    await assertFails(getDoc(doc(attackerDb, 'shared_libraries', 'private_user')));
+    await assertFails(
+      getDocs(query(collection(attackerDb, 'shared_libraries'), where('username', '==', 'private_user')))
+    );
+
+    await assertFails(
+      setDoc(
+        doc(attackerDb, 'shared_libraries', 'sarah_a'),
+        {
+          ownerUid: 'attacker_uid',
+          username: 'sarah_a',
+          displayName: 'Hijacked',
+          isPublic: true,
+          shareWishlist: false,
+          shareShelves: false,
+          ranks: {},
+          shelves: [],
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      )
+    );
+
+    await assertFails(
+      updateDoc(doc(attackerDb, 'shared_libraries', 'victim_public'), {
+        displayName: 'Defaced',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(attackerDb, 'shared_libraries', 'attacker_shelf'), {
+        ownerUid: 'attacker_uid',
+        username: 'attacker_shelf',
+        displayName: 'Attacker Own Shelf',
+        isPublic: true,
+        shareWishlist: true,
+        shareShelves: true,
+        ranks: { p1: 'favorite' },
+        shelves: [],
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  // =========================================================================
+  // 10. Phase 1.5 Edge-Case Coverage Additions
+  // =========================================================================
+  it('Edge Case #1: blocks unauthenticated writes to shared_libraries, admins, product_offers, and comment likes', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    await assertFails(
+      setDoc(doc(anonDb, 'shared_libraries', 'anon_shelf'), {
+        ownerUid: 'anon_uid',
+        username: 'anon_shelf',
+        displayName: 'Anon Shelf',
+        isPublic: true,
+        shareWishlist: false,
+        shareShelves: false,
+        ranks: {},
+        shelves: [],
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(anonDb, 'admins', 'anon_admin'), {
+        uid: 'anon_admin',
+        email: 'anon@example.com',
+        role: 'admin',
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(anonDb, 'product_offers', 'offer_anon'), {
+        id: 'offer_anon',
+        productId: 'p1',
+        merchant: 'AnonStore',
+        country: 'EG',
+        currency: 'EGP',
+        price: 100,
+        inStock: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(anonDb, 'feed_posts', 'post_abc', 'comments', 'comment_victim', 'likes', 'anon_uid'), {
+        uid: 'anon_uid',
+        postId: 'post_abc',
+        commentId: 'comment_victim',
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('Edge Case #2: allows verified primary admin bootstrap of /admins/{uid} and blocks non-admin admin-doc access', async () => {
+    const primaryAdminDb = testEnv
+      .authenticatedContext('primary_admin_uid', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(primaryAdminDb, 'admins', 'secondary_admin_uid'), {
+        uid: 'secondary_admin_uid',
+        email: 'curator@example.com',
+        role: 'admin',
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    const secondaryAdminDb = testEnv
+      .authenticatedContext('secondary_admin_uid', { email: 'curator@example.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(getDoc(doc(secondaryAdminDb, 'admins', 'secondary_admin_uid')));
+    await assertSucceeds(
+      setDoc(doc(secondaryAdminDb, 'products', 'p_by_secondary_admin'), {
+        id: 'p_by_secondary_admin',
+        name: 'Curated Sunscreen',
+        brand: 'Zawq Select',
+        category: 'Sunscreen',
+      })
+    );
+
+    const nonAdminDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+
+    await assertFails(getDoc(doc(nonAdminDb, 'admins', 'secondary_admin_uid')));
+    await assertFails(getDocs(collection(nonAdminDb, 'admins')));
+    await assertFails(
+      updateDoc(doc(nonAdminDb, 'admins', 'secondary_admin_uid'), {
+        email: 'hijacked@example.com',
+      })
+    );
+    await assertFails(deleteDoc(doc(nonAdminDb, 'admins', 'secondary_admin_uid')));
+  });
+
+  it('Edge Case #3: allows verified nested reply creation and locks reply hierarchy fields from mutation', async () => {
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'reply_user1'), {
+        id: 'reply_user1',
+        postId: 'post_abc',
+        authorUid: 'user_1',
+        userName: 'Nourhan',
+        text: 'Replying to Victim comment!',
+        parentId: 'comment_victim',
+        rootParentId: 'comment_victim',
+        replyToUserName: 'Victim',
+        isAuthor: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'reply_user1'), {
+        parentId: 'different_parent',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'reply_user1'), {
+        rootParentId: 'different_root',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'reply_user1'), {
+        replyToUserName: 'Someone Else',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'reply_user1'), {
+        authorUid: 'victim_uid',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      updateDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'reply_user1'), {
+        text: 'Edited nested reply text',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('Edge Case #4: blocks cross-user nested reply updates and deletes', async () => {
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'reply_owned'), {
+        id: 'reply_owned',
+        postId: 'post_abc',
+        authorUid: 'user_1',
+        userName: 'Nourhan',
+        text: 'Owned nested reply',
+        parentId: 'comment_victim',
+        rootParentId: 'comment_victim',
+        replyToUserName: 'Victim',
+        isAuthor: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    const attackerDb = testEnv
+      .authenticatedContext('attacker_uid', { email: 'attacker@example.com', email_verified: true })
+      .firestore();
+
+    await assertFails(
+      updateDoc(doc(attackerDb, 'feed_posts', 'post_abc', 'comments', 'reply_owned'), {
+        text: 'Hijacked nested reply',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(deleteDoc(doc(attackerDb, 'feed_posts', 'post_abc', 'comments', 'reply_owned')));
+  });
+
+  it('Edge Case #5: blocks comment-like updates (immutability) and cross-UID comment-like creation', async () => {
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'comment_victim', 'likes', 'user_1'), {
+        uid: 'user_1',
+        postId: 'post_abc',
+        commentId: 'comment_victim',
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'comment_victim', 'likes', 'user_1'), {
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(userDb, 'feed_posts', 'post_abc', 'comments', 'comment_victim', 'likes', 'attacker_uid'), {
+        uid: 'attacker_uid',
+        postId: 'post_abc',
+        commentId: 'comment_victim',
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('Edge Case #6: allows owner read of private shared_libraries and blocks unauthenticated reads', async () => {
+    const ownerDb = testEnv
+      .authenticatedContext('victim_uid', { email: 'victim@example.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(getDoc(doc(ownerDb, 'shared_libraries', 'private_user')));
+    await assertSucceeds(
+      getDocs(query(collection(ownerDb, 'shared_libraries'), where('ownerUid', '==', 'victim_uid')))
+    );
+
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    await assertFails(getDoc(doc(anonDb, 'shared_libraries', 'private_user')));
+    await assertFails(
+      getDocs(query(collection(anonDb, 'shared_libraries'), where('username', '==', 'private_user')))
+    );
+  });
+});

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
@@ -30,6 +30,26 @@ import confetti from 'canvas-confetti';
 import { Product, ProductStatus, RankTier } from '../types';
 import { fetchProductsFromFirestore, saveBatchUserLibraryToFirestore } from '../services/firebase';
 import { zawqStore } from '../services/store';
+import { useAuth } from '../contexts/AuthContext';
+import { sanitizeImageUrl, hasVerifiedRating, hasVerifiedReviewsCount } from '../services/catalogSanitizer';
+import {
+  StorageScope,
+  USER_SCOPED_KEYS,
+  readScopedJson,
+  readScopedString,
+  resolveUserScope,
+  writeScopedJson,
+  writeScopedString,
+} from '../services/userStorage';
+import {
+  deduplicateCatalogProducts,
+  deduplicateProductIdsCanonical,
+  findRankByIdOrAlias,
+  getEquivalentProductIds,
+  isProductIdInListOrAlias,
+  normalizeUserRanks,
+  resolveCanonicalProductId,
+} from '../services/productIdentity';
 
 interface RankBoardProps {
   products: Product[];
@@ -57,20 +77,66 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   theme,
 }) => {
   const isDark = theme === 'dark';
-  const [mode, setMode] = useState<'manual' | 'swipe'>('manual');
-  // Persistent state in localStorage so refreshes resume the current cycle
-  const [currentSwipeIndex, setCurrentSwipeIndex] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('zawq_rank_batch_index');
-      if (saved !== null) {
-        const val = parseInt(saved, 10);
-        if (!isNaN(val)) return val;
-      }
-    } catch (e) {
-      console.warn('Could not read batch index from localStorage:', e);
+  const { isAuthenticated, firebaseUser } = useAuth();
+  const activeScope: StorageScope = resolveUserScope(firebaseUser?.uid);
+  const activeScopeRef = useRef<StorageScope>(activeScope);
+  activeScopeRef.current = activeScope;
+
+  const readBatchIndexForScope = (scope: StorageScope): number => {
+    const saved = readScopedString(scope, USER_SCOPED_KEYS.RANK_BATCH_INDEX);
+    if (saved !== null) {
+      const val = parseInt(saved, 10);
+      if (!isNaN(val) && val >= 0) return val;
     }
     return 0;
-  });
+  };
+
+  const readSessionRanksForScope = (scope: StorageScope): Record<string, ProductStatus> => {
+    const parsed = readScopedJson<Record<string, ProductStatus> | null>(
+      scope,
+      USER_SCOPED_KEYS.RANK_SESSION_RANKS,
+      null
+    );
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? normalizeUserRanks(parsed)
+      : {};
+  };
+
+  const readBatchIdsForScope = (scope: StorageScope): string[] => {
+    const parsed = readScopedJson<string[] | null>(
+      scope,
+      USER_SCOPED_KEYS.RANK_CURRENT_BATCH_IDS,
+      null
+    );
+    return Array.isArray(parsed) ? deduplicateProductIdsCanonical(parsed) : [];
+  };
+
+  const readCycleNumberForScope = (scope: StorageScope): number => {
+    const saved = readScopedString(scope, USER_SCOPED_KEYS.RANK_CYCLE_NUMBER);
+    if (saved !== null) {
+      const val = parseInt(saved, 10);
+      if (!isNaN(val) && val >= 1) return val;
+    }
+    return 1;
+  };
+
+  const [mode, setMode] = useState<'manual' | 'swipe'>('manual');
+  const [swipeIndexState, setSwipeIndexState] = useState<{ scope: StorageScope; data: number }>(() => ({
+    scope: activeScope,
+    data: readBatchIndexForScope(activeScope),
+  }));
+  const currentSwipeIndex =
+    swipeIndexState.scope === activeScope ? swipeIndexState.data : readBatchIndexForScope(activeScope);
+
+  const setCurrentSwipeIndex = (updater: number | ((prev: number) => number)) => {
+    const targetScope = activeScopeRef.current;
+    setSwipeIndexState((prev) => {
+      const base = prev.scope === targetScope ? prev.data : readBatchIndexForScope(targetScope);
+      const next = typeof updater === 'function' ? updater(base) : updater;
+      writeScopedString(targetScope, USER_SCOPED_KEYS.RANK_BATCH_INDEX, String(next));
+      return { scope: targetScope, data: next };
+    });
+  };
 
   const [history, setHistory] = useState<{ productId: string; previousStatus: ProductStatus }[]>([]);
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
@@ -78,87 +144,73 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   const [draggedProductId, setDraggedProductId] = useState<string | null>(null);
   const [activeDropZone, setActiveDropZone] = useState<ProductStatus | null>(null);
 
-  // 15-Product Batch System with Isolated Local Session Ranks persisted to localStorage
+  // 15-Product Batch System with Isolated Local Session Ranks persisted per UID
   const BATCH_SIZE = 15;
-  const [sessionRanks, setSessionRanks] = useState<Record<string, ProductStatus>>(() => {
-    try {
-      const saved = localStorage.getItem('zawq_rank_session_ranks');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && typeof parsed === 'object') return parsed;
-      }
-    } catch (e) {
-      console.warn('Could not read session ranks from localStorage:', e);
-    }
-    return {};
-  });
+  const [sessionRanksState, setSessionRanksState] = useState<{
+    scope: StorageScope;
+    data: Record<string, ProductStatus>;
+  }>(() => ({
+    scope: activeScope,
+    data: readSessionRanksForScope(activeScope),
+  }));
+  const sessionRanks =
+    sessionRanksState.scope === activeScope
+      ? sessionRanksState.data
+      : readSessionRanksForScope(activeScope);
 
-  const [currentBatchIds, setCurrentBatchIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('zawq_rank_current_batch_ids');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {
-      console.warn('Could not read batch IDs from localStorage:', e);
-    }
-    return [];
-  });
+  const setSessionRanks = (
+    updater:
+      | Record<string, ProductStatus>
+      | ((prev: Record<string, ProductStatus>) => Record<string, ProductStatus>)
+  ) => {
+    const targetScope = activeScopeRef.current;
+    setSessionRanksState((prev) => {
+      const base = prev.scope === targetScope ? prev.data : readSessionRanksForScope(targetScope);
+      const next = typeof updater === 'function' ? updater(base) : updater;
+      writeScopedJson(targetScope, USER_SCOPED_KEYS.RANK_SESSION_RANKS, next);
+      return { scope: targetScope, data: next };
+    });
+  };
 
-  const [cycleNumber, setCycleNumber] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('zawq_rank_cycle_number');
-      if (saved !== null) {
-        const val = parseInt(saved, 10);
-        if (!isNaN(val) && val >= 1) return val;
-      }
-    } catch (e) {
-      console.warn('Could not read cycle number from localStorage:', e);
-    }
-    return 1;
-  });
+  const [batchIdsState, setBatchIdsState] = useState<{ scope: StorageScope; data: string[] }>(() => ({
+    scope: activeScope,
+    data: readBatchIdsForScope(activeScope),
+  }));
+  const currentBatchIds =
+    batchIdsState.scope === activeScope ? batchIdsState.data : readBatchIdsForScope(activeScope);
+
+  const setCurrentBatchIds = (updater: string[] | ((prev: string[]) => string[])) => {
+    const targetScope = activeScopeRef.current;
+    setBatchIdsState((prev) => {
+      const base = prev.scope === targetScope ? prev.data : readBatchIdsForScope(targetScope);
+      const next = typeof updater === 'function' ? updater(base) : updater;
+      writeScopedJson(targetScope, USER_SCOPED_KEYS.RANK_CURRENT_BATCH_IDS, next);
+      return { scope: targetScope, data: next };
+    });
+  };
+
+  const [cycleNumberState, setCycleNumberState] = useState<{ scope: StorageScope; data: number }>(() => ({
+    scope: activeScope,
+    data: readCycleNumberForScope(activeScope),
+  }));
+  const cycleNumber =
+    cycleNumberState.scope === activeScope ? cycleNumberState.data : readCycleNumberForScope(activeScope);
+
+  const setCycleNumber = (updater: number | ((prev: number) => number)) => {
+    const targetScope = activeScopeRef.current;
+    setCycleNumberState((prev) => {
+      const base = prev.scope === targetScope ? prev.data : readCycleNumberForScope(targetScope);
+      const next = typeof updater === 'function' ? updater(base) : updater;
+      writeScopedString(targetScope, USER_SCOPED_KEYS.RANK_CYCLE_NUMBER, String(next));
+      return { scope: targetScope, data: next };
+    });
+  };
 
   const [isMobileTrayCollapsed, setIsMobileTrayCollapsed] = useState(false);
   const [isBatchCompleteModalOpen, setIsBatchCompleteModalOpen] = useState(false);
   const [isFetchingMore, setIsFetchingMore] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [allProductsRankedEmptyState, setAllProductsRankedEmptyState] = useState(false);
-
-  // Persistent localStorage synchronization effects
-  useEffect(() => {
-    try {
-      if (currentBatchIds.length > 0) {
-        localStorage.setItem('zawq_rank_current_batch_ids', JSON.stringify(currentBatchIds));
-      }
-    } catch (e) {
-      console.warn('Could not save currentBatchIds to localStorage:', e);
-    }
-  }, [currentBatchIds]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('zawq_rank_cycle_number', String(cycleNumber));
-    } catch (e) {
-      console.warn('Could not save cycleNumber to localStorage:', e);
-    }
-  }, [cycleNumber]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('zawq_rank_session_ranks', JSON.stringify(sessionRanks));
-    } catch (e) {
-      console.warn('Could not save sessionRanks to localStorage:', e);
-    }
-  }, [sessionRanks]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('zawq_rank_batch_index', String(currentSwipeIndex));
-    } catch (e) {
-      console.warn('Could not save batch index to localStorage:', e);
-    }
-  }, [currentSwipeIndex]);
 
   // Reordered Save & Share Sequence States (Steps 1 -> 2 -> 3 -> 4)
   const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string | null>(null);
@@ -169,14 +221,38 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   const [isDownloading, setIsDownloading] = useState(false);
   const [pauseToast, setPauseToast] = useState(false);
 
+  // Reload and reset RankBoard state cleanly on logout / account switch
+  useEffect(() => {
+    setSwipeIndexState({ scope: activeScope, data: readBatchIndexForScope(activeScope) });
+    setSessionRanksState({ scope: activeScope, data: readSessionRanksForScope(activeScope) });
+    setBatchIdsState({ scope: activeScope, data: readBatchIdsForScope(activeScope) });
+    setCycleNumberState({ scope: activeScope, data: readCycleNumberForScope(activeScope) });
+    setHistory([]);
+    setCapturedPreviewUrl(null);
+    setIsPreviewModalOpen(false);
+    setIsSuccessModalOpen(false);
+    setIsBatchCompleteModalOpen(false);
+    setIsReRankModalOpen(false);
+    setIsDatabaseSaved(false);
+    setAllProductsRankedEmptyState(false);
+    setIsCapturing(false);
+    setIsSaving(false);
+    setIsFetchingMore(false);
+  }, [activeScope]);
+
   // 1. Data Fetching (Debug log as requested by user)
   useEffect(() => {
     console.log('RankBoard products from database/store:', products);
   }, [products]);
 
+  const dedupedProducts = React.useMemo(
+    () => deduplicateCatalogProducts(products),
+    [products]
+  );
+
   // Helper: check if product is already saved in the user's library (tried/ranked with a tier)
   const isProductInLibrary = (productId: string) => {
-    const status = userRanks[productId];
+    const status = findRankByIdOrAlias(userRanks, productId);
     // Only exclude products that have an assigned tier
     return (
       status === 'favorite' ||
@@ -188,33 +264,41 @@ export const RankBoard: React.FC<RankBoardProps> = ({
 
   // 2. Review Filtering Logic: Ensure it is not accidentally filtering out ALL products!
   // Filter products: products not in user_library and not placed in a tier in the current session
-  const unrankedEligible = products.filter(
-    (p) => !isProductInLibrary(p.id) && (!sessionRanks[p.id] || sessionRanks[p.id] === 'unranked')
-  );
+  const unrankedEligible = dedupedProducts.filter((p) => {
+    const s = findRankByIdOrAlias(sessionRanks, p.id);
+    return !isProductInLibrary(p.id) && (!s || s === 'unranked');
+  });
 
   // If user has not ranked anything yet or if user_library filtering filtered out all items,
   // ensure the Unranked area shows the first 15 products from the database:
-  const effectiveEligible = unrankedEligible.length > 0
-    ? unrankedEligible
-    : products.filter((p) => !sessionRanks[p.id] || sessionRanks[p.id] === 'unranked');
+  const effectiveEligible =
+    unrankedEligible.length > 0
+      ? unrankedEligible
+      : dedupedProducts.filter((p) => {
+          const s = findRankByIdOrAlias(sessionRanks, p.id);
+          return !s || s === 'unranked';
+        });
 
   // Initialize or re-synchronize batch with ONLY 15 products from the database
   useEffect(() => {
-    const validBatchProducts = products.filter((p) => currentBatchIds.includes(p.id));
+    const validBatchProducts = dedupedProducts.filter((p) =>
+      isProductIdInListOrAlias(currentBatchIds, p.id)
+    );
     if (currentBatchIds.length === 0 || validBatchProducts.length === 0) {
       if (effectiveEligible.length > 0) {
-        const initialBatch = effectiveEligible.slice(0, BATCH_SIZE).map((p) => p.id);
+        const initialBatch = effectiveEligible
+          .slice(0, BATCH_SIZE)
+          .map((p) => resolveCanonicalProductId(p.id));
         setCurrentBatchIds(initialBatch);
       }
     }
-  }, [products, userRanks, effectiveEligible.length]);
+  }, [dedupedProducts, userRanks, effectiveEligible.length]);
 
   // Unranked products currently in the active batch
-  let unrankedInCurrentBatch = products.filter(
-    (p) =>
-      currentBatchIds.includes(p.id) &&
-      (!sessionRanks[p.id] || sessionRanks[p.id] === 'unranked')
-  );
+  let unrankedInCurrentBatch = dedupedProducts.filter((p) => {
+    const s = findRankByIdOrAlias(sessionRanks, p.id);
+    return isProductIdInListOrAlias(currentBatchIds, p.id) && (!s || s === 'unranked');
+  });
 
   // CRITICAL FALLBACK: If user has not ranked anything yet, show the first 15 products from database!
   if (
@@ -226,16 +310,14 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   }
 
   // Products in current batch that have been ranked into a tier during this session
-  const rankedInCurrentBatch = products.filter(
-    (p) =>
-      currentBatchIds.includes(p.id) &&
-      sessionRanks[p.id] &&
-      sessionRanks[p.id] !== 'unranked'
-  );
+  const rankedInCurrentBatch = dedupedProducts.filter((p) => {
+    const s = findRankByIdOrAlias(sessionRanks, p.id);
+    return isProductIdInListOrAlias(currentBatchIds, p.id) && Boolean(s) && s !== 'unranked';
+  });
 
   // Remaining products in Queue (Do not load until current batch is finished)
   const remainingQueue = effectiveEligible.filter(
-    (p) => !currentBatchIds.includes(p.id)
+    (p) => !isProductIdInListOrAlias(currentBatchIds, p.id)
   );
 
   const batchTotal = Math.min(
@@ -264,13 +346,13 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   }, [unrankedInCurrentBatch.length, rankedCountInBatch, currentBatchIds.length]);
 
   // 4 Tiers: ALWAYS start EMPTY on mount/refresh/navigate because they depend purely on sessionRanks!
-  const favoriteProducts = products.filter((p) => sessionRanks[p.id] === 'favorite');
-  const recommendProducts = products.filter((p) => sessionRanks[p.id] === 'recommend');
-  const maybeProducts = products.filter((p) => sessionRanks[p.id] === 'maybe');
-  const skipProducts = products.filter((p) => sessionRanks[p.id] === 'skip');
+  const favoriteProducts = dedupedProducts.filter((p) => findRankByIdOrAlias(sessionRanks, p.id) === 'favorite');
+  const recommendProducts = dedupedProducts.filter((p) => findRankByIdOrAlias(sessionRanks, p.id) === 'recommend');
+  const maybeProducts = dedupedProducts.filter((p) => findRankByIdOrAlias(sessionRanks, p.id) === 'maybe');
+  const skipProducts = dedupedProducts.filter((p) => findRankByIdOrAlias(sessionRanks, p.id) === 'skip');
 
   // All tried/ranked products in user's permanent library (for ReRank modal)
-  const rankedLibraryProducts = products.filter((p) => isProductInLibrary(p.id));
+  const rankedLibraryProducts = dedupedProducts.filter((p) => isProductInLibrary(p.id));
   const totalRanked = rankedLibraryProducts.length;
 
   const swipeableProducts = unrankedInCurrentBatch;
@@ -281,10 +363,15 @@ export const RankBoard: React.FC<RankBoardProps> = ({
 
   // Local session update only: does not write to library until 'Save to Library'
   const handleUpdateRankWithSession = (productId: string, tier: ProductStatus) => {
-    setSessionRanks((prev) => ({
-      ...prev,
-      [productId]: tier,
-    }));
+    const canonicalId = resolveCanonicalProductId(productId);
+    setSessionRanks((prev) => {
+      const next = { ...prev };
+      for (const eq of getEquivalentProductIds(canonicalId)) {
+        if (eq !== canonicalId) delete next[eq];
+      }
+      next[canonicalId] = tier;
+      return next;
+    });
   };
 
   const assignProductTier = (productId: string, tier: ProductStatus) => {
@@ -402,10 +489,10 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       ctx.font = '13px sans-serif';
       ctx.fillText('Verified Beauty Taste Shelf & 4-Tier Rank Board', 450, 155);
 
-      const favs = products.filter((p) => sessionRanks[p.id] === 'favorite');
-      const recs = products.filter((p) => sessionRanks[p.id] === 'recommend');
-      const mbs = products.filter((p) => sessionRanks[p.id] === 'maybe');
-      const skps = products.filter((p) => sessionRanks[p.id] === 'skip');
+      const favs = dedupedProducts.filter((p) => findRankByIdOrAlias(sessionRanks, p.id) === 'favorite');
+      const recs = dedupedProducts.filter((p) => findRankByIdOrAlias(sessionRanks, p.id) === 'recommend');
+      const mbs = dedupedProducts.filter((p) => findRankByIdOrAlias(sessionRanks, p.id) === 'maybe');
+      const skps = dedupedProducts.filter((p) => findRankByIdOrAlias(sessionRanks, p.id) === 'skip');
 
       const tiers = [
         { name: language === 'ar' ? 'FAVORITE / مفضل' : 'FAVORITE', color: '#D4AF37', items: favs },
@@ -450,7 +537,13 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             ctx.fillText(p.name.substring(0, 24), px + 12, py + 50);
             ctx.fillStyle = '#D4AF37';
             ctx.font = '10px monospace';
-            ctx.fillText(typeof p.priceEgp === 'number' ? `${p.priceEgp} EGP` : 'Price unavailable', px + 12, py + 75);
+            ctx.fillText(
+              typeof p.priceEgp === 'number'
+                ? `${p.priceEgp} EGP${p.priceVerified ? '' : ' (est.)'}`
+                : 'Price unavailable',
+              px + 12,
+              py + 75
+            );
           });
         }
 
@@ -478,6 +571,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   // Step 4 (Clear State): Finally, clear the Tiers and Unranked area for next session
   // =========================================================================
   const handleSaveAndShare = async () => {
+    const callScope = activeScopeRef.current;
     const rankedEntries = Object.entries(sessionRanks).filter(
       ([_, status]) => status && status !== 'unranked'
     );
@@ -489,6 +583,11 @@ export const RankBoard: React.FC<RankBoardProps> = ({
           ? 'يرجى وضع منتج واحد على الأقل في إحدى الخانات أولاً قبل الحفظ والمشاركة'
           : 'Please rank at least one product into a tier before saving and sharing'
       );
+      return;
+    }
+
+    if (!isAuthenticated) {
+      onUpdateRank(rankedEntries[0][0], rankedEntries[0][1]);
       return;
     }
 
@@ -538,6 +637,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       }
 
       // 2. STEP 2 (Show Preview):
+      if (activeScopeRef.current !== callScope) return;
       // Display the captured image in a Preview Modal for the user to download/share
       setCapturedPreviewUrl(dataUrl);
       setIsPreviewModalOpen(true);
@@ -550,10 +650,13 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       setIsDatabaseSaved(false);
       try {
         await saveBatchUserLibraryToFirestore(sessionRanks as Record<string, string>);
+        if (activeScopeRef.current !== callScope) return;
         setIsDatabaseSaved(true);
       } catch (dbErr) {
         console.warn('Firestore user_library save note:', dbErr);
       }
+
+      if (activeScopeRef.current !== callScope) return;
 
       // Update parent library state & localStorage
       rankedEntries.forEach(([productId, status]) => {
@@ -567,14 +670,14 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       setHistory([]);
 
       // Advance batch from remaining queue
-      const queueProducts = products.filter(
+      const queueProducts = dedupedProducts.filter(
         (p) =>
-          !currentBatchIds.includes(p.id) &&
+          !isProductIdInListOrAlias(currentBatchIds, p.id) &&
           !isProductInLibrary(p.id) &&
-          !sessionRanks[p.id]
+          !findRankByIdOrAlias(sessionRanks, p.id)
       );
       if (queueProducts.length > 0) {
-        setCurrentBatchIds(queueProducts.slice(0, BATCH_SIZE).map((p) => p.id));
+        setCurrentBatchIds(queueProducts.slice(0, BATCH_SIZE).map((p) => resolveCanonicalProductId(p.id)));
       } else {
         setCurrentBatchIds([]);
       }
@@ -587,18 +690,26 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       });
     } catch (err) {
       console.error('Save & Share flow error:', err);
-      setIsCapturing(false);
-      setIsSaving(false);
+      if (activeScopeRef.current === callScope) {
+        setIsCapturing(false);
+        setIsSaving(false);
+      }
     }
   };
 
   // 'Save to Library': Also captures board image FIRST before resetting state
   const handleSaveToLibrary = async () => {
+    const callScope = activeScopeRef.current;
     const rankedEntries = Object.entries(sessionRanks).filter(
       ([_, status]) => status && status !== 'unranked'
     );
 
     if (rankedEntries.length === 0) {
+      return;
+    }
+
+    if (!isAuthenticated) {
+      onUpdateRank(rankedEntries[0][0], rankedEntries[0][1]);
       return;
     }
 
@@ -626,6 +737,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
         dataUrl = generateRankBoardCanvasFallback();
       }
     }
+    if (activeScopeRef.current !== callScope) return;
     if (!dataUrl) {
       dataUrl = generateRankBoardCanvasFallback();
     }
@@ -637,6 +749,8 @@ export const RankBoard: React.FC<RankBoardProps> = ({
     } catch (err) {
       console.warn('Firestore user_library save note:', err);
     }
+
+    if (activeScopeRef.current !== callScope) return;
 
     // 3. Persist to parent library state & localStorage
     rankedEntries.forEach(([productId, status]) => {
@@ -728,19 +842,26 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   // resets the 4 Tiers to empty, increments cycle count, and updates state.
   // =========================================================================
   const handleStartNextCycle = async () => {
+    const callScope = activeScopeRef.current;
+    const rankedEntries = Object.entries(sessionRanks).filter(
+      ([_, status]) => status && status !== 'unranked'
+    );
+    if (rankedEntries.length > 0 && !isAuthenticated) {
+      onUpdateRank(rankedEntries[0][0], rankedEntries[0][1]);
+      return;
+    }
+
     setIsFetchingMore(true);
     setAllProductsRankedEmptyState(false);
 
     // 1. Persist current session ranks so finished cycle is safely committed
-    const rankedEntries = Object.entries(sessionRanks).filter(
-      ([_, status]) => status && status !== 'unranked'
-    );
     if (rankedEntries.length > 0) {
       try {
         await saveBatchUserLibraryToFirestore(sessionRanks as Record<string, string>);
       } catch (e) {
         console.warn('Note on saving cycle to Firestore:', e);
       }
+      if (activeScopeRef.current !== callScope) return;
       rankedEntries.forEach(([productId, status]) => {
         onUpdateRank(productId, status);
       });
@@ -758,13 +879,18 @@ export const RankBoard: React.FC<RankBoardProps> = ({
         }
       }
 
-      const activeProductList =
-        freshProducts && freshProducts.length > 0 ? freshProducts : products;
+      if (activeScopeRef.current !== callScope) return;
+
+      const activeProductList = deduplicateCatalogProducts(
+        freshProducts && freshProducts.length > 0 ? freshProducts : products
+      );
 
       // 3. Filter: exclude products in user_library and products already ranked
-      const newlyRankedIds = new Set(Object.keys(sessionRanks));
+      const newlyRankedCanonical = new Set(
+        Object.keys(sessionRanks).map((id) => resolveCanonicalProductId(id))
+      );
       const remainingEligible = activeProductList.filter(
-        (p) => !isProductInLibrary(p.id) && !newlyRankedIds.has(p.id)
+        (p) => !isProductInLibrary(p.id) && !newlyRankedCanonical.has(resolveCanonicalProductId(p.id))
       );
 
       if (remainingEligible.length === 0) {
@@ -777,7 +903,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       }
 
       // 4. Take the next 15 products
-      const nextBatch = remainingEligible.slice(0, BATCH_SIZE).map((p) => p.id);
+      const nextBatch = remainingEligible.slice(0, BATCH_SIZE).map((p) => resolveCanonicalProductId(p.id));
       setCurrentBatchIds(nextBatch);
       setSessionRanks({});
       setHistory([]);
@@ -794,18 +920,21 @@ export const RankBoard: React.FC<RankBoardProps> = ({
       });
     } catch (err) {
       console.warn('Error fetching fresh cycle products:', err);
+      if (activeScopeRef.current !== callScope) return;
       // Fallback using in-memory queue
-      const newlyRankedIds = new Set(Object.keys(sessionRanks));
-      const queueProducts = products.filter(
+      const newlyRankedCanonical = new Set(
+        Object.keys(sessionRanks).map((id) => resolveCanonicalProductId(id))
+      );
+      const queueProducts = dedupedProducts.filter(
         (p) =>
           !isProductInLibrary(p.id) &&
-          !newlyRankedIds.has(p.id) &&
-          !currentBatchIds.includes(p.id)
+          !newlyRankedCanonical.has(resolveCanonicalProductId(p.id)) &&
+          !isProductIdInListOrAlias(currentBatchIds, p.id)
       );
       if (queueProducts.length === 0) {
         setAllProductsRankedEmptyState(true);
       } else {
-        const nextBatch = queueProducts.slice(0, BATCH_SIZE).map((p) => p.id);
+        const nextBatch = queueProducts.slice(0, BATCH_SIZE).map((p) => resolveCanonicalProductId(p.id));
         setCurrentBatchIds(nextBatch);
         setSessionRanks({});
         setHistory([]);
@@ -815,7 +944,9 @@ export const RankBoard: React.FC<RankBoardProps> = ({
         setCurrentSwipeIndex(0);
       }
     } finally {
-      setIsFetchingMore(false);
+      if (activeScopeRef.current === callScope) {
+        setIsFetchingMore(false);
+      }
     }
   };
 
@@ -824,11 +955,20 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   const handleRankMoreProducts = handleStartNextCycle;
 
   const handleReRankFromLibrary = (productId: string) => {
-    onUpdateRank(productId, 'unranked');
-    setCurrentBatchIds((prev) => (prev.includes(productId) ? prev : [productId, ...prev]));
+    const canonicalId = resolveCanonicalProductId(productId);
+    if (!isAuthenticated) {
+      onUpdateRank(canonicalId, 'unranked');
+      return;
+    }
+    onUpdateRank(canonicalId, 'unranked');
+    setCurrentBatchIds((prev) =>
+      isProductIdInListOrAlias(prev, canonicalId) ? prev : [canonicalId, ...prev]
+    );
     setSessionRanks((prev) => {
       const next = { ...prev };
-      delete next[productId];
+      for (const eq of getEquivalentProductIds(canonicalId)) {
+        delete next[eq];
+      }
       return next;
     });
     setIsReRankModalOpen(false);
@@ -1058,12 +1198,18 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         title="Drag to another tier or back to unranked"
                       >
                         <GripVertical className="w-3 h-3 text-slate-500 group-hover:text-[#D4AF37] shrink-0" />
-                        <img
-                          src={p.imageUrl}
-                          alt={p.name}
-                          className="w-7 h-7 rounded-lg object-cover"
-                          referrerPolicy="no-referrer"
-                        />
+                        {sanitizeImageUrl(p.imageUrl) ? (
+                          <img
+                            src={sanitizeImageUrl(p.imageUrl)}
+                            alt={p.name}
+                            className="w-7 h-7 rounded-lg object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="w-7 h-7 rounded-lg bg-slate-800/40 flex items-center justify-center shrink-0">
+                            <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]/60" />
+                          </div>
+                        )}
                         <div className="text-left">
                           <p className="text-[11px] font-bold line-clamp-1 max-w-[110px]">{p.name}</p>
                           <p className="text-[9px] text-slate-400">{p.brand}</p>
@@ -1155,12 +1301,18 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         title="Drag to another tier or back to unranked"
                       >
                         <GripVertical className="w-3 h-3 text-slate-500 group-hover:text-sky-400 shrink-0" />
-                        <img
-                          src={p.imageUrl}
-                          alt={p.name}
-                          className="w-7 h-7 rounded-lg object-cover"
-                          referrerPolicy="no-referrer"
-                        />
+                        {sanitizeImageUrl(p.imageUrl) ? (
+                          <img
+                            src={sanitizeImageUrl(p.imageUrl)}
+                            alt={p.name}
+                            className="w-7 h-7 rounded-lg object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="w-7 h-7 rounded-lg bg-slate-800/40 flex items-center justify-center shrink-0">
+                            <Sparkles className="w-3.5 h-3.5 text-sky-400/60" />
+                          </div>
+                        )}
                         <div className="text-left">
                           <p className="text-[11px] font-bold line-clamp-1 max-w-[110px]">{p.name}</p>
                           <p className="text-[9px] text-slate-400">{p.brand}</p>
@@ -1252,12 +1404,18 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         title="Drag to another tier or back to unranked"
                       >
                         <GripVertical className="w-3 h-3 text-slate-500 group-hover:text-slate-300 shrink-0" />
-                        <img
-                          src={p.imageUrl}
-                          alt={p.name}
-                          className="w-7 h-7 rounded-lg object-cover"
-                          referrerPolicy="no-referrer"
-                        />
+                        {sanitizeImageUrl(p.imageUrl) ? (
+                          <img
+                            src={sanitizeImageUrl(p.imageUrl)}
+                            alt={p.name}
+                            className="w-7 h-7 rounded-lg object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="w-7 h-7 rounded-lg bg-slate-800/40 flex items-center justify-center shrink-0">
+                            <Sparkles className="w-3.5 h-3.5 text-slate-400/60" />
+                          </div>
+                        )}
                         <div className="text-left">
                           <p className="text-[11px] font-bold line-clamp-1 max-w-[110px]">{p.name}</p>
                           <p className="text-[9px] text-slate-400">{p.brand}</p>
@@ -1349,12 +1507,18 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                         title="Drag to another tier or back to unranked"
                       >
                         <GripVertical className="w-3 h-3 text-slate-500 group-hover:text-rose-400 shrink-0" />
-                        <img
-                          src={p.imageUrl}
-                          alt={p.name}
-                          className="w-7 h-7 rounded-lg object-cover"
-                          referrerPolicy="no-referrer"
-                        />
+                        {sanitizeImageUrl(p.imageUrl) ? (
+                          <img
+                            src={sanitizeImageUrl(p.imageUrl)}
+                            alt={p.name}
+                            className="w-7 h-7 rounded-lg object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="w-7 h-7 rounded-lg bg-slate-800/40 flex items-center justify-center shrink-0">
+                            <Sparkles className="w-3.5 h-3.5 text-rose-400/60" />
+                          </div>
+                        )}
                         <div className="text-left">
                           <p className="text-[11px] font-bold line-clamp-1 max-w-[110px]">{p.name}</p>
                           <p className="text-[9px] text-slate-400">{p.brand}</p>
@@ -1463,16 +1627,25 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <GripVertical className="w-3.5 h-3.5 text-slate-500 group-hover:text-[#D4AF37] shrink-0" />
-                          <img
-                            src={p.imageUrl}
-                            alt={p.name}
-                            className="w-10 h-10 rounded-lg object-cover shrink-0"
-                            referrerPolicy="no-referrer"
-                          />
+                          {sanitizeImageUrl(p.imageUrl) ? (
+                            <img
+                              src={sanitizeImageUrl(p.imageUrl)}
+                              alt={p.name}
+                              className="w-10 h-10 rounded-lg object-cover shrink-0"
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-lg bg-slate-800/40 flex items-center justify-center shrink-0">
+                              <Sparkles className="w-4 h-4 text-[#D4AF37]/60" />
+                            </div>
+                          )}
                           <div className="min-w-0">
                             <p className="text-xs font-bold truncate line-clamp-1">{p.name}</p>
                             <p className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                              {p.brand} · {typeof p.priceEgp === 'number' ? `${p.priceEgp} EGP` : (p.size || (language === 'ar' ? 'السعر غير متوفر' : 'Price unavailable'))}
+                              {p.brand} ·{' '}
+                              {typeof p.priceEgp === 'number'
+                                ? `${p.priceEgp} EGP${p.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
+                                : p.size || (language === 'ar' ? 'السعر غير متوفر' : 'Price unavailable')}
                             </p>
                           </div>
                         </div>
@@ -1657,17 +1830,27 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                           onClick={() => onOpenProductDetail(p)}
                           className="flex items-center gap-2 mb-1.5 cursor-pointer"
                         >
-                          <img
-                            src={p.imageUrl}
-                            alt={p.name}
-                            className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-700"
-                            referrerPolicy="no-referrer"
-                          />
+                          {sanitizeImageUrl(p.imageUrl) ? (
+                            <img
+                              src={sanitizeImageUrl(p.imageUrl)}
+                              alt={p.name}
+                              className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-700"
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-xl bg-slate-800/60 border border-slate-700 flex items-center justify-center shrink-0">
+                              <Sparkles className="w-4 h-4 text-[#D4AF37]/60" />
+                            </div>
+                          )}
                           <div className="min-w-0 flex-1">
                             <p className="text-[10px] font-bold text-white truncate">{p.brand}</p>
                             <p className="text-[9px] text-slate-300 truncate">{p.name}</p>
                             <p className="text-[9px] text-[#D4AF37] font-mono font-bold">
-                              {typeof p.priceEgp === 'number' ? `${p.priceEgp} EGP` : (language === 'ar' ? 'السعر غير متوفر' : 'Unavailable')}
+                              {typeof p.priceEgp === 'number'
+                                ? `${p.priceEgp} EGP${p.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
+                                : language === 'ar'
+                                ? 'السعر غير متوفر'
+                                : 'Unavailable'}
                             </p>
                           </div>
                         </div>
@@ -1970,20 +2153,31 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                     >
                       {/* Cinematic Product Photo Area */}
                       <div className="relative w-full h-[195px] sm:h-[210px] bg-gradient-to-b from-[#0e172e] via-[#091024] to-[#050917] rounded-xl overflow-hidden flex items-center justify-center p-2 mb-2">
-                        <img
-                          src={currentProduct.imageUrl}
-                          alt={currentProduct.name}
-                          className="w-full h-full object-contain filter brightness-95 group-hover:scale-105 transition-transform duration-500"
-                          referrerPolicy="no-referrer"
-                        />
-                        {/* Rating Badge on top right */}
-                        <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-slate-950/85 border border-[#D4AF37]/50 text-[#D4AF37] text-[11px] font-bold flex items-center gap-1 shadow-md">
-                          <span>★</span>
-                          <span className="font-mono tabular-nums">
-                            {typeof currentProduct.rating === 'number' ? currentProduct.rating.toFixed(1) : '—'}
-                          </span>
-                          <span className="text-[9px] text-slate-400">({currentProduct.reviewsCount ?? 0})</span>
-                        </div>
+                        {sanitizeImageUrl(currentProduct.imageUrl) ? (
+                          <img
+                            src={sanitizeImageUrl(currentProduct.imageUrl)}
+                            alt={currentProduct.name}
+                            className="w-full h-full object-contain filter brightness-95 group-hover:scale-105 transition-transform duration-500"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center text-slate-400">
+                            <Sparkles className="w-8 h-8 text-[#D4AF37]/60 mb-1" />
+                            <span className="text-[10px] uppercase tracking-wider font-bold">{currentProduct.brand}</span>
+                          </div>
+                        )}
+                        {/* Rating Badge on top right — only displayed when rating exists */}
+                        {hasVerifiedRating(currentProduct) && typeof currentProduct.rating === 'number' && (
+                          <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-slate-950/85 border border-[#D4AF37]/50 text-[#D4AF37] text-[11px] font-bold flex items-center gap-1 shadow-md">
+                            <span>★</span>
+                            <span className="font-mono tabular-nums">
+                              {currentProduct.rating.toFixed(1)}
+                            </span>
+                            {hasVerifiedReviewsCount(currentProduct) && typeof currentProduct.reviewsCount === 'number' && (
+                              <span className="text-[9px] text-slate-400">({currentProduct.reviewsCount})</span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       {/* Lower Info Text Area */}
@@ -1995,7 +2189,12 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                           {language === 'ar' && currentProduct.nameAr ? currentProduct.nameAr : currentProduct.name}
                         </p>
                         <p className="text-[10px] text-slate-400 truncate max-w-full">
-                          {currentProduct.category} · {typeof currentProduct.priceEgp === 'number' ? `${currentProduct.priceEgp} EGP` : (language === 'ar' ? 'السعر غير متوفر' : 'Price unavailable')}
+                          {currentProduct.category} ·{' '}
+                          {typeof currentProduct.priceEgp === 'number'
+                            ? `${currentProduct.priceEgp} EGP${currentProduct.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
+                            : language === 'ar'
+                            ? 'السعر غير متوفر'
+                            : 'Price unavailable'}
                         </p>
                       </div>
                     </div>
@@ -2323,7 +2522,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
 
             <div className="flex-1 overflow-y-auto space-y-2 pr-1">
               {rankedLibraryProducts.map((p) => {
-                const currentStatus = userRanks[p.id];
+                const currentStatus = findRankByIdOrAlias(userRanks, p.id);
                 return (
                   <div
                     key={p.id}
@@ -2335,12 +2534,18 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <img
-                        src={p.imageUrl}
-                        alt={p.name}
-                        className="w-9 h-9 rounded-xl object-cover shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
+                      {sanitizeImageUrl(p.imageUrl) ? (
+                        <img
+                          src={sanitizeImageUrl(p.imageUrl)}
+                          alt={p.name}
+                          className="w-9 h-9 rounded-xl object-cover shrink-0"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-xl bg-slate-800/40 flex items-center justify-center shrink-0">
+                          <Sparkles className="w-4 h-4 text-[#D4AF37]/60" />
+                        </div>
+                      )}
                       <div className="min-w-0">
                         <h4 className="text-xs font-bold truncate group-hover:text-[#D4AF37] transition-colors">
                           {p.name}

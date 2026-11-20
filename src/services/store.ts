@@ -1,5 +1,19 @@
 import { Product } from '../types';
 import { INITIAL_PRODUCTS } from '../data/products';
+import { sanitizeAppProduct, sanitizeImageUrl, sanitizeMerchantUrl } from './catalogSanitizer';
+import {
+  StorageScope,
+  USER_SCOPED_KEYS,
+  getActiveStorageScope,
+  readScopedJson,
+  writeScopedJson,
+} from './userStorage';
+import {
+  areEquivalentProductIds,
+  isProductIdInListOrAlias,
+  normalizeCustomShelves,
+  resolveCanonicalProductId,
+} from './productIdentity';
 
 export interface AdminOrder {
   id: string;
@@ -38,7 +52,6 @@ export interface CustomShelf {
 const STORAGE_PRODUCTS_KEY = 'zawq_catalog_products';
 const STORAGE_ORDERS_KEY = 'zawq_admin_orders';
 const STORAGE_REVIEWS_KEY = 'zawq_admin_reviews';
-const STORAGE_SHELVES_KEY = 'zawq_custom_shelves';
 
 const INITIAL_ORDERS: AdminOrder[] = [
   {
@@ -206,17 +219,33 @@ class ZawqStore {
   private orders: AdminOrder[] = [];
   private reviews: AdminReview[] = [];
   private shelves: CustomShelf[] = [];
+  private scope: StorageScope = getActiveStorageScope();
   private listeners: Set<() => void> = new Set();
 
   constructor() {
     this.loadState();
   }
 
+  private loadShelvesForScope(scope: StorageScope): CustomShelf[] {
+    const stored = readScopedJson<CustomShelf[] | null>(
+      scope,
+      USER_SCOPED_KEYS.CUSTOM_SHELVES,
+      null
+    );
+    if (Array.isArray(stored)) {
+      return normalizeCustomShelves(stored);
+    }
+    return scope === 'guest' ? normalizeCustomShelves(INITIAL_SHELVES) : [];
+  }
+
   private loadState() {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         const storedProds = localStorage.getItem(STORAGE_PRODUCTS_KEY);
-        this.products = storedProds ? JSON.parse(storedProds) : INITIAL_PRODUCTS;
+        const rawProducts: Product[] = storedProds ? JSON.parse(storedProds) : INITIAL_PRODUCTS;
+        this.products = Array.isArray(rawProducts)
+          ? rawProducts.map((p) => sanitizeAppProduct(p))
+          : INITIAL_PRODUCTS.map((p) => sanitizeAppProduct(p));
 
         const storedOrders = localStorage.getItem(STORAGE_ORDERS_KEY);
         this.orders = storedOrders ? JSON.parse(storedOrders) : INITIAL_ORDERS;
@@ -224,33 +253,52 @@ class ZawqStore {
         const storedReviews = localStorage.getItem(STORAGE_REVIEWS_KEY);
         this.reviews = storedReviews ? JSON.parse(storedReviews) : INITIAL_REVIEWS;
 
-        const storedShelves = localStorage.getItem(STORAGE_SHELVES_KEY);
-        this.shelves = storedShelves ? JSON.parse(storedShelves) : INITIAL_SHELVES;
+        this.shelves = this.loadShelvesForScope(this.scope);
       } else {
-        this.products = INITIAL_PRODUCTS;
+        this.products = INITIAL_PRODUCTS.map((p) => sanitizeAppProduct(p));
         this.orders = INITIAL_ORDERS;
         this.reviews = INITIAL_REVIEWS;
-        this.shelves = INITIAL_SHELVES;
+        this.shelves = this.loadShelvesForScope(this.scope);
       }
     } catch {
-      this.products = INITIAL_PRODUCTS;
+      this.products = INITIAL_PRODUCTS.map((p) => sanitizeAppProduct(p));
       this.orders = INITIAL_ORDERS;
       this.reviews = INITIAL_REVIEWS;
-      this.shelves = INITIAL_SHELVES;
+      this.shelves = this.scope === 'guest' ? INITIAL_SHELVES : [];
     }
   }
 
-  private saveState() {
+  public getScope(): StorageScope {
+    return this.scope;
+  }
+
+  public setScope(nextScope: StorageScope) {
+    if (this.scope === nextScope) return;
+    this.scope = nextScope;
+    this.shelves = this.loadShelvesForScope(nextScope);
+    this.notify();
+  }
+
+  public reloadShelvesFromScope() {
+    this.shelves = this.loadShelvesForScope(this.scope);
+    this.notify();
+  }
+
+  private saveCatalogState() {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         localStorage.setItem(STORAGE_PRODUCTS_KEY, JSON.stringify(this.products));
         localStorage.setItem(STORAGE_ORDERS_KEY, JSON.stringify(this.orders));
         localStorage.setItem(STORAGE_REVIEWS_KEY, JSON.stringify(this.reviews));
-        localStorage.setItem(STORAGE_SHELVES_KEY, JSON.stringify(this.shelves));
       }
     } catch (e) {
-      console.warn('Failed to persist to localStorage', e);
+      console.warn('Failed to persist catalog to localStorage', e);
     }
+    this.notify();
+  }
+
+  private saveShelvesState() {
+    writeScopedJson(this.scope, USER_SCOPED_KEYS.CUSTOM_SHELVES, this.shelves);
     this.notify();
   }
 
@@ -273,23 +321,25 @@ class ZawqStore {
   public syncProducts(newProducts: Product[]) {
     const existingIds = new Set(this.products.map((p) => p.id));
     const merged = [...this.products];
-    newProducts.forEach((p) => {
+    newProducts.forEach((rawProduct) => {
+      const p = sanitizeAppProduct(rawProduct);
       if (!existingIds.has(p.id)) {
         merged.push(p);
         existingIds.add(p.id);
       } else {
         const idx = merged.findIndex((m) => m.id === p.id);
         if (idx !== -1) {
-          merged[idx] = { ...merged[idx], ...p };
+          merged[idx] = sanitizeAppProduct({ ...merged[idx], ...p });
         }
       }
     });
     this.products = merged;
-    this.saveState();
+    this.saveCatalogState();
   }
 
   public addProduct(product: Partial<Product>): Product {
-    const newProd: Product = {
+    const cleanImage = sanitizeImageUrl(product.imageUrl);
+    const newProd: Product = sanitizeAppProduct({
       id: product.id || `prod-${Date.now()}`,
       name: product.name || 'New Product',
       nameAr: product.nameAr || product.name || 'منتج جديد',
@@ -297,21 +347,21 @@ class ZawqStore {
       category: product.category || 'Skincare',
       skinTypes: product.skinTypes || ['All'],
       size: product.size || '',
-      sampleSize: product.sampleSize ?? null,
+      sampleSize: typeof product.sampleSize === 'string' && product.sampleSize.trim() ? product.sampleSize.trim() : null,
       priceEgp: typeof product.priceEgp === 'number' && product.priceEgp > 0 ? product.priceEgp : null,
       samplePriceEgp: typeof product.samplePriceEgp === 'number' && product.samplePriceEgp > 0 ? product.samplePriceEgp : null,
-      rating: typeof product.rating === 'number' && product.rating > 0 ? product.rating : null,
-      reviewsCount: typeof product.reviewsCount === 'number' && product.reviewsCount >= 0 ? product.reviewsCount : null,
-      imageUrl: product.imageUrl || '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
+      rating: typeof product.rating === 'number' && product.rating > 0 && product.rating <= 5 ? product.rating : null,
+      reviewsCount: typeof product.reviewsCount === 'number' && product.reviewsCount > 0 ? product.reviewsCount : null,
+      imageUrl: cleanImage,
       isVegan: product.isVegan ?? false,
       isCrueltyFree: product.isCrueltyFree ?? false,
       inStock: typeof product.inStock === 'boolean' ? product.inStock : null,
       availabilityStatus: product.availabilityStatus ?? (typeof product.inStock === 'boolean' ? (product.inStock ? 'in_stock' : 'out_of_stock') : 'unavailable'),
-      storesCount: typeof product.storesCount === 'number' && product.storesCount >= 0 ? product.storesCount : null,
+      storesCount: typeof product.storesCount === 'number' && product.storesCount > 0 ? product.storesCount : null,
       description: product.description || '',
       benefits: product.benefits || [],
       ingredients: product.ingredients || [],
-      amazonUrl: product.amazonUrl,
+      amazonUrl: sanitizeMerchantUrl(product.amazonUrl),
       barcode: product.barcode,
       texture: product.texture,
       fragranceProfile: product.fragranceProfile,
@@ -320,20 +370,20 @@ class ZawqStore {
       sourceSeller: product.sourceSeller,
       claims: product.claims,
       limitations: product.limitations,
-    };
+    });
     this.products = [newProd, ...this.products];
-    this.saveState();
+    this.saveCatalogState();
     return newProd;
   }
 
   public deleteProduct(id: string) {
     this.products = this.products.filter((p) => p.id !== id);
-    this.saveState();
+    this.saveCatalogState();
   }
 
   public updateProduct(id: string, updates: Partial<Product>) {
-    this.products = this.products.map((p) => (p.id === id ? { ...p, ...updates } : p));
-    this.saveState();
+    this.products = this.products.map((p) => (p.id === id ? sanitizeAppProduct({ ...p, ...updates }) : p));
+    this.saveCatalogState();
   }
 
   // --- Orders ---
@@ -347,13 +397,13 @@ class ZawqStore {
       id: `ord-${Date.now()}`,
     };
     this.orders = [newOrder, ...this.orders];
-    this.saveState();
+    this.saveCatalogState();
     return newOrder;
   }
 
   public updateOrderStatus(id: string, status: AdminOrder['status']) {
     this.orders = this.orders.map((o) => (o.id === id ? { ...o, status } : o));
-    this.saveState();
+    this.saveCatalogState();
   }
 
   // --- Reviews ---
@@ -363,12 +413,12 @@ class ZawqStore {
 
   public approveReview(id: string) {
     this.reviews = this.reviews.map((r) => (r.id === id ? { ...r, status: 'Approved' } : r));
-    this.saveState();
+    this.saveCatalogState();
   }
 
   public deleteReview(id: string) {
     this.reviews = this.reviews.filter((r) => r.id !== id);
-    this.saveState();
+    this.saveCatalogState();
   }
 
   // --- Custom Shelves (Information Architecture & Custom Organization) ---
@@ -386,29 +436,33 @@ class ZawqStore {
       createdAt: 'Just now',
     };
     this.shelves = [newShelf, ...this.shelves];
-    this.saveState();
+    this.saveShelvesState();
     return newShelf;
   }
 
   public addProductToShelf(shelfId: string, productId: string) {
+    const canonicalId = resolveCanonicalProductId(productId);
     this.shelves = this.shelves.map((s) => {
       if (s.id === shelfId) {
-        if (s.productIds.includes(productId)) return s;
-        return { ...s, productIds: [...s.productIds, productId] };
+        if (isProductIdInListOrAlias(s.productIds, canonicalId)) return s;
+        return { ...s, productIds: [...s.productIds, canonicalId] };
       }
       return s;
     });
-    this.saveState();
+    this.saveShelvesState();
   }
 
   public removeProductFromShelf(shelfId: string, productId: string) {
     this.shelves = this.shelves.map((s) => {
       if (s.id === shelfId) {
-        return { ...s, productIds: s.productIds.filter((id) => id !== productId) };
+        return {
+          ...s,
+          productIds: s.productIds.filter((id) => !areEquivalentProductIds(id, productId)),
+        };
       }
       return s;
     });
-    this.saveState();
+    this.saveShelvesState();
   }
 
   public updateShelf(shelfId: string, updates: Partial<Pick<CustomShelf, 'name' | 'description' | 'coverImage'>>) {
@@ -418,12 +472,12 @@ class ZawqStore {
       }
       return s;
     });
-    this.saveState();
+    this.saveShelvesState();
   }
 
   public deleteShelf(shelfId: string) {
     this.shelves = this.shelves.filter((s) => s.id !== shelfId);
-    this.saveState();
+    this.saveShelvesState();
   }
 }
 

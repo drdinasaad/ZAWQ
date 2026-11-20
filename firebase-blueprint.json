@@ -1,121 +1,371 @@
 {
   "entities": {
-    "Product": {
-      "title": "Product",
-      "description": "Beauty, skincare, and fragrance product record with tester sample sizes",
+    "User": {
+      "title": "User",
+      "description": "Private authenticated user profile document stored under users/{uid}",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "nameAr": { "type": "string" },
-        "brand": { "type": "string" },
-        "category": { "type": "string" },
-        "size": { "type": "string" },
-        "sampleSize": { "type": "string" },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "emailVerified": {
+          "type": "boolean"
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]*$"
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "isLibraryPublic": {
+          "type": "boolean"
+        },
+        "shareWishlist": {
+          "type": "boolean"
+        },
+        "shareShelves": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "emailVerified",
+        "isLibraryPublic",
+        "shareWishlist",
+        "shareShelves",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserLibraryItem": {
+      "title": "UserLibraryItem",
+      "description": "Personal user library item storing ranked product tier or wishlist status under users/{uid}/library/{productId}",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["favorite", "recommend", "maybe", "skip", "wishlist", "unranked"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["productId", "category", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted administrator lookup document under admins/{uid}",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Beauty, skincare, and fragrance product catalog document",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "nameAr": { "type": "string", "maxLength": 200 },
+        "brand": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "skinTypes": { "type": "array" },
+        "size": { "type": "string", "maxLength": 64 },
+        "sampleSize": { "type": "string", "maxLength": 64 },
         "priceEgp": { "type": "number" },
         "samplePriceEgp": { "type": "number" },
         "rating": { "type": "number" },
         "reviewsCount": { "type": "number" },
-        "imageUrl": { "type": "string" },
+        "imageUrl": { "type": "string", "maxLength": 600 },
+        "galleryUrls": { "type": "array" },
         "isVegan": { "type": "boolean" },
         "isCrueltyFree": { "type": "boolean" },
         "inStock": { "type": "boolean" },
         "storesCount": { "type": "number" },
-        "description": { "type": "string" },
-        "brand_name": { "type": "string" },
-        "product_name": { "type": "string" },
+        "description": { "type": "string", "maxLength": 2000 },
+        "descriptionAr": { "type": "string", "maxLength": 2000 },
+        "benefits": { "type": "array" },
+        "ingredients": { "type": "array" },
+        "amazonUrl": { "type": "string", "maxLength": 600 },
+        "sourceType": { "type": "string", "maxLength": 64 },
+        "brand_name": { "type": "string", "maxLength": 120 },
+        "product_name": { "type": "string", "maxLength": 200 },
         "full_price_egp": { "type": "number" },
         "sample_price_egp": { "type": "number" },
-        "image_url": { "type": "string" },
-        "barcode": { "type": "string" },
-        "texture": { "type": "string" },
-        "fragranceProfile": { "type": "string" },
-        "priceSource": { "type": "string" },
-        "lastUpdatedAt": { "type": "string" },
-        "availabilityStatus": { "type": "string" },
-        "sourceSeller": { "type": "string" },
+        "image_url": { "type": "string", "maxLength": 600 },
+        "is_vegan": { "type": "boolean" },
+        "is_cruelty_free": { "type": "boolean" },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "texture": { "type": "string", "maxLength": 120 },
+        "fragranceProfile": { "type": "string", "maxLength": 200 },
+        "priceSource": { "type": "string", "maxLength": 120 },
+        "lastUpdatedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "availabilityStatus": { "type": "string", "enum": ["in_stock", "out_of_stock", "unavailable"] },
+        "sourceSeller": { "type": "string", "maxLength": 120 },
         "claims": { "type": "array" },
         "limitations": { "type": "array" }
       },
       "required": ["id", "name", "brand", "category"]
     },
-    "FeedPost": {
-      "title": "FeedPost",
-      "description": "Community social review and skin transformation experience card",
+    "ProductOffer": {
+      "title": "ProductOffer",
+      "description": "Merchant price and affiliate offer record linked to a catalog product",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "userName": { "type": "string" },
-        "userAvatar": { "type": "string" },
-        "userCity": { "type": "string" },
-        "userTag": { "type": "string" },
-        "isVerified": { "type": "boolean" },
-        "timestamp": { "type": "string" },
-        "productId": { "type": "string" },
-        "productName": { "type": "string" },
-        "productBrand": { "type": "string" },
-        "productImage": { "type": "string" },
-        "beforeImage": { "type": "string" },
-        "afterImage": { "type": "string" },
-        "benefitTag": { "type": "string" },
-        "rating": { "type": "number" },
-        "samplePriceEgp": { "type": "number" },
-        "tier": { "type": "string" },
-        "reviewTextEn": { "type": "string" },
-        "reviewTextAr": { "type": "string" },
-        "likesCount": { "type": "number" },
-        "comments": { "type": "array" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "merchant": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 8 },
+        "price": { "type": "number" },
+        "affiliateUrl": { "type": "string", "maxLength": 600 },
+        "inStock": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "userName", "productId", "likesCount"]
-    },
-    "UserLibraryItem": {
-      "title": "UserLibraryItem",
-      "description": "User library item storing product rank and status",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "productId": { "type": "string" },
-        "status": { "type": "string" },
-        "tier": { "type": "string" },
-        "updatedAt": { "type": "string" }
-      },
-      "required": ["id", "productId", "status"]
+      "required": ["id", "productId", "merchant", "country", "currency", "price", "inStock", "updatedAt"]
     },
     "SharedLibrary": {
       "title": "SharedLibrary",
-      "description": "Publicly shared beauty library profile with custom slug and shared tiers",
+      "description": "Publicly shareable beauty taste library keyed by custom handle slug",
       "type": "object",
       "properties": {
-        "username": { "type": "string" },
-        "displayName": { "type": "string" },
-        "bio": { "type": "string" },
-        "avatarUrl": { "type": "string" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "bio": { "type": "string", "maxLength": 280 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
         "isPublic": { "type": "boolean" },
         "shareWishlist": { "type": "boolean" },
         "shareShelves": { "type": "boolean" },
         "ranks": { "type": "object" },
         "shelves": { "type": "array" },
-        "updatedAt": { "type": "string" }
+        "ecoPoints": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["username", "displayName", "isPublic"]
+      "required": [
+        "ownerUid",
+        "username",
+        "displayName",
+        "isPublic",
+        "shareWishlist",
+        "shareShelves",
+        "ranks",
+        "shelves",
+        "updatedAt"
+      ]
+    },
+    "FeedPost": {
+      "title": "FeedPost",
+      "description": "Community social review and transformation post",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userAvatar": { "type": "string", "maxLength": 500 },
+        "userCity": { "type": "string", "maxLength": 80 },
+        "userTag": { "type": "string", "maxLength": 80 },
+        "isVerified": { "type": "boolean" },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 200 },
+        "productBrand": { "type": "string", "maxLength": 120 },
+        "productImage": { "type": "string", "maxLength": 600 },
+        "beforeImage": { "type": "string", "maxLength": 600 },
+        "afterImage": { "type": "string", "maxLength": 600 },
+        "benefitTag": { "type": "string", "maxLength": 120 },
+        "rating": { "type": "number" },
+        "samplePriceEgp": { "type": "number" },
+        "tier": { "type": "string", "enum": ["favorite", "recommend", "maybe", "skip"] },
+        "reviewTextEn": { "type": "string", "maxLength": 2000 },
+        "reviewTextAr": { "type": "string", "maxLength": 2000 },
+        "likesCount": { "type": "number" },
+        "isLiked": { "type": "boolean" },
+        "isFollowed": { "type": "boolean" },
+        "showTranslation": { "type": "boolean" },
+        "usageDuration": { "type": "string", "maxLength": 32 },
+        "reviewerSkinType": { "type": "string", "maxLength": 32 },
+        "reviewerTasteTags": { "type": "array" },
+        "acquisitionType": { "type": "string", "maxLength": 32 },
+        "isSponsored": { "type": "boolean" },
+        "likedAspects": { "type": "string", "maxLength": 500 },
+        "dislikedAspects": { "type": "string", "maxLength": 500 },
+        "comments": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorUid", "userName", "productId", "tier", "likesCount", "comments", "createdAt", "updatedAt"]
+    },
+    "FeedComment": {
+      "title": "FeedComment",
+      "description": "Comment or reply document stored in feed_posts/{postId}/comments/{commentId}",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userAvatar": { "type": "string", "maxLength": 500 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "rootParentId": { "type": "string", "maxLength": 128 },
+        "replyToUserName": { "type": "string", "maxLength": 80 },
+        "isAuthor": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "authorUid", "userName", "text", "createdAt", "updatedAt"]
+    },
+    "FeedLike": {
+      "title": "FeedLike",
+      "description": "Per-UID post like record stored at feed_posts/{postId}/likes/{uid}",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "postId", "createdAt"]
+    },
+    "FeedCommentLike": {
+      "title": "FeedCommentLike",
+      "description": "Per-UID comment like record stored at feed_posts/{postId}/comments/{commentId}/likes/{uid}",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "commentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "postId", "commentId", "createdAt"]
+    },
+    "LegacyUserLibraryItem": {
+      "title": "LegacyUserLibraryItem",
+      "description": "Legacy pre-auth library documents frozen read/write for admin inspection only",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["productId"]
+    },
+    "ConnectionTest": {
+      "title": "ConnectionTest",
+      "description": "Read-only health probe document at test/connection",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "maxLength": 32 }
+      }
     }
   },
   "firestore": {
+    "/users/{uid}": {
+      "schema": "User",
+      "description": "Private user account profile owned by uid (PII isolated to owner and verified admins)"
+    },
+    "/users/{uid}/library/{productId}": {
+      "schema": "UserLibraryItem",
+      "description": "User personal product rankings and wishlist items scoped to authenticated uid"
+    },
+    "/admins/{uid}": {
+      "schema": "AdminUser",
+      "description": "Trusted administrator directory for role verification"
+    },
     "/products/{productId}": {
       "schema": "Product",
-      "description": "Public catalog of beauty and skincare products and tester sizes"
+      "description": "Publicly readable beauty catalog; writes strictly restricted to verified admins"
     },
-    "/feed_posts/{postId}": {
-      "schema": "FeedPost",
-      "description": "Community feed experience posts with real-time likes and comments"
-    },
-    "/user_library/{docId}": {
-      "schema": "UserLibraryItem",
-      "description": "User saved library items with tier ranking and tried status"
+    "/product_offers/{offerId}": {
+      "schema": "ProductOffer",
+      "description": "Publicly readable affiliate merchant offers; writes strictly restricted to verified admins"
     },
     "/shared_libraries/{username}": {
       "schema": "SharedLibrary",
-      "description": "Publicly shareable user beauty libraries with personal rankings and shelves"
+      "description": "Opt-in public taste library profiles readable when isPublic is true or by ownerUid"
+    },
+    "/feed_posts/{postId}": {
+      "schema": "FeedPost",
+      "description": "Publicly readable community experience reviews; author-only edits and deletes"
+    },
+    "/feed_posts/{postId}/likes/{uid}": {
+      "schema": "FeedLike",
+      "description": "Per-UID post like subcollection enforcing 1 like per verified user"
+    },
+    "/feed_posts/{postId}/comments/{commentId}": {
+      "schema": "FeedComment",
+      "description": "Owner-locked comments and nested replies subcollection under community feed posts"
+    },
+    "/feed_posts/{postId}/comments/{commentId}/likes/{uid}": {
+      "schema": "FeedCommentLike",
+      "description": "Per-UID comment like subcollection enforcing 1 like per verified user per comment"
+    },
+    "/user_library/{docId}": {
+      "schema": "LegacyUserLibraryItem",
+      "description": "Frozen legacy user_library collection preserved untouched for future migration"
+    },
+    "/test/connection": {
+      "schema": "ConnectionTest",
+      "description": "Client Firestore connectivity probe document"
     }
   }
 }

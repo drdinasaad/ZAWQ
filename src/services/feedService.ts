@@ -2,33 +2,53 @@ import {
   collection,
   doc,
   setDoc,
-  getDocs,
+  getDoc,
+  deleteDoc,
   onSnapshot,
   updateDoc,
-  arrayUnion,
+  serverTimestamp,
   QuerySnapshot,
   DocumentData,
+  Timestamp,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, auth } from './firebase';
+import {
+  StorageLike,
+  StorageScope,
+  USER_SCOPED_KEYS,
+  getActiveStorageScope,
+  getDefaultStorage,
+  readScopedJson,
+  writeScopedJson,
+} from './userStorage';
+import { findProductByIdOrAlias, findRankByIdOrAlias } from './productIdentity';
+import { verifyFirebaseAdminAccess } from './adminAuthService';
 import type { Product, ProductStatus } from '../types';
 import type { TasteDNAProfile } from './tasteDnaService';
 
 export interface FeedComment {
   id: string;
+  postId?: string;
+  authorUid?: string;
   userName: string;
   userAvatar: string;
   text: string;
   timestamp: string;
+  createdAtMs?: number;
+  isEdited?: boolean;
   isAuthor?: boolean;
   likesCount?: number;
   isLiked?: boolean;
   parentId?: string | null;
-  replyToUserName?: string;
+  rootParentId?: string | null;
+  replyToUserName?: string | null;
+  isPersistedSubcollection?: boolean;
   replies?: FeedComment[];
 }
 
 export interface FeedPost {
   id: string;
+  authorUid?: string;
   userName: string;
   userAvatar: string;
   userCity: string;
@@ -48,6 +68,7 @@ export interface FeedPost {
   reviewTextEn: string;
   reviewTextAr: string;
   likesCount: number;
+  baseLikesCount?: number;
   isLiked?: boolean;
   isFollowed?: boolean;
   showTranslation?: boolean;
@@ -59,6 +80,8 @@ export interface FeedPost {
   likedAspects?: string;
   dislikedAspects?: string;
   comments: FeedComment[];
+  legacyComments?: FeedComment[];
+  isFirestoreBacked?: boolean;
 }
 
 export const INITIAL_FEED_POSTS: FeedPost[] = [
@@ -85,6 +108,7 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
     reviewTextAr:
       'بعد 3 أسابيع من استخدام سيكابلاست بوم B5+، القشور حول الأنف اختفت تماماً والاحمرار هدي خلال 48 ساعة فقط! مستحيل أستغنى عنه.',
     likesCount: 142,
+    baseLikesCount: 142,
     isLiked: false,
     isFollowed: false,
     showTranslation: false,
@@ -93,6 +117,7 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
     reviewerTasteTags: ['Barrier', 'Redness', 'Calm', 'Fragrance-free'],
     acquisitionType: 'self_purchased',
     isSponsored: false,
+    isFirestoreBacked: false,
     comments: [
       {
         id: 'c1',
@@ -178,6 +203,7 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
     reviewTextAr:
       'شوفوا الفرق على خدي في الصور! رطوبة الصيف كانت بتخلي المسام واسعة جداً. 5 نقط الصبح مع واقي الشمس غيرت ملمس البشرة تماماً في أسبوعين.',
     likesCount: 98,
+    baseLikesCount: 98,
     isLiked: true,
     isFollowed: true,
     showTranslation: false,
@@ -186,6 +212,7 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
     reviewerTasteTags: ['Sebum', 'Pores', 'Brightening', 'Acne'],
     acquisitionType: 'self_purchased',
     isSponsored: false,
+    isFirestoreBacked: false,
     comments: [
       {
         id: 'c3',
@@ -235,6 +262,7 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
     reviewTextAr:
       'قرفة فاخرة وبداية دافئة بريحة البلح والفانيلا. الفوحان أكتر من 6 ساعات في الجو البارد. إضافة غنية جداً لرف العطور الشتوي.',
     likesCount: 187,
+    baseLikesCount: 187,
     isLiked: false,
     isFollowed: false,
     showTranslation: false,
@@ -243,24 +271,70 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
     reviewerTasteTags: ['Warm', 'Gourmand', 'Vanilla', 'Cinnamon'],
     acquisitionType: 'self_purchased',
     isSponsored: false,
+    isFirestoreBacked: false,
     comments: [],
   },
 ];
 
 const COLLECTION_NAME = 'feed_posts';
+const VALID_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+
+// Tracks posts that actually exist in Firestore so fallback/demo posts never trigger invalid subcollection writes
+const firestoreBackedPostIds = new Set<string>();
+
+export function isValidFirestoreDocId(id: string): boolean {
+  return VALID_ID_REGEX.test(id);
+}
+
+export function isFirestoreBackedPost(postId: string): boolean {
+  return isValidFirestoreDocId(postId) && firestoreBackedPostIds.has(postId);
+}
+
+function toEpochMs(value: unknown): number {
+  if (!value) return 0;
+  if (value instanceof Timestamp) return value.toMillis();
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'object' && value !== null && 'toMillis' in value && typeof (value as { toMillis: () => number }).toMillis === 'function') {
+    return (value as { toMillis: () => number }).toMillis();
+  }
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+export function formatRelativeTimestamp(value: unknown, fallback = 'Recent'): string {
+  const ms = toEpochMs(value);
+  if (!ms) return fallback;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 30) return `${diffDay}d ago`;
+  return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
 
 /**
  * Maps a Firestore doc to FeedPost
  */
 export function mapDocToFeedPost(id: string, data: DocumentData): FeedPost {
+  const baseLikesCount = typeof data.likesCount === 'number' && data.likesCount >= 0 ? data.likesCount : 0;
+  const legacyComments = Array.isArray(data.comments) ? (data.comments as FeedComment[]) : [];
+  const createdAtLabel = data.timestamp || formatRelativeTimestamp(data.createdAt, 'Recent');
+
   return {
     id: id || data.id,
+    authorUid: typeof data.authorUid === 'string' ? data.authorUid : undefined,
     userName: data.userName || 'Beauty Lover',
-    userAvatar: data.userAvatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
+    userAvatar: data.userAvatar || 'https://placehold.co/120x120/0A1128/D4AF37?text=Z',
     userCity: data.userCity || 'Cairo, Egypt',
     userTag: data.userTag || 'Community Tester',
     isVerified: Boolean(data.isVerified ?? true),
-    timestamp: data.timestamp || 'Recent',
+    timestamp: createdAtLabel,
     productId: data.productId || '',
     productName: data.productName || 'Featured Product',
     productBrand: data.productBrand || 'Zawq Brand',
@@ -273,8 +347,9 @@ export function mapDocToFeedPost(id: string, data: DocumentData): FeedPost {
     tier: data.tier || 'favorite',
     reviewTextEn: data.reviewTextEn || '',
     reviewTextAr: data.reviewTextAr || '',
-    likesCount: typeof data.likesCount === 'number' ? data.likesCount : 0,
-    isLiked: Boolean(data.isLiked),
+    likesCount: baseLikesCount,
+    baseLikesCount,
+    isLiked: false,
     isFollowed: Boolean(data.isFollowed),
     showTranslation: Boolean(data.showTranslation),
     usageDuration: data.usageDuration,
@@ -284,54 +359,125 @@ export function mapDocToFeedPost(id: string, data: DocumentData): FeedPost {
     isSponsored: Boolean(data.isSponsored),
     likedAspects: typeof data.likedAspects === 'string' ? data.likedAspects : undefined,
     dislikedAspects: typeof data.dislikedAspects === 'string' ? data.dislikedAspects : undefined,
-    comments: Array.isArray(data.comments) ? data.comments : [],
+    comments: legacyComments,
+    legacyComments,
+    isFirestoreBacked: true,
   };
 }
 
 /**
- * Seeds initial posts if collection is empty
+ * Explicit admin-only seeding utility (never auto-runs on page load or guest sessions).
+ * Checks getDoc per document and never overwrites existing Firestore posts.
  */
-async function seedInitialPostsIfEmpty(): Promise<void> {
+export async function seedInitialPostsAsAdmin(): Promise<{
+  ok: boolean;
+  seededCount: number;
+  skippedCount: number;
+  error?: string;
+}> {
+  const currentUser = auth.currentUser;
+  const adminCheck = await verifyFirebaseAdminAccess(currentUser);
+  if (!adminCheck.isAdmin || !currentUser) {
+    return {
+      ok: false,
+      seededCount: 0,
+      skippedCount: 0,
+      error: 'Verified admin access required to seed initial feed posts.',
+    };
+  }
+
+  let seededCount = 0;
+  let skippedCount = 0;
+
   try {
-    const snap = await getDocs(collection(db, COLLECTION_NAME));
-    if (snap.empty) {
-      for (const post of INITIAL_FEED_POSTS) {
-        await setDoc(doc(db, COLLECTION_NAME, post.id), post);
+    for (const post of INITIAL_FEED_POSTS) {
+      if (!isValidFirestoreDocId(post.id)) continue;
+      const postRef = doc(db, COLLECTION_NAME, post.id);
+      const existingSnap = await getDoc(postRef);
+      if (existingSnap.exists()) {
+        skippedCount += 1;
+        continue;
       }
+
+      const cleanPayload: Record<string, unknown> = {
+        id: post.id,
+        authorUid: currentUser.uid,
+        userName: post.userName,
+        userAvatar: post.userAvatar,
+        userCity: post.userCity,
+        userTag: post.userTag,
+        isVerified: Boolean(post.isVerified),
+        timestamp: post.timestamp,
+        productId: post.productId,
+        productName: post.productName,
+        productBrand: post.productBrand,
+        productImage: post.productImage,
+        tier: post.tier,
+        reviewTextEn: post.reviewTextEn,
+        reviewTextAr: post.reviewTextAr,
+        likesCount: 0,
+        isLiked: false,
+        isFollowed: false,
+        showTranslation: false,
+        isSponsored: Boolean(post.isSponsored),
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (post.beforeImage) cleanPayload.beforeImage = post.beforeImage;
+      if (post.afterImage) cleanPayload.afterImage = post.afterImage;
+      if (post.benefitTag) cleanPayload.benefitTag = post.benefitTag;
+      if (typeof post.rating === 'number') cleanPayload.rating = post.rating;
+      if (typeof post.samplePriceEgp === 'number') cleanPayload.samplePriceEgp = post.samplePriceEgp;
+      if (post.usageDuration) cleanPayload.usageDuration = post.usageDuration;
+      if (post.reviewerSkinType) cleanPayload.reviewerSkinType = post.reviewerSkinType;
+      if (Array.isArray(post.reviewerTasteTags)) cleanPayload.reviewerTasteTags = post.reviewerTasteTags;
+      if (post.acquisitionType) cleanPayload.acquisitionType = post.acquisitionType;
+
+      await setDoc(postRef, cleanPayload);
+      seededCount += 1;
     }
+    return { ok: true, seededCount, skippedCount };
   } catch (err) {
-    console.warn('Initial feed posts seeding note:', err);
+    return {
+      ok: false,
+      seededCount,
+      skippedCount,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 
 /**
- * Subscribes in real-time to community feed posts from Firestore
+ * Subscribes in real-time to community feed posts from Firestore (read-only).
+ * Never auto-seeds missing data on client load.
  */
 export function subscribeToFeedPosts(
   onUpdate: (posts: FeedPost[]) => void,
   onError?: (error: unknown) => void
 ): () => void {
-  // Trigger non-blocking seed check
-  seedInitialPostsIfEmpty();
-
   const unsub = onSnapshot(
     collection(db, COLLECTION_NAME),
     (snapshot: QuerySnapshot<DocumentData>) => {
+      firestoreBackedPostIds.clear();
       if (snapshot.empty) {
-        onUpdate(INITIAL_FEED_POSTS);
+        onUpdate(INITIAL_FEED_POSTS.map((p) => ({ ...p, isFirestoreBacked: false })));
         return;
       }
       const fetched: FeedPost[] = [];
       snapshot.forEach((docSnap) => {
+        if (isValidFirestoreDocId(docSnap.id)) {
+          firestoreBackedPostIds.add(docSnap.id);
+        }
         fetched.push(mapDocToFeedPost(docSnap.id, docSnap.data()));
       });
-      // Sort with newest or preserved order
       onUpdate(fetched);
     },
     (err) => {
       console.warn('Feed posts onSnapshot error:', err);
+      firestoreBackedPostIds.clear();
       if (onError) onError(err);
-      onUpdate(INITIAL_FEED_POSTS);
+      onUpdate(INITIAL_FEED_POSTS.map((p) => ({ ...p, isFirestoreBacked: false })));
     }
   );
 
@@ -339,25 +485,188 @@ export function subscribeToFeedPosts(
 }
 
 /**
- * Syncs like toggle to Firestore
+ * Subscribes in real-time to /feed_posts/{postId}/likes/{uid}
  */
-export async function syncLikeToFirestore(
+export function subscribeToPostLikes(
   postId: string,
-  newIsLiked: boolean,
-  newLikesCount: number
-): Promise<void> {
+  currentUid: string | null | undefined,
+  onUpdate: (data: { subcollectionLikesCount: number; isLiked: boolean }) => void
+): () => void {
+  if (!isValidFirestoreDocId(postId)) {
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, COLLECTION_NAME, postId, 'likes'),
+    (snapshot) => {
+      let isLiked = false;
+      if (currentUid) {
+        snapshot.forEach((docSnap) => {
+          if (docSnap.id === currentUid) {
+            isLiked = true;
+          }
+        });
+      }
+      onUpdate({
+        subcollectionLikesCount: snapshot.size,
+        isLiked,
+      });
+    },
+    (err) => {
+      console.warn(`Post likes listener note (${postId}):`, err);
+    }
+  );
+}
+
+/**
+ * Organizes flat subcollection comments into nested 2-level reply trees
+ */
+export function buildCommentTree(flatComments: FeedComment[]): FeedComment[] {
+  const roots: FeedComment[] = [];
+  const rootMap = new Map<string, FeedComment>();
+
+  const sorted = [...flatComments].sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+
+  for (const item of sorted) {
+    if (!item.parentId && !item.rootParentId) {
+      const rootNode: FeedComment = { ...item, replies: [] };
+      roots.push(rootNode);
+      rootMap.set(rootNode.id, rootNode);
+    }
+  }
+
+  for (const item of sorted) {
+    if (item.parentId || item.rootParentId) {
+      const targetRootId = item.rootParentId || item.parentId || '';
+      const rootNode = rootMap.get(targetRootId);
+      if (rootNode) {
+        rootNode.replies = [...(rootNode.replies || []), { ...item, replies: [] }];
+      } else {
+        // Parent deleted or missing: keep reply visible at root level so conversation stays intact
+        roots.push({ ...item, replies: [] });
+      }
+    }
+  }
+
+  return roots;
+}
+
+/**
+ * Subscribes in real-time to /feed_posts/{postId}/comments/{commentId}
+ */
+export function subscribeToPostComments(
+  postId: string,
+  onUpdate: (comments: FeedComment[]) => void
+): () => void {
+  if (!isValidFirestoreDocId(postId)) {
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, COLLECTION_NAME, postId, 'comments'),
+    (snapshot) => {
+      const flat: FeedComment[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        const createdMs = toEpochMs(data.createdAt);
+        const updatedMs = toEpochMs(data.updatedAt);
+        flat.push({
+          id: docSnap.id,
+          postId,
+          authorUid: typeof data.authorUid === 'string' ? data.authorUid : undefined,
+          userName: typeof data.userName === 'string' ? data.userName : 'Member',
+          userAvatar:
+            typeof data.userAvatar === 'string' && data.userAvatar
+              ? data.userAvatar
+              : 'https://placehold.co/120x120/0A1128/D4AF37?text=Z',
+          text: typeof data.text === 'string' ? data.text : '',
+          timestamp: formatRelativeTimestamp(data.createdAt, 'Just now'),
+          createdAtMs: createdMs,
+          isEdited: Boolean(updatedMs && createdMs && updatedMs - createdMs > 2000),
+          isAuthor: Boolean(data.isAuthor),
+          parentId: typeof data.parentId === 'string' ? data.parentId : null,
+          rootParentId: typeof data.rootParentId === 'string' ? data.rootParentId : null,
+          replyToUserName: typeof data.replyToUserName === 'string' ? data.replyToUserName : null,
+          likesCount: 0,
+          isLiked: false,
+          isPersistedSubcollection: true,
+          replies: [],
+        });
+      });
+      onUpdate(buildCommentTree(flat));
+    },
+    (err) => {
+      console.warn(`Post comments listener note (${postId}):`, err);
+    }
+  );
+}
+
+/**
+ * Subscribes in real-time to /feed_posts/{postId}/comments/{commentId}/likes/{uid}
+ */
+export function subscribeToCommentLikes(
+  postId: string,
+  commentId: string,
+  currentUid: string | null | undefined,
+  onUpdate: (data: { likesCount: number; isLiked: boolean }) => void
+): () => void {
+  if (!isValidFirestoreDocId(postId) || !isValidFirestoreDocId(commentId)) {
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, COLLECTION_NAME, postId, 'comments', commentId, 'likes'),
+    (snapshot) => {
+      let isLiked = false;
+      if (currentUid) {
+        snapshot.forEach((docSnap) => {
+          if (docSnap.id === currentUid) {
+            isLiked = true;
+          }
+        });
+      }
+      onUpdate({
+        likesCount: snapshot.size,
+        isLiked,
+      });
+    },
+    (err) => {
+      console.warn(`Comment likes listener note (${postId}/${commentId}):`, err);
+    }
+  );
+}
+
+/**
+ * Creates or deletes the current verified user's own like doc at /feed_posts/{postId}/likes/{uid}.
+ * Never touches /feed_posts/{postId}.likesCount or another user's like document.
+ */
+export async function togglePostLikeInFirestore(
+  postId: string,
+  shouldLike: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.isAnonymous) {
+    return { ok: false, error: 'auth-required' };
+  }
+  if (!currentUser.emailVerified) {
+    return { ok: false, error: 'email-not-verified' };
+  }
+  if (!isFirestoreBackedPost(postId)) {
+    return { ok: false, error: 'local-fallback-post' };
+  }
+
   try {
-    const postRef = doc(db, COLLECTION_NAME, postId);
-    await setDoc(
-      postRef,
-      {
-        isLiked: newIsLiked,
-        likesCount: newLikesCount,
-      },
-      { merge: true }
-    );
+    const likeRef = doc(db, COLLECTION_NAME, postId, 'likes', currentUser.uid);
+    if (shouldLike) {
+      await setDoc(likeRef, {
+        uid: currentUser.uid,
+        postId,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(likeRef);
+    }
+    return { ok: true };
   } catch (error) {
-    console.warn('Could not sync like to Firestore, kept local:', error);
+    console.warn('Could not sync post like subcollection doc:', error);
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -377,57 +686,282 @@ export function countAllComments(comments: FeedComment[] = []): number {
 }
 
 /**
- * Syncs the entire updated comments tree (with nested replies) to Firestore
+ * Creates a verified user's own comment document under /feed_posts/{postId}/comments/{commentId}.
+ * Never overwrites the shared post document or other users' comments.
  */
-export async function syncCommentsTreeToFirestore(
+export async function createFeedCommentInFirestore(
   postId: string,
-  updatedComments: FeedComment[]
-): Promise<void> {
+  params: {
+    id: string;
+    userName: string;
+    userAvatar?: string;
+    text: string;
+    parentId?: string | null;
+    rootParentId?: string | null;
+    replyToUserName?: string | null;
+    isAuthor?: boolean;
+  }
+): Promise<{ ok: boolean; error?: string }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.isAnonymous) {
+    return { ok: false, error: 'auth-required' };
+  }
+  if (!currentUser.emailVerified) {
+    return { ok: false, error: 'email-not-verified' };
+  }
+  if (!isValidFirestoreDocId(params.id) || !isFirestoreBackedPost(postId)) {
+    return { ok: false, error: 'local-fallback-post' };
+  }
+
+  const trimmedText = params.text.trim();
+  if (!trimmedText || trimmedText.length > 1000) {
+    return { ok: false, error: 'invalid-comment-length' };
+  }
+
   try {
-    const postRef = doc(db, COLLECTION_NAME, postId);
-    await setDoc(
-      postRef,
-      {
-        comments: updatedComments,
-      },
-      { merge: true }
-    );
+    const commentRef = doc(db, COLLECTION_NAME, postId, 'comments', params.id);
+    const payload: Record<string, unknown> = {
+      id: params.id,
+      postId,
+      authorUid: currentUser.uid,
+      userName: (params.userName || 'Zawq Member').trim().slice(0, 80),
+      text: trimmedText,
+      isAuthor: Boolean(params.isAuthor),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (params.userAvatar && typeof params.userAvatar === 'string') {
+      payload.userAvatar = params.userAvatar.slice(0, 500);
+    }
+    if (params.parentId && isValidFirestoreDocId(params.parentId)) {
+      payload.parentId = params.parentId;
+    } else {
+      payload.parentId = null;
+    }
+    if (params.rootParentId && isValidFirestoreDocId(params.rootParentId)) {
+      payload.rootParentId = params.rootParentId;
+    } else {
+      payload.rootParentId = null;
+    }
+    if (params.replyToUserName && typeof params.replyToUserName === 'string') {
+      payload.replyToUserName = params.replyToUserName.trim().slice(0, 80);
+    } else {
+      payload.replyToUserName = null;
+    }
+
+    await setDoc(commentRef, payload);
+    return { ok: true };
   } catch (error) {
-    console.warn('Could not sync comments tree to Firestore, kept local:', error);
+    console.warn('Could not create comment subcollection doc:', error);
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
 /**
- * Syncs new comment to Firestore
+ * Updates only the owning user's (or admin's) comment text in /feed_posts/{postId}/comments/{commentId}
  */
-export async function syncCommentToFirestore(
+export async function updateFeedCommentInFirestore(
   postId: string,
-  comment: FeedComment,
-  existingComments: FeedComment[]
-): Promise<void> {
+  commentId: string,
+  newText: string
+): Promise<{ ok: boolean; error?: string }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.isAnonymous) {
+    return { ok: false, error: 'auth-required' };
+  }
+  if (!currentUser.emailVerified) {
+    return { ok: false, error: 'email-not-verified' };
+  }
+  if (!isFirestoreBackedPost(postId) || !isValidFirestoreDocId(commentId)) {
+    return { ok: false, error: 'local-fallback-post' };
+  }
+  const trimmed = newText.trim();
+  if (!trimmed || trimmed.length > 1000) {
+    return { ok: false, error: 'invalid-comment-length' };
+  }
+
   try {
-    const postRef = doc(db, COLLECTION_NAME, postId);
-    const updatedComments = [...existingComments, comment];
-    await setDoc(
-      postRef,
-      {
-        comments: updatedComments,
-      },
-      { merge: true }
-    );
+    await updateDoc(doc(db, COLLECTION_NAME, postId, 'comments', commentId), {
+      text: trimmed,
+      updatedAt: serverTimestamp(),
+    });
+    return { ok: true };
   } catch (error) {
-    console.warn('Could not sync comment to Firestore, kept local:', error);
+    console.warn('Could not update comment doc:', error);
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
 /**
- * Creates new feed post in Firestore
+ * Deletes only the owning user's (or admin's) comment in /feed_posts/{postId}/comments/{commentId}
  */
-export async function syncNewPostToFirestore(post: FeedPost): Promise<void> {
+export async function deleteFeedCommentInFirestore(
+  postId: string,
+  commentId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.isAnonymous) {
+    return { ok: false, error: 'auth-required' };
+  }
+  if (!currentUser.emailVerified) {
+    return { ok: false, error: 'email-not-verified' };
+  }
+  if (!isFirestoreBackedPost(postId) || !isValidFirestoreDocId(commentId)) {
+    return { ok: false, error: 'local-fallback-post' };
+  }
+
   try {
-    await setDoc(doc(db, COLLECTION_NAME, post.id), post);
+    await deleteDoc(doc(db, COLLECTION_NAME, postId, 'comments', commentId));
+    return { ok: true };
   } catch (error) {
-    console.warn('Could not create new post in Firestore, kept local:', error);
+    console.warn('Could not delete comment doc:', error);
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Creates or deletes the current verified user's own comment-like doc at
+ * /feed_posts/{postId}/comments/{commentId}/likes/{uid}
+ */
+export async function toggleCommentLikeInFirestore(
+  postId: string,
+  commentId: string,
+  shouldLike: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.isAnonymous) {
+    return { ok: false, error: 'auth-required' };
+  }
+  if (!currentUser.emailVerified) {
+    return { ok: false, error: 'email-not-verified' };
+  }
+  if (!isFirestoreBackedPost(postId) || !isValidFirestoreDocId(commentId)) {
+    return { ok: false, error: 'local-fallback-post' };
+  }
+
+  try {
+    const likeRef = doc(db, COLLECTION_NAME, postId, 'comments', commentId, 'likes', currentUser.uid);
+    if (shouldLike) {
+      await setDoc(likeRef, {
+        uid: currentUser.uid,
+        postId,
+        commentId,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(likeRef);
+    }
+    return { ok: true };
+  } catch (error) {
+    console.warn('Could not sync comment like subcollection doc:', error);
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Creates new feed post in Firestore with strict zeroed initial counters and empty comments array.
+ */
+export async function syncNewPostToFirestore(post: FeedPost): Promise<{ ok: boolean; error?: string }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.isAnonymous) {
+    return { ok: false, error: 'auth-required' };
+  }
+  if (!currentUser.emailVerified) {
+    return { ok: false, error: 'email-not-verified' };
+  }
+  if (!isValidFirestoreDocId(post.id)) {
+    return { ok: false, error: 'invalid-post-id' };
+  }
+
+  try {
+    const cleanPayload: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(post)) {
+      if (
+        v !== undefined &&
+        k !== 'baseLikesCount' &&
+        k !== 'legacyComments' &&
+        k !== 'isFirestoreBacked'
+      ) {
+        cleanPayload[k] = v;
+      }
+    }
+    await setDoc(doc(db, COLLECTION_NAME, post.id), {
+      ...cleanPayload,
+      authorUid: currentUser.uid,
+      likesCount: 0,
+      isLiked: false,
+      comments: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    firestoreBackedPostIds.add(post.id);
+    return { ok: true };
+  } catch (error) {
+    console.warn('Could not create new post in Firestore:', error);
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Allows only the verified post author or admin to update allowed post content fields.
+ */
+export async function updateFeedPostInFirestore(
+  postId: string,
+  updates: {
+    reviewTextEn?: string;
+    reviewTextAr?: string;
+    tier?: FeedPost['tier'];
+    benefitTag?: string;
+    likedAspects?: string;
+    dislikedAspects?: string;
+  }
+): Promise<{ ok: boolean; error?: string }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.isAnonymous || !currentUser.emailVerified) {
+    return { ok: false, error: 'verified-auth-required' };
+  }
+  if (!isFirestoreBackedPost(postId)) {
+    return { ok: false, error: 'local-fallback-post' };
+  }
+
+  try {
+    const cleanUpdates: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof updates.reviewTextEn === 'string') cleanUpdates.reviewTextEn = updates.reviewTextEn.slice(0, 2000);
+    if (typeof updates.reviewTextAr === 'string') cleanUpdates.reviewTextAr = updates.reviewTextAr.slice(0, 2000);
+    if (updates.tier) cleanUpdates.tier = updates.tier;
+    if (typeof updates.benefitTag === 'string') cleanUpdates.benefitTag = updates.benefitTag.slice(0, 120);
+    if (typeof updates.likedAspects === 'string') cleanUpdates.likedAspects = updates.likedAspects.slice(0, 500);
+    if (typeof updates.dislikedAspects === 'string') cleanUpdates.dislikedAspects = updates.dislikedAspects.slice(0, 500);
+
+    await updateDoc(doc(db, COLLECTION_NAME, postId), cleanUpdates);
+    return { ok: true };
+  } catch (error) {
+    console.warn('Could not update feed post:', error);
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Allows only the verified post author or admin to delete their post.
+ */
+export async function deleteFeedPostInFirestore(postId: string): Promise<{ ok: boolean; error?: string }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.isAnonymous || !currentUser.emailVerified) {
+    return { ok: false, error: 'verified-auth-required' };
+  }
+  if (!isFirestoreBackedPost(postId)) {
+    return { ok: false, error: 'local-fallback-post' };
+  }
+
+  try {
+    await deleteDoc(doc(db, COLLECTION_NAME, postId));
+    firestoreBackedPostIds.delete(postId);
+    return { ok: true };
+  } catch (error) {
+    console.warn('Could not delete feed post:', error);
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -487,9 +1021,11 @@ export function computeBeautyTwinScore(
     reasonsAr.push('نفس الأهداف الجمالية');
   }
 
-  const userFavProd = products.find(
-    (p) => p.id === post.productId && (userRanks[p.id] === 'favorite' || userRanks[p.id] === 'recommend')
-  );
+  const matchedProd = findProductByIdOrAlias(products, post.productId);
+  const rankForPost = findRankByIdOrAlias(userRanks, post.productId) ??
+    (matchedProd ? findRankByIdOrAlias(userRanks, matchedProd.id) : undefined);
+  const userFavProd =
+    matchedProd && (rankForPost === 'favorite' || rankForPost === 'recommend') ? matchedProd : undefined;
   if (userFavProd) {
     score += 25;
     reasonsEn.push('Shared favorite');
@@ -505,18 +1041,25 @@ export function computeBeautyTwinScore(
   };
 }
 
-const MODERATION_STORAGE_KEY = 'zawq_moderated_posts_v1';
+const MODERATION_STORAGE_KEY = USER_SCOPED_KEYS.MODERATED_POSTS;
 
 export interface ModeratedPostsState {
   hiddenIds: string[];
   reportedIds: Record<string, string>;
 }
 
-export function loadModerationState(): ModeratedPostsState {
+export function loadModerationState(
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): ModeratedPostsState {
   try {
-    const raw = localStorage.getItem(MODERATION_STORAGE_KEY);
-    if (!raw) return { hiddenIds: [], reportedIds: {} };
-    const parsed = JSON.parse(raw);
+    const parsed = readScopedJson<Partial<ModeratedPostsState> | null>(
+      scope,
+      MODERATION_STORAGE_KEY,
+      null,
+      storage
+    );
+    if (!parsed || typeof parsed !== 'object') return { hiddenIds: [], reportedIds: {} };
     return {
       hiddenIds: Array.isArray(parsed.hiddenIds) ? parsed.hiddenIds : [],
       reportedIds: parsed.reportedIds && typeof parsed.reportedIds === 'object' ? parsed.reportedIds : {},
@@ -526,26 +1069,31 @@ export function loadModerationState(): ModeratedPostsState {
   }
 }
 
-export function hidePostLocally(postId: string): ModeratedPostsState {
-  const curr = loadModerationState();
+export function hidePostLocally(
+  postId: string,
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): ModeratedPostsState {
+  const curr = loadModerationState(scope, storage);
   const next: ModeratedPostsState = {
     ...curr,
     hiddenIds: Array.from(new Set([...curr.hiddenIds, postId])),
   };
-  try {
-    localStorage.setItem(MODERATION_STORAGE_KEY, JSON.stringify(next));
-  } catch {}
+  writeScopedJson(scope, MODERATION_STORAGE_KEY, next, storage);
   return next;
 }
 
-export function reportPostLocally(postId: string, reason: string): ModeratedPostsState {
-  const curr = loadModerationState();
+export function reportPostLocally(
+  postId: string,
+  reason: string,
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): ModeratedPostsState {
+  const curr = loadModerationState(scope, storage);
   const next: ModeratedPostsState = {
     hiddenIds: Array.from(new Set([...curr.hiddenIds, postId])),
     reportedIds: { ...curr.reportedIds, [postId]: reason || 'reported' },
   };
-  try {
-    localStorage.setItem(MODERATION_STORAGE_KEY, JSON.stringify(next));
-  } catch {}
+  writeScopedJson(scope, MODERATION_STORAGE_KEY, next, storage);
   return next;
 }

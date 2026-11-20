@@ -1,48 +1,509 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper functions
+    // 1. Global Safety Net: Default-deny catch-all (must appear first)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Identity & Validation Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    // Products collection: public catalog discovery and initial catalog seeding
-    match /products/{productId} {
-      allow read, get, list: if true;
-      allow create, update: if isValidId(productId);
-      allow delete: if request.auth != null;
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 1 && slug.size() <= 32 && slug.matches('^[a-z0-9_\\-]+$');
     }
 
-    // Community Feed Posts: public read and community interaction (likes & comments)
-    match /feed_posts/{postId} {
-      allow read, get, list: if true;
-      allow create, update: if isValidId(postId);
-      allow delete: if request.auth != null;
+    function isSignedIn() {
+      return request.auth != null;
+    }
 
-      match /comments/{commentId} {
-        allow read, get, list: if true;
-        allow create, update: if isValidId(commentId);
-        allow delete: if request.auth != null;
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'dinasaad808@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // 3. Entity Validation Blueprints (No existing()/diff() inside create/shared validators)
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'emailVerified',
+          'isLibraryPublic', 'shareWishlist', 'shareShelves',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL', 'emailVerified',
+          'username', 'bio', 'isLibraryPublic', 'shareWishlist', 'shareShelves',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.emailVerified is bool
+        && (!('username' in data) || (data.username is string && data.username.size() <= 32 && data.username.matches('^[a-z0-9_\\-]*$')))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 280))
+        && data.isLibraryPublic is bool
+        && data.shareWishlist is bool
+        && data.shareShelves is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserLibraryItem(data) {
+      return data.keys().hasAll(['productId', 'category', 'updatedAt'])
+        && data.keys().hasOnly(['productId', 'category', 'updatedAt'])
+        && isValidId(data.productId)
+        && data.category in ['favorite', 'recommend', 'maybe', 'skip', 'wishlist', 'unranked']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'brand', 'category'])
+        && data.keys().hasOnly([
+          'id', 'name', 'nameAr', 'brand', 'category', 'skinTypes', 'size', 'sampleSize',
+          'priceEgp', 'samplePriceEgp', 'rating', 'reviewsCount', 'imageUrl', 'galleryUrls',
+          'isVegan', 'isCrueltyFree', 'inStock', 'storesCount', 'description', 'descriptionAr',
+          'benefits', 'ingredients', 'amazonUrl', 'sourceType', 'brand_name', 'product_name',
+          'full_price_egp', 'sample_price_egp', 'image_url', 'is_vegan', 'is_cruelty_free',
+          'barcode', 'texture', 'fragranceProfile', 'priceSource', 'lastUpdatedAt', 'updatedAt',
+          'availabilityStatus', 'sourceSeller', 'claims', 'limitations'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 120
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && (!('nameAr' in data) || (data.nameAr is string && data.nameAr.size() <= 200))
+        && (!('size' in data) || (data.size is string && data.size.size() <= 64))
+        && (!('sampleSize' in data) || data.sampleSize == null || (data.sampleSize is string && data.sampleSize.size() <= 64))
+        && (!('priceEgp' in data) || data.priceEgp == null || (data.priceEgp is number && data.priceEgp >= 0))
+        && (!('samplePriceEgp' in data) || data.samplePriceEgp == null || (data.samplePriceEgp is number && data.samplePriceEgp >= 0))
+        && (!('rating' in data) || data.rating == null || (data.rating is number && data.rating >= 0 && data.rating <= 5))
+        && (!('reviewsCount' in data) || data.reviewsCount == null || (data.reviewsCount is number && data.reviewsCount >= 0))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 600))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 2000))
+        && (!('descriptionAr' in data) || (data.descriptionAr is string && data.descriptionAr.size() <= 2000))
+        && (!('skinTypes' in data) || (data.skinTypes is list && data.skinTypes.size() <= 10 && (data.skinTypes.size() == 0 || data.skinTypes[0] is string)))
+        && (!('galleryUrls' in data) || (data.galleryUrls is list && data.galleryUrls.size() <= 10 && (data.galleryUrls.size() == 0 || data.galleryUrls[0] is string)))
+        && (!('benefits' in data) || (data.benefits is list && data.benefits.size() <= 20 && (data.benefits.size() == 0 || data.benefits[0] is string)))
+        && (!('ingredients' in data) || (data.ingredients is list && data.ingredients.size() <= 60 && (data.ingredients.size() == 0 || data.ingredients[0] is string)))
+        && (!('claims' in data) || (data.claims is list && data.claims.size() <= 20 && (data.claims.size() == 0 || data.claims[0] is string)))
+        && (!('limitations' in data) || (data.limitations is list && data.limitations.size() <= 20 && (data.limitations.size() == 0 || data.limitations[0] is string)))
+        && (!('availabilityStatus' in data) || data.availabilityStatus in ['in_stock', 'out_of_stock', 'unavailable']);
+    }
+
+    function isValidProductOffer(data) {
+      return data.keys().hasAll(['id', 'productId', 'merchant', 'country', 'currency', 'price', 'inStock', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'productId', 'merchant', 'country', 'currency', 'price', 'affiliateUrl', 'inStock', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.productId)
+        && data.merchant is string && data.merchant.size() >= 1 && data.merchant.size() <= 80
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 16
+        && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 8
+        && data.price is number && data.price >= 0
+        && (!('affiliateUrl' in data) || (data.affiliateUrl is string && data.affiliateUrl.size() <= 600))
+        && data.inStock is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedLibrary(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'username', 'displayName', 'isPublic',
+          'shareWishlist', 'shareShelves', 'ranks', 'shelves', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'username', 'displayName', 'bio', 'avatarUrl',
+          'isPublic', 'shareWishlist', 'shareShelves', 'ranks', 'shelves',
+          'ecoPoints', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && isValidSlug(data.username)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 280))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+        && data.isPublic is bool
+        && data.shareWishlist is bool
+        && data.shareShelves is bool
+        && data.ranks is map && data.ranks.size() <= 500
+        && data.shelves is list && data.shelves.size() <= 25 && (data.shelves.size() == 0 || data.shelves[0] is map)
+        && (!('ecoPoints' in data) || (data.ecoPoints is number && data.ecoPoints >= 0))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedPostShape(data) {
+      return data.keys().hasAll(['id', 'userName', 'productId', 'tier', 'likesCount', 'comments'])
+        && data.keys().hasOnly([
+          'id', 'authorUid', 'userName', 'userAvatar', 'userCity', 'userTag', 'isVerified',
+          'timestamp', 'productId', 'productName', 'productBrand', 'productImage',
+          'beforeImage', 'afterImage', 'benefitTag', 'rating', 'samplePriceEgp', 'tier',
+          'reviewTextEn', 'reviewTextAr', 'likesCount', 'isLiked', 'isFollowed',
+          'showTranslation', 'usageDuration', 'reviewerSkinType', 'reviewerTasteTags',
+          'acquisitionType', 'isSponsored', 'likedAspects', 'dislikedAspects', 'comments',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128
+        && data.tier in ['favorite', 'recommend', 'maybe', 'skip']
+        && data.likesCount is number && data.likesCount >= 0
+        && data.comments is list && data.comments.size() <= 100 && (data.comments.size() == 0 || data.comments[0] is map)
+        && (!('userAvatar' in data) || (data.userAvatar is string && data.userAvatar.size() <= 500))
+        && (!('userCity' in data) || (data.userCity is string && data.userCity.size() <= 80))
+        && (!('userTag' in data) || (data.userTag is string && data.userTag.size() <= 80))
+        && (!('isVerified' in data) || data.isVerified is bool)
+        && (!('isLiked' in data) || data.isLiked is bool)
+        && (!('isFollowed' in data) || data.isFollowed is bool)
+        && (!('showTranslation' in data) || data.showTranslation is bool)
+        && (!('isSponsored' in data) || data.isSponsored is bool)
+        && (!('reviewTextEn' in data) || (data.reviewTextEn is string && data.reviewTextEn.size() <= 2000))
+        && (!('reviewTextAr' in data) || (data.reviewTextAr is string && data.reviewTextAr.size() <= 2000))
+        && (!('likedAspects' in data) || (data.likedAspects is string && data.likedAspects.size() <= 500))
+        && (!('dislikedAspects' in data) || (data.dislikedAspects is string && data.dislikedAspects.size() <= 500))
+        && (!('reviewerTasteTags' in data) || (data.reviewerTasteTags is list && data.reviewerTasteTags.size() <= 12 && (data.reviewerTasteTags.size() == 0 || data.reviewerTasteTags[0] is string)));
+    }
+
+    function isValidFeedPostCreate(data, postId) {
+      return isValidFeedPostShape(data)
+        && data.id == postId
+        && data.keys().hasAll(['authorUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.authorUid)
+        && data.authorUid == request.auth.uid
+        && data.likesCount == 0
+        && (!('isLiked' in data) || data.isLiked == false)
+        && data.comments.size() == 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedLike(data, postId, uid) {
+      return data.keys().hasAll(['uid', 'postId', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'postId', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && isValidId(data.postId)
+        && data.postId == postId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFeedComment(data, postId, commentId) {
+      return data.keys().hasAll(['id', 'postId', 'authorUid', 'userName', 'text', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'postId', 'authorUid', 'userName', 'userAvatar', 'text',
+          'parentId', 'rootParentId', 'replyToUserName', 'isAuthor',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == commentId
+        && isValidId(data.postId)
+        && data.postId == postId
+        && isValidId(data.authorUid)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && (!('userAvatar' in data) || (data.userAvatar is string && data.userAvatar.size() <= 500))
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && (!('parentId' in data) || data.parentId == null || isValidId(data.parentId))
+        && (!('rootParentId' in data) || data.rootParentId == null || isValidId(data.rootParentId))
+        && (!('replyToUserName' in data) || data.replyToUserName == null || (data.replyToUserName is string && data.replyToUserName.size() <= 80))
+        && (!('isAuthor' in data) || data.isAuthor is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedCommentLike(data, postId, commentId, uid) {
+      return data.keys().hasAll(['uid', 'postId', 'commentId', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'postId', 'commentId', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && isValidId(data.postId)
+        && data.postId == postId
+        && isValidId(data.commentId)
+        && data.commentId == commentId
+        && data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+
+    // Health connection probe used by testFirestoreConnection()
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Trusted Admin Directory
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming()) && incoming().uid == uid && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming()) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // Private User Profiles & UID-Scoped Personal Library
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUser(incoming())
+        && incoming().uid == uid
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().emailVerified == request.auth.token.email_verified
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(uid)
+            && incoming().email == request.auth.token.email
+            && incoming().emailVerified == request.auth.token.email_verified
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'email', 'photoURL', 'emailVerified',
+              'username', 'bio', 'isLibraryPublic', 'shareWishlist',
+              'shareShelves', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+
+      match /library/{productId} {
+        allow get: if isValidId(uid) && isValidId(productId) && (isOwner(uid) || isAdmin());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin());
+        allow create: if isValidId(uid)
+          && isValidId(productId)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && isValidUserLibraryItem(incoming())
+          && incoming().productId == productId
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid)
+          && isValidId(productId)
+          && isValidUserLibraryItem(incoming())
+          && incoming().productId == productId
+          && incoming().productId == existing().productId
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(uid)
+              && exists(/databases/$(database)/documents/users/$(uid))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(uid) && isValidId(productId) && (isOwner(uid) || isAdmin());
       }
     }
 
-    // User Library: saving ranked and wishlist items
-    match /user_library/{docId} {
-      allow read, get, list: if true;
-      allow create, update: if isValidId(docId);
-      allow delete: if request.auth != null;
+    // Public Beauty Product Catalog (Admin-managed writes)
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && incoming().id == existing().id;
+      allow delete: if isAdmin() && isValidId(productId);
     }
 
-    // Shared Libraries: publicly accessible personal beauty libraries and shelves
+    // Affiliate Product Offers (Admin-managed writes)
+    match /product_offers/{offerId} {
+      allow get: if isValidId(offerId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(offerId)
+        && isValidProductOffer(incoming())
+        && exists(/databases/$(database)/documents/products/$(incoming().productId))
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(offerId)
+        && isValidProductOffer(incoming())
+        && incoming().id == existing().id
+        && incoming().productId == existing().productId
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(offerId);
+    }
+
+    // Public Opt-In Shared Taste Libraries (Owner-locked writes, Public-only reads)
     match /shared_libraries/{username} {
-      allow read, get, list: if true;
-      allow create, update: if isValidId(username);
-      allow delete: if request.auth != null;
+      allow get: if isValidSlug(username) && (
+        resource == null ||
+        existing().isPublic == true ||
+        (isSignedIn() && 'ownerUid' in existing() && existing().ownerUid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if existing().isPublic == true
+        || (isSignedIn() && 'ownerUid' in existing() && existing().ownerUid == request.auth.uid)
+        || isAdmin();
+      allow create: if isVerified()
+        && isValidSlug(username)
+        && isValidSharedLibrary(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().username == username
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidSlug(username)
+        && isValidSharedLibrary(incoming())
+        && incoming().username == existing().username
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            'ownerUid' in existing()
+            && existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'bio', 'avatarUrl', 'isPublic',
+              'shareWishlist', 'shareShelves', 'ranks', 'shelves',
+              'ecoPoints', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidSlug(username) && (
+        isAdmin() ||
+        (isVerified() && 'ownerUid' in existing() && existing().ownerUid == request.auth.uid)
+      );
     }
 
-    // Default deny for other collections
-    match /{document=**} {
-      allow read, write: if false;
+    // Community Feed Posts, Per-UID Likes & Owner-Locked Comments Subcollections
+    match /feed_posts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if true;
+      allow create: if isVerified()
+        && isValidId(postId)
+        && isValidFeedPostCreate(incoming(), postId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(postId)
+        && isValidFeedPostShape(incoming())
+        && incoming().id == existing().id
+        && incoming().likesCount == existing().likesCount
+        && incoming().comments == existing().comments
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            'authorUid' in existing()
+            && 'createdAt' in existing()
+            && existing().authorUid == request.auth.uid
+            && incoming().authorUid == existing().authorUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'userName', 'userAvatar', 'userCity', 'userTag', 'tier', 'rating',
+              'reviewTextEn', 'reviewTextAr', 'likedAspects', 'dislikedAspects',
+              'benefitTag', 'usageDuration', 'reviewerSkinType', 'reviewerTasteTags',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(postId) && (
+        isAdmin() ||
+        (isVerified() && 'authorUid' in existing() && existing().authorUid == request.auth.uid)
+      );
+
+      match /likes/{uid} {
+        allow get: if isValidId(postId) && isValidId(uid);
+        allow list: if isValidId(postId);
+        allow create: if isVerified()
+          && isValidId(postId)
+          && isValidId(uid)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/feed_posts/$(postId))
+          && isValidFeedLike(incoming(), postId, uid)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(postId) && isValidId(uid) && (
+          isAdmin() ||
+          (isVerified() && isOwner(uid))
+        );
+      }
+
+      match /comments/{commentId} {
+        allow get: if isValidId(postId) && isValidId(commentId);
+        allow list: if isValidId(postId);
+        allow create: if isVerified()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && exists(/databases/$(database)/documents/feed_posts/$(postId))
+          && isValidFeedComment(incoming(), postId, commentId)
+          && incoming().authorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && exists(/databases/$(database)/documents/feed_posts/$(postId))
+          && isValidFeedComment(incoming(), postId, commentId)
+          && incoming().id == existing().id
+          && incoming().postId == existing().postId
+          && incoming().authorUid == existing().authorUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              existing().authorUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(postId) && isValidId(commentId) && (
+          isAdmin() ||
+          (isVerified() && existing().authorUid == request.auth.uid)
+        );
+
+        match /likes/{uid} {
+          allow get: if isValidId(postId) && isValidId(commentId) && isValidId(uid);
+          allow list: if isValidId(postId) && isValidId(commentId);
+          allow create: if isVerified()
+            && isValidId(postId)
+            && isValidId(commentId)
+            && isValidId(uid)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/feed_posts/$(postId)/comments/$(commentId))
+            && isValidFeedCommentLike(incoming(), postId, commentId, uid)
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isValidId(postId) && isValidId(commentId) && isValidId(uid) && (
+            isAdmin() ||
+            (isVerified() && isOwner(uid))
+          );
+        }
+      }
+    }
+
+    // Frozen Legacy Collection (Preserved untouched prior to Phase 2 migration)
+    match /user_library/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
     }
   }
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Heart,
   MessageCircle,
@@ -40,15 +40,28 @@ import {
   Flag,
   EyeOff,
   BookOpen,
+  Pencil,
+  AlertCircle,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus } from '../types';
 import { ExpertTipPulse } from './ExpertTipPulse';
 import {
+  findProductByIdOrAlias,
+  findRankByIdOrAlias,
+  isProductIdInListOrAlias,
+} from '../services/productIdentity';
+import {
   subscribeToFeedPosts,
-  syncLikeToFirestore,
-  syncCommentToFirestore,
-  syncCommentsTreeToFirestore,
+  subscribeToPostLikes,
+  subscribeToPostComments,
+  subscribeToCommentLikes,
+  togglePostLikeInFirestore,
+  createFeedCommentInFirestore,
+  updateFeedCommentInFirestore,
+  deleteFeedCommentInFirestore,
+  toggleCommentLikeInFirestore,
+  deleteFeedPostInFirestore,
   countAllComments,
   syncNewPostToFirestore,
   computeBeautyTwinScore,
@@ -60,12 +73,15 @@ import {
   INITIAL_FEED_POSTS,
 } from '../services/feedService';
 import type { TasteDNAProfile } from '../services/tasteDnaService';
+import { useAuth } from '../contexts/AuthContext';
+import { resolveUserScope } from '../services/userStorage';
 
 interface CommunityFeedProps {
   products: Product[];
   userRanks: Record<string, ProductStatus>;
   tasteDna?: TasteDNAProfile;
   onOpenEducation?: () => void;
+  onOpenAuth?: () => void;
   onToggleWishlist: (productId: string) => void;
   onOpenProductDetail: (product: Product) => void;
   onToggleCompare?: (product: Product, e?: React.MouseEvent) => void;
@@ -409,6 +425,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   userRanks,
   tasteDna,
   onOpenEducation,
+  onOpenAuth,
   onToggleWishlist,
   onOpenProductDetail,
   onToggleCompare,
@@ -417,10 +434,21 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   theme,
 }) => {
   const isDark = theme === 'dark';
+  const { userProfile, isAuthenticated, isEmailVerified, firebaseUser, resendVerificationEmail } = useAuth();
+  const activeAuthorName = isAuthenticated ? userProfile.name || 'Zawq Member' : 'Guest';
+  const activeAuthorAvatar =
+    (isAuthenticated && userProfile.avatarUrl) ||
+    'https://placehold.co/120x120/0A1128/D4AF37?text=Z';
 
   // Navigation flow states matching the 8 screens in showcase
   const [currentView, setCurrentView] = useState<MainView>('discover');
-  const [posts, setPosts] = useState<FeedPost[]>(INITIAL_FEED_POSTS);
+  const [rawPosts, setRawPosts] = useState<FeedPost[]>(INITIAL_FEED_POSTS);
+  const [postLikesMap, setPostLikesMap] = useState<Record<string, { subcollectionLikesCount: number; isLiked: boolean }>>({});
+  const [postSubCommentsMap, setPostSubCommentsMap] = useState<Record<string, FeedComment[]>>({});
+  const [commentLikesMap, setCommentLikesMap] = useState<Record<string, { likesCount: number; isLiked: boolean }>>({});
+  const [feedActionNotice, setFeedActionNotice] = useState<string | null>(null);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingCommentText, setEditingCommentText] = useState<string>('');
   const [clubs, setClubs] = useState<BeautyClub[]>(INITIAL_CLUBS);
   const [notifications, setNotifications] = useState<ClubNotification[]>(INITIAL_NOTIFICATIONS);
 
@@ -444,7 +472,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   const [newClubCategory, setNewClubCategory] = useState<'Skincare' | 'Perfume' | 'Makeup' | 'Body'>('Skincare');
 
   // Friends Feed specific states (Matching Luxury_Skincare_Friends_Feed_UI_b7af1ea9.png)
-  const [activePost, setActivePost] = useState<FeedPost | null>(INITIAL_FEED_POSTS[0]);
+  const [activePostId, setActivePostId] = useState<string>(INITIAL_FEED_POSTS[0].id);
   const [postDetailCommentInput, setPostDetailCommentInput] = useState('');
   const [feedFilterTab, setFeedFilterTab] = useState<'for-you' | 'following' | 'twins' | 'all'>('for-you');
   const [activeStoryUser, setActiveStoryUser] = useState<string | null>(null);
@@ -461,7 +489,12 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   const [newPostIsSponsored, setNewPostIsSponsored] = useState(false);
   const [newPostLikedAspects, setNewPostLikedAspects] = useState('');
   const [newPostDislikedAspects, setNewPostDislikedAspects] = useState('');
-  const [moderationState, setModerationState] = useState(() => loadModerationState());
+  const activeScope = resolveUserScope(firebaseUser?.uid);
+  const [moderationState, setModerationState] = useState(() => loadModerationState(activeScope));
+  useEffect(() => {
+    setModerationState(loadModerationState(activeScope));
+    setPostMenuOpenId(null);
+  }, [activeScope]);
   const [postMenuOpenId, setPostMenuOpenId] = useState<string | null>(null);
   const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
   const [shareToastPostId, setShareToastPostId] = useState<string | null>(null);
@@ -470,7 +503,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
 
   // Dedicated Comments Modal States & Nested Threading
   const [isCommentsModalOpen, setIsCommentsModalOpen] = useState(false);
-  const [commentModalPost, setCommentModalPost] = useState<FeedPost | null>(null);
+  const [commentModalPostId, setCommentModalPostId] = useState<string | null>(null);
   const [commentModalInput, setCommentModalInput] = useState('');
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   const [replyingTo, setReplyingTo] = useState<{
@@ -487,6 +520,54 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   } | null>(null);
   const [collapsedThreads, setCollapsedThreads] = useState<Record<string, boolean>>({});
   const [commentSortBy, setCommentSortBy] = useState<'newest' | 'oldest' | 'most-liked'>('newest');
+
+  const posts: FeedPost[] = useMemo(() => {
+    const hydrateCommentLikes = (postId: string, list: FeedComment[]): FeedComment[] =>
+      list.map((c) => {
+        const stats = commentLikesMap[`${postId}::${c.id}`];
+        return {
+          ...c,
+          likesCount: stats ? stats.likesCount : c.likesCount || 0,
+          isLiked: stats ? stats.isLiked : Boolean(c.isLiked),
+          replies: c.replies ? hydrateCommentLikes(postId, c.replies) : [],
+        };
+      });
+
+    return rawPosts.map((post) => {
+      if (!post.isFirestoreBacked) {
+        return post;
+      }
+      const likesEntry = postLikesMap[post.id];
+      const baseLikes = typeof post.baseLikesCount === 'number' ? post.baseLikesCount : post.likesCount || 0;
+      const mergedLikesCount = baseLikes + (likesEntry ? likesEntry.subcollectionLikesCount : 0);
+      const isLiked = likesEntry ? likesEntry.isLiked : false;
+
+      const subComments = hydrateCommentLikes(post.id, postSubCommentsMap[post.id] || []);
+      const legacy = Array.isArray(post.legacyComments) ? post.legacyComments : post.comments || [];
+      const seenIds = new Set(subComments.map((c) => c.id));
+      const mergedComments = [
+        ...legacy.filter((c) => !seenIds.has(c.id)),
+        ...subComments,
+      ];
+
+      return {
+        ...post,
+        likesCount: mergedLikesCount,
+        isLiked,
+        comments: mergedComments,
+      };
+    });
+  }, [rawPosts, postLikesMap, postSubCommentsMap, commentLikesMap]);
+
+  const activePost = useMemo(
+    () => posts.find((p) => p.id === activePostId) || posts[0] || null,
+    [posts, activePostId]
+  );
+
+  const commentModalPost = useMemo(
+    () => (commentModalPostId ? posts.find((p) => p.id === commentModalPostId) || null : null),
+    [posts, commentModalPostId]
+  );
 
   // Helper: parse relative time string into elapsed minutes for sorting
   const parseCommentTime = (ts: string): number => {
@@ -543,12 +624,12 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
     });
   };
 
-  // Real-time synchronization with Firestore backend
+  // Real-time synchronization with Firestore backend (posts + per-user likes & comments subcollections)
   useEffect(() => {
     const unsub = subscribeToFeedPosts(
       (remotePosts) => {
         if (remotePosts && remotePosts.length > 0) {
-          setPosts(remotePosts);
+          setRawPosts(remotePosts);
         }
       },
       (error) => {
@@ -557,6 +638,93 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
     );
     return () => unsub();
   }, []);
+
+  const firestorePostIdsKey = useMemo(
+    () =>
+      rawPosts
+        .filter((p) => p.isFirestoreBacked)
+        .map((p) => p.id)
+        .sort()
+        .join(','),
+    [rawPosts]
+  );
+
+  useEffect(() => {
+    if (!firestorePostIdsKey) return;
+    const postIds = firestorePostIdsKey.split(',').filter(Boolean);
+    const currentUid = firebaseUser?.uid || null;
+    const unsubs: Array<() => void> = [];
+
+    for (const postId of postIds) {
+      unsubs.push(
+        subscribeToPostLikes(postId, currentUid, (data) => {
+          setPostLikesMap((prev) => ({ ...prev, [postId]: data }));
+        })
+      );
+      unsubs.push(
+        subscribeToPostComments(postId, (comments) => {
+          setPostSubCommentsMap((prev) => ({ ...prev, [postId]: comments }));
+        })
+      );
+    }
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [firestorePostIdsKey, firebaseUser?.uid]);
+
+  const activeSubCommentPairsKey = useMemo(() => {
+    const pairs: string[] = [];
+    const collectIds = (postId: string, list: FeedComment[]) => {
+      for (const c of list) {
+        if (c.isPersistedSubcollection) {
+          pairs.push(`${postId}::${c.id}`);
+        }
+        if (c.replies && c.replies.length > 0) {
+          collectIds(postId, c.replies);
+        }
+      }
+    };
+
+    const targetPosts = [commentModalPost, activePost].filter(
+      (p): p is FeedPost => Boolean(p && p.isFirestoreBacked)
+    );
+    const seenPost = new Set<string>();
+    for (const p of targetPosts) {
+      if (seenPost.has(p.id)) continue;
+      seenPost.add(p.id);
+      collectIds(p.id, postSubCommentsMap[p.id] || []);
+    }
+    for (const postId of Object.keys(postSubCommentsMap)) {
+      if (seenPost.has(postId)) continue;
+      const first = (postSubCommentsMap[postId] || [])[0];
+      if (first && first.isPersistedSubcollection) {
+        pairs.push(`${postId}::${first.id}`);
+      }
+    }
+    return Array.from(new Set(pairs)).sort().join(',');
+  }, [commentModalPost?.id, activePost?.id, postSubCommentsMap]);
+
+  useEffect(() => {
+    if (!activeSubCommentPairsKey) return;
+    const pairs = activeSubCommentPairsKey.split(',').filter(Boolean);
+    const currentUid = firebaseUser?.uid || null;
+    const unsubs: Array<() => void> = [];
+
+    for (const pair of pairs) {
+      const [postId, commentId] = pair.split('::');
+      if (!postId || !commentId) continue;
+      unsubs.push(
+        subscribeToCommentLikes(postId, commentId, currentUid, (data) => {
+          setCommentLikesMap((prev) => ({ ...prev, [pair]: data }));
+        })
+      );
+    }
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [activeSubCommentPairsKey, firebaseUser?.uid]);
 
   // Filtered lists
   const filteredClubs =
@@ -616,23 +784,18 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
     setIsConfirmLeaveClubOpen(false);
   };
 
-  // Toggle Follow author
+  // Toggle Follow author (client preference)
   const handleToggleFollow = (postId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    setPosts((prev) =>
-      prev.map((p) => {
-        if (p.id === postId) {
-          return { ...p, isFollowed: !p.isFollowed };
-        }
-        return p;
-      })
+    setRawPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, isFollowed: !p.isFollowed } : p))
     );
   };
 
   // Toggle translation
   const handleToggleTranslation = (postId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    setPosts((prev) =>
+    setRawPosts((prev) =>
       prev.map((p) => (p.id === postId ? { ...p, showTranslation: !p.showTranslation } : p))
     );
   };
@@ -677,31 +840,67 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
     }
   };
 
+  const ensureVerifiedSocialActor = (): boolean => {
+    if (!isAuthenticated || !firebaseUser) {
+      onOpenAuth?.();
+      return false;
+    }
+    if (!isEmailVerified) {
+      setFeedActionNotice(
+        language === 'ar'
+          ? 'يرجى تأكيد بريدكِ الإلكتروني أولاً للمشاركة بالإعجابات والتعليقات والمنشورات.'
+          : 'Please verify your email address before liking, commenting, or posting.'
+      );
+      return false;
+    }
+    setFeedActionNotice(null);
+    return true;
+  };
+
   // Submit inline quick comment from feed card
   const handleInlineCommentSubmit = async (postId: string, e: React.FormEvent) => {
     e.preventDefault();
     const text = (inlineCommentInputs[postId] || '').trim();
     if (!text) return;
+    if (!ensureVerifiedSocialActor()) return;
 
     const targetPost = posts.find((p) => p.id === postId);
     if (!targetPost) return;
 
-    const newComment: FeedComment = {
-      id: `c-${Date.now()}`,
-      userName: 'Doaa Saad',
-      userAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
-      text,
-      timestamp: 'Just now',
-      likesCount: 0,
-      isLiked: false,
-      replies: [],
-    };
+    const commentId = `c-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    const isPostAuthor = Boolean(targetPost.authorUid && firebaseUser?.uid && targetPost.authorUid === firebaseUser.uid);
 
-    const updatedComments = [...(targetPost.comments || []), newComment];
-    const updatedPost = { ...targetPost, comments: updatedComments };
-
-    setPosts((prev) => prev.map((p) => (p.id === postId ? updatedPost : p)));
-    setInlineCommentInputs((prev) => ({ ...prev, [postId]: '' }));
+    if (targetPost.isFirestoreBacked) {
+      setInlineCommentInputs((prev) => ({ ...prev, [postId]: '' }));
+      const res = await createFeedCommentInFirestore(postId, {
+        id: commentId,
+        userName: activeAuthorName,
+        userAvatar: activeAuthorAvatar,
+        text,
+        isAuthor: isPostAuthor,
+      });
+      if (!res.ok) {
+        setFeedActionNotice(res.error || 'Could not post comment.');
+        return;
+      }
+    } else {
+      const newComment: FeedComment = {
+        id: commentId,
+        authorUid: firebaseUser?.uid,
+        userName: activeAuthorName,
+        userAvatar: activeAuthorAvatar,
+        text,
+        timestamp: 'Just now',
+        isAuthor: isPostAuthor,
+        likesCount: 0,
+        isLiked: false,
+        replies: [],
+      };
+      setRawPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, comments: [...(p.comments || []), newComment] } : p))
+      );
+      setInlineCommentInputs((prev) => ({ ...prev, [postId]: '' }));
+    }
 
     confetti({
       particleCount: 25,
@@ -709,43 +908,37 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       origin: { y: 0.8 },
       colors: ['#D4AF37', '#F3E5AB'],
     });
-
-    await syncCommentsTreeToFirestore(postId, updatedComments);
   };
 
-  // Handle toggling like on a post with instant feedback & Firestore sync
-  const handleToggleLike = (post: FeedPost, e?: React.MouseEvent) => {
+  // Handle toggling like on a post via per-UID subcollection doc (/feed_posts/{postId}/likes/{uid})
+  const handleToggleLike = async (post: FeedPost, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (!ensureVerifiedSocialActor()) return;
+
     const nextLiked = !post.isLiked;
+
+    if (post.isFirestoreBacked) {
+      const res = await togglePostLikeInFirestore(post.id, nextLiked);
+      if (!res.ok) {
+        setFeedActionNotice(res.error || 'Could not update like.');
+      }
+      return;
+    }
+
     const nextCount = nextLiked ? post.likesCount + 1 : Math.max(0, post.likesCount - 1);
-
-    // Optimistically update local posts state
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === post.id
-          ? { ...p, isLiked: nextLiked, likesCount: nextCount }
-          : p
-      )
+    setRawPosts((prev) =>
+      prev.map((p) => (p.id === post.id ? { ...p, isLiked: nextLiked, likesCount: nextCount } : p))
     );
-
-    if (activePost && activePost.id === post.id) {
-      setActivePost((prev) => (prev ? { ...prev, isLiked: nextLiked, likesCount: nextCount } : null));
-    }
-
-    if (commentModalPost && commentModalPost.id === post.id) {
-      setCommentModalPost((prev) => (prev ? { ...prev, isLiked: nextLiked, likesCount: nextCount } : null));
-    }
-
-    // Sync to Firestore backend
-    syncLikeToFirestore(post.id, nextLiked, nextCount);
   };
 
   // Open dedicated comments modal for a post
   const handleOpenCommentsModal = (post: FeedPost, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    setCommentModalPost(post);
+    setCommentModalPostId(post.id);
     setIsCommentsModalOpen(true);
     setCommentModalInput('');
+    setEditingCommentId(null);
+    setEditingCommentText('');
   };
 
   // Start replying to a comment or nested reply in modal
@@ -788,16 +981,27 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
     }));
   };
 
-  // Toggle like on an individual comment or nested reply inside modal
-  const handleToggleCommentLike = async (commentId: string) => {
-    if (!commentModalPost) return;
+  // Toggle like on an individual comment via /feed_posts/{postId}/comments/{commentId}/likes/{uid}
+  const handleToggleCommentLike = async (comment: FeedComment, targetPost?: FeedPost | null) => {
+    const post = targetPost || commentModalPost || activePost;
+    if (!post) return;
+    if (!ensureVerifiedSocialActor()) return;
+
+    const nextLiked = !comment.isLiked;
+
+    if (post.isFirestoreBacked && comment.isPersistedSubcollection) {
+      const res = await toggleCommentLikeInFirestore(post.id, comment.id, nextLiked);
+      if (!res.ok) {
+        setFeedActionNotice(res.error || 'Could not update comment like.');
+      }
+      return;
+    }
 
     const toggleLikeRecursive = (list: FeedComment[]): FeedComment[] =>
       list.map((c) => {
-        if (c.id === commentId) {
-          const nextLiked = !c.isLiked;
-          const nextCount = nextLiked ? (c.likesCount || 0) + 1 : Math.max(0, (c.likesCount || 1) - 1);
-          return { ...c, isLiked: nextLiked, likesCount: nextCount };
+        if (c.id === comment.id) {
+          const count = nextLiked ? (c.likesCount || 0) + 1 : Math.max(0, (c.likesCount || 1) - 1);
+          return { ...c, isLiked: nextLiked, likesCount: count };
         }
         if (c.replies && c.replies.length > 0) {
           return { ...c, replies: toggleLikeRecursive(c.replies) };
@@ -805,85 +1009,133 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
         return c;
       });
 
-    const updatedComments = toggleLikeRecursive(commentModalPost.comments);
-    const updatedPost = { ...commentModalPost, comments: updatedComments };
+    setRawPosts((prev) =>
+      prev.map((p) => (p.id === post.id ? { ...p, comments: toggleLikeRecursive(p.comments) } : p))
+    );
+  };
 
-    setCommentModalPost(updatedPost);
-    setPosts((prev) => prev.map((p) => (p.id === updatedPost.id ? updatedPost : p)));
-    if (activePost && activePost.id === updatedPost.id) {
-      setActivePost(updatedPost);
+  // Edit own comment (only for comment owner)
+  const handleSaveEditedComment = async (postId: string, commentId: string) => {
+    const trimmed = editingCommentText.trim();
+    if (!trimmed) return;
+    if (!ensureVerifiedSocialActor()) return;
+
+    const res = await updateFeedCommentInFirestore(postId, commentId, trimmed);
+    if (!res.ok) {
+      setFeedActionNotice(res.error || 'Could not update comment.');
+      return;
     }
+    setEditingCommentId(null);
+    setEditingCommentText('');
+  };
 
-    await syncCommentsTreeToFirestore(commentModalPost.id, updatedComments);
+  // Delete own comment (only for comment owner)
+  const handleDeleteOwnComment = async (postId: string, commentId: string) => {
+    if (!ensureVerifiedSocialActor()) return;
+    const res = await deleteFeedCommentInFirestore(postId, commentId);
+    if (!res.ok) {
+      setFeedActionNotice(res.error || 'Could not delete comment.');
+    }
+  };
+
+  // Delete own post (only for post owner)
+  const handleDeleteOwnPost = async (post: FeedPost) => {
+    if (!ensureVerifiedSocialActor()) return;
+    if (post.authorUid !== firebaseUser?.uid) return;
+    if (post.isFirestoreBacked) {
+      const res = await deleteFeedPostInFirestore(post.id);
+      if (!res.ok) {
+        setFeedActionNotice(res.error || 'Could not delete post.');
+        return;
+      }
+    } else {
+      setRawPosts((prev) => prev.filter((p) => p.id !== post.id));
+    }
+    setPostMenuOpenId(null);
   };
 
   // Submit new text response or direct reply from comments modal
   const handleSubmitModalComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!commentModalInput.trim() || !commentModalPost) return;
+    if (!ensureVerifiedSocialActor()) return;
 
     setIsSubmittingComment(true);
+    const trimmed = commentModalInput.trim();
+    const isPostAuthor = Boolean(
+      commentModalPost.authorUid && firebaseUser?.uid && commentModalPost.authorUid === firebaseUser.uid
+    );
+    const commentId = replyingTo
+      ? `reply-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`
+      : `c-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
 
-    let updatedComments: FeedComment[];
-
-    if (replyingTo) {
-      // Create nested reply
-      const newReply: FeedComment = {
-        id: `reply-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        userName: 'Sarah A.',
-        userAvatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=120&auto=format&fit=crop&q=80',
-        text: commentModalInput.trim(),
-        timestamp: 'Just now',
-        parentId: replyingTo.commentId,
-        replyToUserName: replyingTo.userName,
-        likesCount: 0,
-        isLiked: false,
-        replies: [],
-      };
-
-      // Append to the root comment's replies array
-      updatedComments = commentModalPost.comments.map((rootComment) => {
-        if (rootComment.id === replyingTo.rootParentId) {
-          return {
-            ...rootComment,
-            replies: [...(rootComment.replies || []), newReply],
-          };
-        }
-        return rootComment;
+    if (commentModalPost.isFirestoreBacked) {
+      const res = await createFeedCommentInFirestore(commentModalPost.id, {
+        id: commentId,
+        userName: activeAuthorName,
+        userAvatar: activeAuthorAvatar,
+        text: trimmed,
+        isAuthor: isPostAuthor,
+        parentId: replyingTo ? replyingTo.commentId : null,
+        rootParentId: replyingTo ? replyingTo.rootParentId : null,
+        replyToUserName: replyingTo ? replyingTo.userName : null,
       });
-
-      // Ensure thread is uncollapsed so the user immediately sees their reply
-      setCollapsedThreads((prev) => ({ ...prev, [replyingTo.rootParentId]: false }));
-      setReplyingTo(null);
+      setIsSubmittingComment(false);
+      if (!res.ok) {
+        setFeedActionNotice(res.error || 'Could not submit comment.');
+        return;
+      }
+      if (replyingTo) {
+        setCollapsedThreads((prev) => ({ ...prev, [replyingTo.rootParentId]: false }));
+        setReplyingTo(null);
+      }
+      setCommentModalInput('');
     } else {
-      // Standard top-level comment
-      const newComment: FeedComment = {
-        id: `c-${Date.now()}`,
-        userName: 'Sarah A.',
-        userAvatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=120&auto=format&fit=crop&q=80',
-        text: commentModalInput.trim(),
-        timestamp: 'Just now',
-        likesCount: 0,
-        isLiked: false,
-        replies: [],
-      };
-      updatedComments = [...commentModalPost.comments, newComment];
+      let updatedComments: FeedComment[];
+      if (replyingTo) {
+        const newReply: FeedComment = {
+          id: commentId,
+          authorUid: firebaseUser?.uid,
+          userName: activeAuthorName,
+          userAvatar: activeAuthorAvatar,
+          text: trimmed,
+          timestamp: 'Just now',
+          isAuthor: isPostAuthor,
+          parentId: replyingTo.commentId,
+          rootParentId: replyingTo.rootParentId,
+          replyToUserName: replyingTo.userName,
+          likesCount: 0,
+          isLiked: false,
+          replies: [],
+        };
+        updatedComments = commentModalPost.comments.map((rootComment) =>
+          rootComment.id === replyingTo.rootParentId
+            ? { ...rootComment, replies: [...(rootComment.replies || []), newReply] }
+            : rootComment
+        );
+        setCollapsedThreads((prev) => ({ ...prev, [replyingTo.rootParentId]: false }));
+        setReplyingTo(null);
+      } else {
+        const newComment: FeedComment = {
+          id: commentId,
+          authorUid: firebaseUser?.uid,
+          userName: activeAuthorName,
+          userAvatar: activeAuthorAvatar,
+          text: trimmed,
+          timestamp: 'Just now',
+          isAuthor: isPostAuthor,
+          likesCount: 0,
+          isLiked: false,
+          replies: [],
+        };
+        updatedComments = [...commentModalPost.comments, newComment];
+      }
+      setRawPosts((prev) =>
+        prev.map((p) => (p.id === commentModalPost.id ? { ...p, comments: updatedComments } : p))
+      );
+      setCommentModalInput('');
+      setIsSubmittingComment(false);
     }
-
-    const updatedPost = {
-      ...commentModalPost,
-      comments: updatedComments,
-    };
-
-    // Optimistic UI updates
-    setCommentModalPost(updatedPost);
-    setPosts((prev) => prev.map((p) => (p.id === commentModalPost.id ? updatedPost : p)));
-    if (activePost && activePost.id === commentModalPost.id) {
-      setActivePost(updatedPost);
-    }
-
-    setCommentModalInput('');
-    setIsSubmittingComment(false);
 
     confetti({
       particleCount: 30,
@@ -891,51 +1143,78 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       origin: { y: 0.7 },
       colors: ['#D4AF37', '#F3E5AB'],
     });
-
-    // Sync to Firestore backend
-    await syncCommentsTreeToFirestore(commentModalPost.id, updatedComments);
   };
 
   // Add comment or direct reply to post detail
   const handleAddPostComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!postDetailCommentInput.trim() || !activePost) return;
+    if (!ensureVerifiedSocialActor()) return;
+
+    const trimmed = postDetailCommentInput.trim();
+    const isPostAuthor = Boolean(
+      activePost.authorUid && firebaseUser?.uid && activePost.authorUid === firebaseUser.uid
+    );
+    const commentId = detailReplyingTo
+      ? `reply-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`
+      : `c-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+
+    if (activePost.isFirestoreBacked) {
+      const res = await createFeedCommentInFirestore(activePost.id, {
+        id: commentId,
+        userName: activeAuthorName,
+        userAvatar: activeAuthorAvatar,
+        text: trimmed,
+        isAuthor: isPostAuthor,
+        parentId: detailReplyingTo ? detailReplyingTo.commentId : null,
+        rootParentId: detailReplyingTo ? detailReplyingTo.rootParentId : null,
+        replyToUserName: detailReplyingTo ? detailReplyingTo.userName : null,
+      });
+      if (!res.ok) {
+        setFeedActionNotice(res.error || 'Could not submit comment.');
+        return;
+      }
+      if (detailReplyingTo) {
+        setCollapsedThreads((prev) => ({ ...prev, [detailReplyingTo.rootParentId]: false }));
+        setDetailReplyingTo(null);
+      }
+      setPostDetailCommentInput('');
+      return;
+    }
 
     let updatedComments: FeedComment[];
-
     if (detailReplyingTo) {
       const newReply: FeedComment = {
-        id: `reply-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        userName: 'Sarah A.',
-        userAvatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=120&auto=format&fit=crop&q=80',
-        text: postDetailCommentInput.trim(),
+        id: commentId,
+        authorUid: firebaseUser?.uid,
+        userName: activeAuthorName,
+        userAvatar: activeAuthorAvatar,
+        text: trimmed,
         timestamp: 'Just now',
+        isAuthor: isPostAuthor,
         parentId: detailReplyingTo.commentId,
+        rootParentId: detailReplyingTo.rootParentId,
         replyToUserName: detailReplyingTo.userName,
         likesCount: 0,
         isLiked: false,
         replies: [],
       };
-
-      updatedComments = activePost.comments.map((rootComment) => {
-        if (rootComment.id === detailReplyingTo.rootParentId) {
-          return {
-            ...rootComment,
-            replies: [...(rootComment.replies || []), newReply],
-          };
-        }
-        return rootComment;
-      });
-
+      updatedComments = activePost.comments.map((rootComment) =>
+        rootComment.id === detailReplyingTo.rootParentId
+          ? { ...rootComment, replies: [...(rootComment.replies || []), newReply] }
+          : rootComment
+      );
       setCollapsedThreads((prev) => ({ ...prev, [detailReplyingTo.rootParentId]: false }));
       setDetailReplyingTo(null);
     } else {
       const newComment: FeedComment = {
-        id: `c-${Date.now()}`,
-        userName: 'Sarah A.',
-        userAvatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=120&auto=format&fit=crop&q=80',
-        text: postDetailCommentInput.trim(),
+        id: commentId,
+        authorUid: firebaseUser?.uid,
+        userName: activeAuthorName,
+        userAvatar: activeAuthorAvatar,
+        text: trimmed,
         timestamp: 'Just now',
+        isAuthor: isPostAuthor,
         likesCount: 0,
         isLiked: false,
         replies: [],
@@ -943,37 +1222,29 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       updatedComments = [...activePost.comments, newComment];
     }
 
-    const updatedPost = {
-      ...activePost,
-      comments: updatedComments,
-    };
-
-    setActivePost(updatedPost);
-    setPosts((prev) => prev.map((p) => (p.id === activePost.id ? updatedPost : p)));
-    if (commentModalPost && commentModalPost.id === activePost.id) {
-      setCommentModalPost(updatedPost);
-    }
+    setRawPosts((prev) =>
+      prev.map((p) => (p.id === activePost.id ? { ...p, comments: updatedComments } : p))
+    );
     setPostDetailCommentInput('');
-
-    // Sync to Firestore backend
-    await syncCommentsTreeToFirestore(activePost.id, updatedComments);
   };
 
   // Create new post handler
   const handleCreateNewPost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPostText.trim()) return;
+    if (!ensureVerifiedSocialActor()) return;
 
     const matchedProd =
-      products.find((p) => p.id === newPostSelectedProductId) || products[0];
+      findProductByIdOrAlias(products, newPostSelectedProductId) || products[0];
 
     const newPost: FeedPost = {
       id: `post-${Date.now()}`,
-      userName: 'Sarah A.',
-      userAvatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=120&auto=format&fit=crop&q=80',
+      authorUid: firebaseUser?.uid,
+      userName: activeAuthorName,
+      userAvatar: activeAuthorAvatar,
       userCity: 'Cairo, Egypt',
       userTag: `${newPostSkinType} Skin`,
-      isVerified: true,
+      isVerified: Boolean(userProfile.emailVerified),
       timestamp: 'Just now',
       productId: matchedProd.id,
       productName: matchedProd.name,
@@ -992,14 +1263,22 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       isSponsored: newPostIsSponsored,
       likedAspects: newPostLikedAspects.trim() || undefined,
       dislikedAspects: newPostDislikedAspects.trim() || undefined,
-      likesCount: 1,
-      isLiked: true,
+      likesCount: 0,
+      baseLikesCount: 0,
+      isLiked: false,
       isFollowed: false,
       showTranslation: false,
       comments: [],
+      isFirestoreBacked: true,
     };
 
-    setPosts([newPost, ...posts]);
+    const res = await syncNewPostToFirestore(newPost);
+    if (!res.ok) {
+      setFeedActionNotice(res.error || 'Could not publish review to Firestore.');
+      return;
+    }
+
+    setRawPosts((prev) => [newPost, ...prev]);
     setNewPostText('');
     setNewPostLikedAspects('');
     setNewPostDislikedAspects('');
@@ -1011,9 +1290,6 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       origin: { y: 0.6 },
       colors: ['#D4AF37', '#F3E5AB'],
     });
-
-    // Sync to Firestore backend
-    await syncNewPostToFirestore(newPost);
   };
 
   // Open club preview / description
@@ -1221,6 +1497,41 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
             </div>
           )}
 
+          {/* Email Verification / Action Notice Banner */}
+          {feedActionNotice && (
+            <div className="p-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>{feedActionNotice}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {isAuthenticated && !isEmailVerified && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await resendVerificationEmail();
+                      setFeedActionNotice(
+                        res.ok
+                          ? 'Verification email sent. Check your inbox and reload.'
+                          : res.error || 'Could not resend verification email.'
+                      );
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold text-[11px] cursor-pointer"
+                  >
+                    {language === 'ar' ? 'إعادة إرسال' : 'Resend'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFeedActionNotice(null)}
+                  className="p-1 text-amber-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* ========================================================
               TAB A: FRIENDS SOCIAL FEED (MATCHING LEFT TOGGLE SCREEN)
              ======================================================== */}
@@ -1409,7 +1720,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                     return true;
                   })
                   .map((post) => {
-                    const isWishlisted = userRanks[post.productId] === 'wishlist';
+                    const isWishlisted = findRankByIdOrAlias(userRanks, post.productId) === 'wishlist';
                     const commentsCount = countAllComments(post.comments);
                     const firstComment = post.comments && post.comments.length > 0 ? post.comments[0] : null;
                     const twinMatch = computeBeautyTwinScore(post, tasteDna, products, userRanks);
@@ -1485,27 +1796,37 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                                   isDark ? 'bg-[#10192d] border-slate-700 text-slate-200' : 'bg-white border-[#E5E5DF] text-[#0A1128]'
                                 }`}
                               >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setModerationState(hidePostLocally(post.id));
-                                    setPostMenuOpenId(null);
-                                  }}
-                                  className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left cursor-pointer ${
-                                    isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
-                                  }`}
-                                >
-                                  <EyeOff className="w-3.5 h-3.5 text-slate-400" />
-                                  <span>{language === 'ar' ? 'إخفاء المنشور' : 'Hide post'}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setModerationState(reportPostLocally(post.id, 'inappropriate_or_untrusted'));
-                                    setPostMenuOpenId(null);
-                                  }}
-                                  className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                                >
+                                {firebaseUser && post.authorUid === firebaseUser.uid && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteOwnPost(post)}
+                                    className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>{language === 'ar' ? 'حذف منشوري' : 'Delete my post'}</span>
+                                  </button>
+                                )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setModerationState(hidePostLocally(post.id, activeScope));
+                                      setPostMenuOpenId(null);
+                                    }}
+                                    className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left cursor-pointer ${
+                                      isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+                                    <span>{language === 'ar' ? 'إخفاء المنشور' : 'Hide post'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setModerationState(reportPostLocally(post.id, 'inappropriate_or_untrusted', activeScope));
+                                      setPostMenuOpenId(null);
+                                    }}
+                                    className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                                  >
                                   <Flag className="w-3.5 h-3.5" />
                                   <span>{language === 'ar' ? 'إبلاغ عن المحتوى' : 'Report content'}</span>
                                 </button>
@@ -1517,7 +1838,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                         {/* Product Kicker Line matching screenshot: ↳ {Product Name} */}
                         <div
                           onClick={() => {
-                            const matched = products.find((p) => p.id === post.productId) || products[0];
+                            const matched = findProductByIdOrAlias(products, post.productId) || products[0];
                             onOpenProductDetail(matched);
                           }}
                           className={`flex items-center gap-1.5 text-xs font-semibold hover:text-[#D4AF37] transition-colors cursor-pointer ${
@@ -1580,7 +1901,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                         {/* Main Center Product Presentation Showcase */}
                         <div
                           onClick={() => {
-                            const matched = products.find((p) => p.id === post.productId) || products[0];
+                            const matched = findProductByIdOrAlias(products, post.productId) || products[0];
                             onOpenProductDetail(matched);
                           }}
                           className="relative rounded-2xl overflow-hidden border border-slate-800 bg-[#0B1226] group cursor-pointer hover:border-[#D4AF37]/50 transition-all"
@@ -1597,7 +1918,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                           {/* Dermatologist Expert Tip pulse icon on product card */}
                           <div className="absolute top-3 left-3 z-20">
                             {(() => {
-                              const matched = products.find((p) => p.id === post.productId) || products[0];
+                              const matched = findProductByIdOrAlias(products, post.productId) || products[0];
                               return (
                                 <ExpertTipPulse
                                   product={matched}
@@ -1609,10 +1930,12 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                             })()}
                           </div>
 
-                          <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-slate-950/80 backdrop-blur-md text-[#D4AF37] text-xs font-bold border border-slate-700/60 flex items-center gap-1">
-                            <span>★</span>
-                            <span>{post.rating?.toFixed(1) || '4.9'}</span>
-                          </div>
+                          {typeof post.rating === 'number' && post.rating > 0 && (
+                            <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-slate-950/80 backdrop-blur-md text-[#D4AF37] text-xs font-bold border border-slate-700/60 flex items-center gap-1">
+                              <span>★</span>
+                              <span>{post.rating.toFixed(1)}</span>
+                            </div>
+                          )}
                         </div>
 
                         {/* Category & Ingredient Chips */}
@@ -1675,11 +1998,11 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  const matched = products.find((p) => p.id === post.productId) || products[0];
+                                  const matched = findProductByIdOrAlias(products, post.productId) || products[0];
                                   onToggleCompare(matched, e);
                                 }}
                                 className={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer border ${
-                                  comparingProductIds.includes(post.productId)
+                                  isProductIdInListOrAlias(comparingProductIds, post.productId)
                                     ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37] font-bold shadow-md'
                                     : 'bg-slate-900/80 border-slate-800 text-slate-300 hover:text-[#D4AF37] hover:border-[#D4AF37]/50'
                                 }`}
@@ -1786,7 +2109,10 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
               {/* Floating Gold Plus Action Button */}
               <div className="fixed bottom-20 md:bottom-8 right-6 z-30">
                 <button
-                  onClick={() => setIsCreatePostOpen(true)}
+                  onClick={() => {
+                    if (!ensureVerifiedSocialActor()) return;
+                    setIsCreatePostOpen(true);
+                  }}
                   className="w-14 h-14 rounded-full bg-gradient-to-tr from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 flex items-center justify-center shadow-2xl shadow-[#D4AF37]/40 hover:scale-105 active:scale-95 transition-all cursor-pointer font-bold"
                   title="Add New Post"
                 >
@@ -2333,7 +2659,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-2 gap-3.5">
                 {activeClub.shelfProducts.map((item) => {
                   const pId = item.productId || item.id;
-                  const isWishlisted = userRanks[pId] === 'wishlist';
+                  const isWishlisted = findRankByIdOrAlias(userRanks, pId) === 'wishlist';
 
                   return (
                     <div
@@ -2378,10 +2704,19 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                         <h5 className="text-xs sm:text-sm font-bold text-white truncate line-clamp-1">
                           {item.name}
                         </h5>
-                        <div className="flex items-center gap-1.5 text-[11px] text-[#D4AF37] mt-1 font-mono font-bold">
-                          <span>★</span>
-                          <span>{item.rating !== null ? item.rating.toFixed(1) : (language === 'ar' ? 'بدون تقييم' : 'Unrated')}</span>
-                          <span className="text-slate-400 text-[10px]">({item.reviewsCount ?? 0})</span>
+                        <div className="flex items-center gap-1.5 text-[11px] mt-1 font-mono font-bold">
+                          {typeof item.rating === 'number' && item.rating > 0 ? (
+                            <>
+                              <span className="text-[#D4AF37]">★ {item.rating.toFixed(1)}</span>
+                              {typeof item.reviewsCount === 'number' && item.reviewsCount > 0 && (
+                                <span className="text-slate-400 text-[10px]">({item.reviewsCount})</span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-slate-400 font-sans font-normal">
+                              {language === 'ar' ? 'بدون تقييم' : 'Unrated'}
+                            </span>
+                          )}
                         </div>
                         <span className="inline-block text-[9px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono mt-1">
                           {item.category}
@@ -2946,7 +3281,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                     {/* Left: Product Bottle Showcase */}
                     <div
                       onClick={() => {
-                        const matched = products.find((p) => p.id === post.productId) || products[0];
+                        const matched = findProductByIdOrAlias(products, post.productId) || products[0];
                         onOpenProductDetail(matched);
                       }}
                       className="relative rounded-2xl border border-slate-800 bg-[#070D1E] p-3 flex flex-col justify-between cursor-pointer group hover:border-[#D4AF37]/50 transition-all overflow-hidden"
@@ -2966,9 +3301,9 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                         <h5 className="text-xs font-bold text-white truncate">{post.productName}</h5>
                         <p className="text-[10px] text-slate-400 font-mono mt-0.5">
                           {(() => {
-                            const catalogMatch = products.find((p) => p.id === post.productId);
+                            const catalogMatch = findProductByIdOrAlias(products, post.productId);
                             return typeof catalogMatch?.priceEgp === 'number' && catalogMatch.priceEgp > 0
-                              ? `${catalogMatch.priceEgp.toLocaleString()} EGP`
+                              ? `${catalogMatch.priceEgp.toLocaleString()} EGP${catalogMatch.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
                               : post.productBrand;
                           })()}
                         </p>
@@ -3065,7 +3400,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                           onToggleWishlist(post.productId);
                         }}
                         className={`p-2 rounded-xl border transition-all cursor-pointer ${
-                          userRanks[post.productId] === 'wishlist'
+                          findRankByIdOrAlias(userRanks, post.productId) === 'wishlist'
                             ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37] shadow-md'
                             : 'bg-[#0E1736] text-slate-400 border-slate-800 hover:text-[#D4AF37] hover:border-[#D4AF37]/50'
                         }`}
@@ -3073,7 +3408,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                       >
                         <Bookmark
                           className={`w-4 h-4 ${
-                            userRanks[post.productId] === 'wishlist' ? 'fill-current' : ''
+                            findRankByIdOrAlias(userRanks, post.productId) === 'wishlist' ? 'fill-current' : ''
                           }`}
                         />
                       </button>
@@ -3086,7 +3421,10 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
           {/* Floating Gold Plus Action Button: Add Post */}
           <div className="fixed bottom-20 md:bottom-8 right-6 z-30">
             <button
-              onClick={() => setIsCreatePostOpen(true)}
+              onClick={() => {
+                if (!ensureVerifiedSocialActor()) return;
+                setIsCreatePostOpen(true);
+              }}
               className="w-14 h-14 rounded-full bg-gradient-to-tr from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 flex items-center justify-center shadow-2xl shadow-[#D4AF37]/40 hover:scale-105 active:scale-95 transition-all cursor-pointer font-bold"
               title="Add New Post"
             >
@@ -3133,14 +3471,20 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                 1/3
               </span>
 
-              {/* Rating on bottom left */}
-              <div className="absolute bottom-3 left-3 px-3 py-1 rounded-full bg-slate-950/90 backdrop-blur-md border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold flex items-center gap-1.5">
-                <span>★</span>
-                <span className="font-mono">{activePost.rating?.toFixed(1) || '4.8'}</span>
-                <span className="text-slate-400 text-[10px] font-normal">
-                  ({activePost.comments.length + 18} reviews)
-                </span>
-              </div>
+              {/* Rating / comment summary on bottom left */}
+              {(typeof activePost.rating === 'number' && activePost.rating > 0) || activePost.comments.length > 0 ? (
+                <div className="absolute bottom-3 left-3 px-3 py-1 rounded-full bg-slate-950/90 backdrop-blur-md border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold flex items-center gap-1.5">
+                  {typeof activePost.rating === 'number' && activePost.rating > 0 && (
+                    <>
+                      <span>★</span>
+                      <span className="font-mono">{activePost.rating.toFixed(1)}</span>
+                    </>
+                  )}
+                  <span className="text-slate-400 text-[10px] font-normal">
+                    ({activePost.comments.length} {language === 'ar' ? 'تعليق' : activePost.comments.length === 1 ? 'comment' : 'comments'})
+                  </span>
+                </div>
+              ) : null}
             </div>
           </div>
 
@@ -3226,9 +3570,9 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                 </h5>
                 <span className="text-[10px] text-slate-400 font-mono">
                   {(() => {
-                    const catalogMatch = products.find((p) => p.id === activePost.productId);
+                    const catalogMatch = findProductByIdOrAlias(products, activePost.productId);
                     return typeof catalogMatch?.priceEgp === 'number' && catalogMatch.priceEgp > 0
-                      ? `${catalogMatch.priceEgp.toLocaleString()} EGP`
+                      ? `${catalogMatch.priceEgp.toLocaleString()} EGP${catalogMatch.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
                       : activePost.productBrand;
                   })()}
                 </span>
@@ -3239,7 +3583,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
               <button
                 onClick={() => onToggleWishlist(activePost.productId)}
                 className={`p-1.5 rounded-xl border cursor-pointer ${
-                  userRanks[activePost.productId] === 'wishlist'
+                  findRankByIdOrAlias(userRanks, activePost.productId) === 'wishlist'
                     ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37]'
                     : 'bg-slate-900 text-slate-400 border-slate-800'
                 }`}
@@ -3495,12 +3839,12 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
             </button>
           </div>
 
-          {/* Profile Card (Matching Screen 3 in showcase) */}
+          {/* Profile Card (Authenticated User or Guest Prompt) */}
           <div className="rounded-3xl border border-[#D4AF37]/40 bg-[#0B1226] p-5 shadow-2xl text-center space-y-4">
             <div className="relative inline-block">
               <img
-                src="https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=180&auto=format&fit=crop&q=80"
-                alt="Sarah A."
+                src={activeAuthorAvatar}
+                alt={activeAuthorName}
                 className="w-20 h-20 rounded-full object-cover border-2 border-[#D4AF37] shadow-xl mx-auto"
                 referrerPolicy="no-referrer"
               />
@@ -3509,12 +3853,20 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
 
             <div>
               <h3 className="text-lg font-bold text-white flex items-center justify-center gap-1.5">
-                <span>Sarah A.</span>
-                <CheckCircle2 className="w-4 h-4 text-[#D4AF37] fill-[#D4AF37]/20" />
+                <span>{isAuthenticated ? activeAuthorName : (language === 'ar' ? 'زائرة ذوق' : 'Guest Visitor')}</span>
+                {isAuthenticated && userProfile.emailVerified && (
+                  <CheckCircle2 className="w-4 h-4 text-[#D4AF37] fill-[#D4AF37]/20" />
+                )}
               </h3>
-              <p className="text-xs text-[#D4AF37] font-mono mt-0.5">@sarah.beauty · Cairo</p>
+              <p className="text-xs text-[#D4AF37] font-mono mt-0.5">
+                {isAuthenticated
+                  ? `@${userProfile.username || 'member'}`
+                  : (language === 'ar' ? 'تصفح بدون حساب' : 'Browsing as guest')}
+              </p>
               <p className="text-xs text-slate-300 font-arabic max-w-sm mx-auto mt-2 leading-relaxed">
-                Skincare enthusiast & formula geek. Testing serums so you don't have to 🔬✨
+                {isAuthenticated
+                  ? userProfile.bio || (language === 'ar' ? 'عضوة في مجتمع ذوق للجمال' : 'Member of the Zawq beauty community')
+                  : (language === 'ar' ? 'سجلي الدخول لمشاركة تجاربكِ وتقييماتكِ مع المجتمع.' : 'Sign in to publish experiences and join beauty discussions.')}
               </p>
             </div>
 
@@ -3569,7 +3921,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
               <div
                 key={post.id}
                 onClick={() => {
-                  setActivePost(post);
+                  setActivePostId(post.id);
                   setCurrentView('post-detail');
                 }}
                 className="group relative rounded-2xl overflow-hidden border border-slate-800 bg-[#0B1226] p-2 hover:border-[#D4AF37] transition-all cursor-pointer"
@@ -4071,22 +4423,53 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                     </div>
 
                     {/* Top Comment Text */}
-                    <p className="text-slate-200 font-arabic pl-9 leading-relaxed">
-                      {comment.text}
-                    </p>
+                    {editingCommentId === comment.id ? (
+                      <div className="pl-9 flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={editingCommentText}
+                          onChange={(e) => setEditingCommentText(e.target.value)}
+                          className="flex-1 py-1.5 px-2.5 rounded-lg bg-slate-900 border border-[#D4AF37]/60 text-xs text-white focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleSaveEditedComment(commentModalPost.id, comment.id)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#D4AF37] text-slate-950 font-bold text-[10px] cursor-pointer"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCommentId(null);
+                            setEditingCommentText('');
+                          }}
+                          className="px-2 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-[10px] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-slate-200 font-arabic pl-9 leading-relaxed">
+                        {comment.text}
+                        {comment.isEdited && (
+                          <span className="ml-1.5 text-[9px] text-slate-500">(edited)</span>
+                        )}
+                      </p>
+                    )}
 
                     {/* Top Comment Action Row with Direct Reply Button */}
                     <div className="pl-9 pt-1 flex items-center justify-between text-[11px] text-slate-400">
                       <div className="flex items-center gap-4">
                         <button
-                          onClick={() => handleToggleCommentLike(comment.id)}
+                          onClick={() => handleToggleCommentLike(comment, commentModalPost)}
                           className={`flex items-center gap-1 transition-all cursor-pointer ${
                             comment.isLiked ? 'text-rose-400 font-bold' : 'hover:text-white'
                           }`}
                           title={comment.isLiked ? 'Unlike' : 'Like'}
                         >
                           <Heart className={`w-3.5 h-3.5 ${comment.isLiked ? 'fill-current text-rose-500' : ''}`} />
-                          <span>{comment.likesCount || (comment.isLiked ? 1 : 0)}</span>
+                          <span>{comment.likesCount || 0}</span>
                         </button>
 
                         {/* Direct Reply Button */}
@@ -4098,6 +4481,32 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                           <CornerDownRight className="w-3.5 h-3.5 text-[#D4AF37] group-hover:translate-x-0.5 transition-transform" />
                           <span>{language === 'ar' ? 'رد' : 'Reply'}</span>
                         </button>
+
+                        {firebaseUser &&
+                          comment.authorUid === firebaseUser.uid &&
+                          comment.isPersistedSubcollection && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCommentId(comment.id);
+                                  setEditingCommentText(comment.text);
+                                }}
+                                className="flex items-center gap-1 text-slate-400 hover:text-[#D4AF37] cursor-pointer"
+                                title="Edit comment"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteOwnComment(commentModalPost.id, comment.id)}
+                                className="flex items-center gap-1 text-slate-400 hover:text-rose-400 cursor-pointer"
+                                title="Delete comment"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </>
+                          )}
                       </div>
 
                       {/* Expand/Collapse Toggle if replies exist */}
@@ -4158,20 +4567,51 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                               <span className="text-[9px] text-slate-500 font-mono">{reply.timestamp}</span>
                             </div>
 
-                            <p className="text-slate-300 font-arabic pl-8 leading-relaxed text-xs">
-                              {reply.text}
-                            </p>
+                            {editingCommentId === reply.id ? (
+                              <div className="pl-8 flex items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={editingCommentText}
+                                  onChange={(e) => setEditingCommentText(e.target.value)}
+                                  className="flex-1 py-1 px-2 rounded-lg bg-slate-950 border border-[#D4AF37]/60 text-xs text-white focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveEditedComment(commentModalPost.id, reply.id)}
+                                  className="px-2 py-1 rounded-lg bg-[#D4AF37] text-slate-950 font-bold text-[10px] cursor-pointer"
+                                >
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCommentId(null);
+                                    setEditingCommentText('');
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 text-[10px] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <p className="text-slate-300 font-arabic pl-8 leading-relaxed text-xs">
+                                {reply.text}
+                                {reply.isEdited && (
+                                  <span className="ml-1.5 text-[9px] text-slate-500">(edited)</span>
+                                )}
+                              </p>
+                            )}
 
                             <div className="pl-8 pt-0.5 flex items-center gap-3.5 text-[10px] text-slate-400">
                               <button
-                                onClick={() => handleToggleCommentLike(reply.id)}
+                                onClick={() => handleToggleCommentLike(reply, commentModalPost)}
                                 className={`flex items-center gap-1 transition-all cursor-pointer ${
                                   reply.isLiked ? 'text-rose-400 font-bold' : 'hover:text-white'
                                 }`}
                                 title={reply.isLiked ? 'Unlike' : 'Like'}
                               >
                                 <Heart className={`w-3 h-3 ${reply.isLiked ? 'fill-current text-rose-500' : ''}`} />
-                                <span>{reply.likesCount || (reply.isLiked ? 1 : 0)}</span>
+                                <span>{reply.likesCount || 0}</span>
                               </button>
 
                               {/* Direct Reply to this reply */}
@@ -4183,6 +4623,32 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                                 <CornerDownRight className="w-3 h-3 text-[#D4AF37]" />
                                 <span>{language === 'ar' ? 'رد' : 'Reply'}</span>
                               </button>
+
+                              {firebaseUser &&
+                                reply.authorUid === firebaseUser.uid &&
+                                reply.isPersistedSubcollection && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingCommentId(reply.id);
+                                        setEditingCommentText(reply.text);
+                                      }}
+                                      className="flex items-center gap-1 text-slate-400 hover:text-[#D4AF37] cursor-pointer"
+                                      title="Edit reply"
+                                    >
+                                      <Pencil className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteOwnComment(commentModalPost.id, reply.id)}
+                                      className="flex items-center gap-1 text-slate-400 hover:text-rose-400 cursor-pointer"
+                                      title="Delete reply"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  </>
+                                )}
                             </div>
                           </div>
                         ))}
@@ -4249,8 +4715,8 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
               className="p-3.5 sm:p-4 border-t border-slate-800 bg-[#070D1E] flex items-center gap-2"
             >
               <img
-                src="https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=120&auto=format&fit=crop&q=80"
-                alt="Sarah A."
+                src={activeAuthorAvatar}
+                alt={activeAuthorName}
                 className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/50 shrink-0"
               />
               <div className="flex-1 relative">

@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { X, Sparkles, Send, Bot } from 'lucide-react';
 import { Product } from '../types';
+import {
+  deduplicateProductIdsCanonical,
+  findProductByIdOrAlias,
+  resolveProductsUniqueByIds,
+} from '../services/productIdentity';
 
 interface AIAssistantModalProps {
   isOpen: boolean;
@@ -172,8 +177,8 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
                       {language === 'ar' ? 'ترشيحات الكتالوج المناسبة لكِ:' : 'Suggested Catalog Matches:'}
                     </span>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
-                      {m.recommendedProductIds.map((pId) => {
-                        const prod = products.find((p) => p.id === pId);
+                      {deduplicateProductIdsCanonical(m.recommendedProductIds).map((pId) => {
+                        const prod = findProductByIdOrAlias(products, pId);
                         if (!prod) return null;
                         return (
                           <div
@@ -194,7 +199,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
                               </p>
                               <p className={`text-[10px] font-mono font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                                 {typeof prod.priceEgp === 'number' && prod.priceEgp > 0
-                                  ? `${prod.size ? `${prod.size} · ` : ''}${prod.priceEgp} EGP`
+                                  ? `${prod.size ? `${prod.size} · ` : ''}${prod.priceEgp} EGP${prod.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
                                   : prod.size || 'Unavailable'}
                               </p>
                             </div>
@@ -206,8 +211,9 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         onClick={() => {
-                          const matchedProds = products.filter((p) =>
-                            m.recommendedProductIds?.includes(p.id)
+                          const matchedProds = resolveProductsUniqueByIds(
+                            products,
+                            m.recommendedProductIds || []
                           );
                           onLoadIntoRankBoard(matchedProds);
                           onClose();

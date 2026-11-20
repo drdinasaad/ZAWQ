@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowLeft, Sparkles, Sprout, Star, ArrowRight } from 'lucide-react';
 import { Product, ProductStatus } from '../types';
 import { ProductCard } from './ProductCard';
+import { deduplicateCatalogProducts, findRankByIdOrAlias } from '../services/productIdentity';
 
 interface BrandPageProps {
   brandName: string;
@@ -27,8 +28,8 @@ export const BrandPage: React.FC<BrandPageProps> = ({
   const isDark = theme === 'dark';
   const [activeTab, setActiveTab] = useState<'products' | 'reviews' | 'libraries'>('products');
 
-  const brandProducts = products.filter(
-    (p) => p.brand.toLowerCase() === brandName.toLowerCase()
+  const brandProducts = deduplicateCatalogProducts(
+    products.filter((p) => p.brand.toLowerCase() === brandName.toLowerCase())
   );
 
   return (
@@ -81,8 +82,8 @@ export const BrandPage: React.FC<BrandPageProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="text-xs px-3 py-1 rounded-full bg-[#D4AF37]/15 text-[#D4AF37] border border-[#D4AF37]/30 font-semibold">
-                Official Egyptian Stockist
+              <span className="text-xs px-3 py-1 rounded-full bg-[#D4AF37]/15 text-[#D4AF37] border border-[#D4AF37]/30 font-semibold font-arabic">
+                {language === 'ar' ? 'كتالوج العلامة التجارية' : 'Brand Catalog'}
               </span>
             </div>
           </div>
@@ -158,7 +159,7 @@ export const BrandPage: React.FC<BrandPageProps> = ({
               <ProductCard
                 key={p.id}
                 product={p}
-                status={userRanks[p.id] || 'unranked'}
+                status={findRankByIdOrAlias(userRanks, p.id) || 'unranked'}
                 onOpenQuickAction={onOpenQuickAction}
                 onCardClick={onCardClick}
                 language={language}

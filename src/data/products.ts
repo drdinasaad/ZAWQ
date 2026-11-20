@@ -2,7 +2,7 @@ import { Product } from '../types';
 
 export const HERO_BANNER_IMAGE = '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg';
 
-export const INITIAL_PRODUCTS: Product[] = [
+const RAW_INITIAL_PRODUCTS: Product[] = [
   {
     id: 'lrp-effaclar',
     name: 'Effaclar Serum Ultra Concentrated',
@@ -43,7 +43,6 @@ export const INITIAL_PRODUCTS: Product[] = [
       'Capryloyl Salicylic Acid (LHA)',
       'Sodium Hydroxide',
     ],
-    amazonUrl: 'https://www.amazon.eg/s?k=la+roche+posay+effaclar+serum',
     sourceType: 'trends',
   },
   {
@@ -85,7 +84,6 @@ export const INITIAL_PRODUCTS: Product[] = [
       'Xanthan gum',
       'Isoceteth-20',
     ],
-    amazonUrl: 'https://www.amazon.eg/s?k=the+ordinary+niacinamide',
     sourceType: 'trends',
   },
   {
@@ -127,7 +125,6 @@ export const INITIAL_PRODUCTS: Product[] = [
       'Glycerin',
       'Pentylene Glycol',
     ],
-    amazonUrl: 'https://www.amazon.eg/s?k=the+ordinary+hyaluronic+acid',
     sourceType: 'editors',
   },
   {
@@ -170,7 +167,6 @@ export const INITIAL_PRODUCTS: Product[] = [
       'Melia Azadirachta Flower Extract',
       'Sodium Hyaluronate',
     ],
-    amazonUrl: 'https://www.amazon.eg/s?k=beauty+of+joseon+glow+serum',
     sourceType: 'vloggers',
   },
   {
@@ -213,7 +209,6 @@ export const INITIAL_PRODUCTS: Product[] = [
       'Ferulic Acid (0.5%)',
       'Sodium Hyaluronate',
     ],
-    amazonUrl: 'https://www.amazon.eg/s?k=skinceuticals+ce+ferulic',
     sourceType: 'editors',
   },
   {
@@ -257,7 +252,6 @@ export const INITIAL_PRODUCTS: Product[] = [
       'Panthenol',
       'Arginine',
     ],
-    amazonUrl: 'https://www.amazon.eg/s?k=cosrx+snail+96',
     sourceType: 'community',
   },
   {
@@ -299,7 +293,6 @@ export const INITIAL_PRODUCTS: Product[] = [
       'Manganese Gluconate',
       'Zinc Gluconate',
     ],
-    amazonUrl: 'https://www.amazon.eg/s?k=la+roche+posay+cicaplast+baume',
     sourceType: 'community',
   },
   {
@@ -341,7 +334,6 @@ export const INITIAL_PRODUCTS: Product[] = [
       'Ceramide AP',
       'Ceramide EOP',
     ],
-    amazonUrl: 'https://www.amazon.eg/s?k=cerave+hyaluronic+acid+serum',
     sourceType: 'editors',
   },
   {
@@ -384,7 +376,6 @@ export const INITIAL_PRODUCTS: Product[] = [
       'Cetrimonium Bromide',
       'Disodium Edta',
     ],
-    amazonUrl: 'https://www.amazon.eg/s?k=bioderma+sensibio+h2o',
     sourceType: 'community',
   },
   {
@@ -426,10 +417,17 @@ export const INITIAL_PRODUCTS: Product[] = [
       'Dipeptide Diaminobutyroyl Benzylamide Diacetate',
       'Ascorbyl Glucoside',
     ],
-    amazonUrl: 'https://www.amazon.eg/s?k=loreal+revitalift+filler+serum',
     sourceType: 'trends',
   },
 ];
+
+export const INITIAL_PRODUCTS: Product[] = RAW_INITIAL_PRODUCTS.map((product) => ({
+  ...product,
+  priceType: 'estimated',
+  priceVerified: false,
+  priceSource: null,
+  lastVerifiedAt: null,
+}));
 
 export const INITIAL_USER_RANKS: Record<string, import('../types').ProductStatus> = {
   'lrp-effaclar': 'favorite',

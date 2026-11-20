@@ -28,8 +28,16 @@ import {
   Dna,
   BarChart3,
   Trash2,
+  LogIn,
+  LogOut,
+  Mail,
+  RefreshCw,
+  AlertCircle,
+  Edit3,
+  Check,
 } from 'lucide-react';
 import { UserProfile, Product, ProductStatus } from '../types';
+import { useAuth } from '../contexts/AuthContext';
 import { CustomShelf } from '../services/store';
 import {
   loadReminderPrefs,
@@ -40,6 +48,8 @@ import {
   clearAnalyticsEvents,
   ReminderPreferences,
 } from '../services/analyticsService';
+import { resolveUserScope } from '../services/userStorage';
+import { deduplicateCatalogProducts } from '../services/productIdentity';
 
 interface ProfileViewProps {
   userProfile: UserProfile;
@@ -136,14 +146,47 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   defaultTab = 'clubs',
 }) => {
   const isDark = theme === 'dark';
+  const {
+    isAuthenticated,
+    isEmailVerified,
+    profileSyncPendingRules,
+    resendVerificationEmail,
+    refreshAuthUser,
+    logout,
+    updateProfileSettings,
+  } = useAuth();
+  const activeScope = resolveUserScope(userProfile.uid);
   const [profileTab, setProfileTab] = useState<'clubs' | 'library' | 'messages' | 'saved' | 'reviews' | 'settings'>(defaultTab);
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_SYSTEM_MESSAGES);
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(() => loadReminderPrefs());
-  const [analyticsOptOut, setAnalyticsOptOutState] = useState<boolean>(() => isAnalyticsOptedOut());
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(() =>
+    loadReminderPrefs(activeScope)
+  );
+  const [analyticsOptOut, setAnalyticsOptOutState] = useState<boolean>(() =>
+    isAnalyticsOptedOut(activeScope)
+  );
   const [analyticsTick, setAnalyticsTick] = useState(0);
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [editName, setEditName] = useState(userProfile.name || '');
+  const [editBio, setEditBio] = useState(userProfile.bio || '');
+  const [editUsername, setEditUsername] = useState(userProfile.username || '');
+  const [profileSaveStatus, setProfileSaveStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    setReminderPrefs(loadReminderPrefs(activeScope));
+    setAnalyticsOptOutState(isAnalyticsOptedOut(activeScope));
+    setVerifyNotice(null);
+    setProfileSaveStatus(null);
+  }, [activeScope]);
+
+  useEffect(() => {
+    setEditName(userProfile.isGuest ? '' : userProfile.name || '');
+    setEditBio(userProfile.bio || '');
+    setEditUsername(userProfile.username || '');
+  }, [userProfile.name, userProfile.bio, userProfile.username, userProfile.isGuest]);
 
   const [joinedClubs, setJoinedClubs] = useState<Record<string, boolean>>({
     'club-skincare': true,
@@ -316,26 +359,140 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
 
-        {/* Profile Card Header (Avatar + Name + Tagline + Live Stats) */}
+        {/* Profile Card Header (Auth-aware Avatar + Name + Verification + Live Stats) */}
         <div className="flex flex-col items-center text-center pb-4 sm:pb-5">
           <div className="relative mb-3">
             <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full p-1 bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] shadow-xl shadow-[#D4AF37]/20">
-              <img
-                src={userProfile.avatarUrl || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=240&q=80'}
-                alt={userProfile.name}
-                className="w-full h-full object-cover rounded-full filter brightness-95"
-                referrerPolicy="no-referrer"
-              />
+              {isAuthenticated && userProfile.avatarUrl ? (
+                <img
+                  src={userProfile.avatarUrl}
+                  alt={userProfile.name}
+                  className="w-full h-full object-cover rounded-full"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className={`w-full h-full rounded-full flex items-center justify-center font-serif-brand text-2xl font-bold ${isDark ? 'bg-[#0D1630] text-[#D4AF37]' : 'bg-[#FAF9F5] text-[#8C6D1F]'}`}>
+                  {isAuthenticated
+                    ? (userProfile.name || 'Z').slice(0, 2).toUpperCase()
+                    : 'Z'}
+                </div>
+              )}
             </div>
-            <span className={`absolute bottom-1 right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 ${isDark ? 'border-[#070D1E]' : 'border-white'}`} />
+            <span
+              className={`absolute bottom-1 right-1 w-4 h-4 rounded-full border-2 ${
+                isAuthenticated
+                  ? isEmailVerified
+                    ? 'bg-emerald-500'
+                    : 'bg-amber-400'
+                  : 'bg-slate-500'
+              } ${isDark ? 'border-[#070D1E]' : 'border-white'}`}
+            />
           </div>
 
           <h3 className={`text-xl sm:text-2xl font-bold font-serif-brand tracking-tight ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
-            {userProfile.name || 'Sarah A.'}
+            {isAuthenticated
+              ? userProfile.name || (language === 'ar' ? 'عضوة ذوق' : 'Zawq Member')
+              : language === 'ar' ? 'زائرة ذوق' : 'Guest Visitor'}
           </h3>
-          <p className={`text-xs mt-0.5 font-medium max-w-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-            {userProfile.bio || 'Beauty Discovery Curator · Cairo, Egypt'}
-          </p>
+
+          {isAuthenticated ? (
+            <>
+              <p className={`text-xs mt-0.5 font-medium max-w-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                {userProfile.email}
+                {userProfile.joinedDate ? ` · ${language === 'ar' ? 'عضوة منذ' : 'Joined'} ${userProfile.joinedDate}` : ''}
+              </p>
+              {userProfile.bio && (
+                <p className={`text-xs mt-1 max-w-sm ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                  {userProfile.bio}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-2.5">
+                {isEmailVerified ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-arabic">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>{language === 'ar' ? 'البريد مفعّل' : 'Email Verified'}</span>
+                  </span>
+                ) : (
+                  <div className="w-full max-w-sm mt-1 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-2 font-arabic">
+                    <div className="flex items-center justify-center gap-1.5 text-amber-400 font-semibold">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {language === 'ar'
+                          ? 'يرجى تأكيد بريدكِ الإلكتروني لتأمين حسابكِ'
+                          : 'Please verify your email address'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        disabled={verifyBusy}
+                        onClick={async () => {
+                          setVerifyBusy(true);
+                          const res = await resendVerificationEmail();
+                          setVerifyBusy(false);
+                          setVerifyNotice(
+                            res.ok
+                              ? language === 'ar'
+                                ? 'تم إرسال رابط التفعيل إلى بريدكِ.'
+                                : 'Verification email sent.'
+                              : res.error || 'Error'
+                          );
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[#D4AF37] text-slate-950 font-bold text-[11px] cursor-pointer disabled:opacity-60"
+                      >
+                        {language === 'ar' ? 'إعادة إرسال الرابط' : 'Resend Email'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={verifyBusy}
+                        onClick={async () => {
+                          setVerifyBusy(true);
+                          await refreshAuthUser();
+                          setVerifyBusy(false);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                          isDark ? 'border-slate-700 text-slate-200' : 'border-slate-300 text-slate-800'
+                        }`}
+                      >
+                        <RefreshCw className={`w-3 h-3 ${verifyBusy ? 'animate-spin' : ''}`} />
+                        <span>{language === 'ar' ? 'تحديث' : 'Refresh'}</span>
+                      </button>
+                    </div>
+                    {verifyNotice && <p className="text-[11px] text-emerald-400">{verifyNotice}</p>}
+                  </div>
+                )}
+
+                {profileSyncPendingRules && (
+                  <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-slate-800/70 text-slate-300 border border-slate-700 font-arabic">
+                    {language === 'ar'
+                      ? 'بانتظار نشر قواعد Firestore لحفظ الملف سحابياً'
+                      : 'Cloud profile sync pending Firestore rules deployment'}
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className={`w-full max-w-sm mt-3 p-4 rounded-2xl border space-y-2.5 font-arabic ${
+              isDark ? 'bg-[#090F24] border-[#D4AF37]/30' : 'bg-[#FAF9F5] border-[#D4AF37]/40'
+            }`}>
+              <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                {language === 'ar'
+                  ? 'أنتِ تتصفحين حالياً كزائرة. سجلي الدخول أو أنشئي حساباً لحفظ مكتبتكِ وتقييماتكِ بأمان.'
+                  : 'You are browsing as a guest visitor. Sign in or create an account to save your personal beauty library.'}
+              </p>
+              {onOpenAuth && (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs flex items-center justify-center gap-2 hover:brightness-105 cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>{language === 'ar' ? 'تسجيل الدخول / إنشاء حساب' : 'Sign In / Create Account'}</span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Real Live Stats Row */}
           <div className={`grid grid-cols-4 gap-2 w-full max-w-sm mt-4 pt-3.5 border-t text-center font-mono ${isDark ? 'border-slate-800/80' : 'border-[#E5E5DF]'}`}>
@@ -612,7 +769,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
            ======================================================== */}
         {profileTab === 'library' && (
           <div className="pt-4 space-y-4 animate-in fade-in duration-200">
-            {/* Branded Canonical Short URL Share Banner */}
+            {/* Branded Canonical Short URL Share Banner (Private by default) */}
             <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
               isDark ? 'bg-[#090F24] border-[#D4AF37]/35' : 'bg-slate-50 border-[#E5E5DF] shadow-xs'
             }`}>
@@ -620,32 +777,36 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="flex items-center gap-2">
                   <Globe className="w-4 h-4 text-[#D4AF37]" />
                   <span className={`text-xs font-bold font-arabic ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
-                    {language === 'ar' ? 'رابط مكتبتكِ المعتمدة' : 'Your Branded Public Library'}
+                    {language === 'ar' ? 'رابط مكتبتكِ الشخصية' : 'Your Personal Library Link'}
                   </span>
                   <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold font-arabic ${
-                    userProfile.isLibraryPublic !== false
+                    userProfile.isLibraryPublic === true
                       ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                      : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                      : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
                   }`}>
-                    {userProfile.isLibraryPublic !== false
+                    {userProfile.isLibraryPublic === true
                       ? (language === 'ar' ? '🌐 عامة' : '🌐 Public')
-                      : (language === 'ar' ? '🔒 خاصة' : '🔒 Private')}
+                      : (language === 'ar' ? '🔒 خاصة (افتراضي)' : '🔒 Private')}
                   </span>
                 </div>
                 <p className="text-xs font-mono text-[#D4AF37]">
-                  zawq.app/library/{userProfile.username || 'sarah_a'}
+                  {userProfile.username
+                    ? `zawq.app/library/${userProfile.username}`
+                    : language === 'ar'
+                    ? 'اختاري اسماً للمكتبة من الإعدادات عند الرغبة في المشاركة'
+                    : 'Set a custom handle in Settings when you choose to share'}
                 </p>
               </div>
 
               <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-                {onViewPublicLibrary && (
+                {onViewPublicLibrary && userProfile.username && (
                   <button
-                    onClick={() => onViewPublicLibrary(userProfile.username || 'sarah_a')}
+                    onClick={() => onViewPublicLibrary(userProfile.username!)}
                     className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors ${
                       isDark ? 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white' : 'border-slate-300 bg-white text-slate-700'
                     }`}
                   >
-                    {language === 'ar' ? 'معاينة كزائر' : 'Preview'}
+                    {language === 'ar' ? 'معاينة' : 'Preview'}
                   </button>
                 )}
                 {onShareLibrary && (
@@ -891,7 +1052,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </h4>
 
             <div className="space-y-2">
-              {products.slice(0, 4).map((prod) => (
+              {deduplicateCatalogProducts(products).slice(0, 4).map((prod) => (
                 <div
                   key={prod.id}
                   onClick={() => onOpenProductDetail && onOpenProductDetail(prod)}
@@ -916,7 +1077,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
                   <span className={`text-xs font-mono font-bold shrink-0 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                     {typeof prod.priceEgp === 'number' && prod.priceEgp > 0
-                      ? `${prod.priceEgp.toLocaleString()} EGP`
+                      ? `${prod.priceEgp.toLocaleString()} EGP${prod.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
                       : language === 'ar' ? 'السعر غير متوفر' : 'Unavailable'}
                   </span>
                 </div>
@@ -958,7 +1119,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             TAB 6: SETTINGS (MOVED ICONS: Language, Eco Points, Notifications, Theme)
            ======================================================== */}
         {profileTab === 'settings' && (() => {
-          const summary = getAnalyticsSummary();
+          const summary = getAnalyticsSummary(activeScope);
           const cardClass = isDark
             ? 'p-3.5 rounded-2xl bg-[#090F24] border border-slate-800'
             : 'p-3.5 rounded-2xl bg-[#FAF9F5] border border-[#E5E5DF]';
@@ -981,6 +1142,130 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 Preferences
               </span>
             </div>
+
+            {/* 0. Authenticated Account & Profile Editor or Sign In */}
+            {isAuthenticated ? (
+              <div className={`${cardClass} space-y-3`}>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Edit3 className="w-4 h-4 text-[#D4AF37]" />
+                    <span className={`text-xs font-bold ${titleClass}`}>
+                      {language === 'ar' ? 'تعديل الملف الشخصي' : 'Edit Account Profile'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await logout();
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1 rounded-xl border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 text-xs font-semibold cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>{language === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className={`block text-[11px] mb-1 ${subClass}`}>
+                      {language === 'ar' ? 'الاسم المعروض' : 'Display Name'}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      className={`w-full text-xs px-3 py-2 rounded-xl border focus:outline-none focus:border-[#D4AF37] ${
+                        isDark ? 'bg-[#0D1630] border-slate-700 text-white' : 'bg-white border-[#E5DFD3] text-[#0A1128]'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className={`block text-[11px] mb-1 ${subClass}`}>
+                      {language === 'ar' ? 'اسم المستخدم للمكتبة (اختياري)' : 'Library Handle (optional)'}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={editUsername}
+                      onChange={(e) => setEditUsername(e.target.value)}
+                      placeholder="my_beauty_shelf"
+                      dir="ltr"
+                      className={`w-full text-xs px-3 py-2 rounded-xl border focus:outline-none focus:border-[#D4AF37] ${
+                        isDark ? 'bg-[#0D1630] border-slate-700 text-white' : 'bg-white border-[#E5DFD3] text-[#0A1128]'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className={`block text-[11px] mb-1 ${subClass}`}>
+                    {language === 'ar' ? 'نبذة قصيرة' : 'Bio'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={280}
+                    value={editBio}
+                    onChange={(e) => setEditBio(e.target.value)}
+                    placeholder={language === 'ar' ? 'اهتماماتكِ بالعناية والعطور...' : 'Your skincare & fragrance focus...'}
+                    className={`w-full text-xs px-3 py-2 rounded-xl border focus:outline-none focus:border-[#D4AF37] ${
+                      isDark ? 'bg-[#0D1630] border-slate-700 text-white' : 'bg-white border-[#E5DFD3] text-[#0A1128]'
+                    }`}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-emerald-400">
+                    {profileSaveStatus || ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await updateProfileSettings({
+                        displayName: editName.trim() || userProfile.name,
+                        bio: editBio.trim(),
+                        username: editUsername.trim(),
+                      });
+                      setProfileSaveStatus(
+                        res.syncedToFirestore
+                          ? language === 'ar'
+                            ? 'تم حفظ التعديلات بنجاح'
+                            : 'Profile saved'
+                          : language === 'ar'
+                          ? 'تم الحفظ في الجلسة (بانتظار نشر قواعد Firestore)'
+                          : 'Saved in session (pending Firestore rules deploy)'
+                      );
+                      setTimeout(() => setProfileSaveStatus(null), 3500);
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-xs cursor-pointer hover:brightness-105"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{language === 'ar' ? 'حفظ التغييرات' : 'Save Profile'}</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              onOpenAuth && (
+                <div className={`${cardClass} flex items-center justify-between`}>
+                  <div className="flex items-center gap-3">
+                    <div className={iconBoxClass}>
+                      <Mail className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <span className={`text-xs font-bold block ${titleClass}`}>
+                        {language === 'ar' ? 'الحساب والمزامنة' : 'Account & Sync'}
+                      </span>
+                      <span className={`text-[11px] ${subClass}`}>
+                        {language === 'ar' ? 'سجلي الدخول لحفظ مكتبتكِ عبر الأجهزة' : 'Sign in to sync your library across devices'}
+                      </span>
+                    </div>
+                  </div>
+                  <button type="button" onClick={onOpenAuth} className={btnClass}>
+                    {language === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
+                  </button>
+                </div>
+              )
+            )}
 
             {/* 1. Language Selection */}
             <div className={`${cardClass} flex items-center justify-between`}>
@@ -1089,7 +1374,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   checked={reminderPrefs.weeklyRoutineCheckIn}
                   onChange={(e) =>
                     setReminderPrefs(
-                      saveReminderPrefs({ ...reminderPrefs, weeklyRoutineCheckIn: e.target.checked })
+                      saveReminderPrefs(
+                        { ...reminderPrefs, weeklyRoutineCheckIn: e.target.checked },
+                        activeScope
+                      )
                     )
                   }
                   className="w-4 h-4 accent-[#D4AF37] cursor-pointer"
@@ -1107,7 +1395,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   checked={reminderPrefs.discoveryDigest}
                   onChange={(e) =>
                     setReminderPrefs(
-                      saveReminderPrefs({ ...reminderPrefs, discoveryDigest: e.target.checked })
+                      saveReminderPrefs(
+                        { ...reminderPrefs, discoveryDigest: e.target.checked },
+                        activeScope
+                      )
                     )
                   }
                   className="w-4 h-4 accent-[#D4AF37] cursor-pointer"
@@ -1142,7 +1433,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     checked={!analyticsOptOut}
                     onChange={(e) => {
                       const nextOptOut = !e.target.checked;
-                      setAnalyticsOptedOut(nextOptOut);
+                      setAnalyticsOptedOut(nextOptOut, activeScope);
                       setAnalyticsOptOutState(nextOptOut);
                     }}
                     className="w-4 h-4 accent-[#D4AF37] cursor-pointer"
@@ -1156,7 +1447,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      clearAnalyticsEvents();
+                      clearAnalyticsEvents(activeScope);
                       setAnalyticsTick((t) => t + 1);
                     }}
                     className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-500 text-[11px] font-semibold hover:bg-rose-500/10 cursor-pointer"

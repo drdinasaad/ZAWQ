@@ -19,6 +19,8 @@ import {
   uploadProductsToFirestoreClient,
   convertRawJsonToAppProducts
 } from '../services/firebaseUploader';
+import { db as defaultAppDb, auth, FIRESTORE_DATABASE_ID } from '../services/firebase';
+import { verifyFirebaseAdminAccess } from '../services/adminAuthService';
 
 interface FirebaseSyncModalProps {
   isOpen: boolean;
@@ -35,13 +37,16 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 109, lastItem: '' });
   const [copiedCmd, setCopiedCmd] = useState(false);
-  const [firebaseConfigText, setFirebaseConfigText] = useState('');
   const [uploadLog, setUploadLog] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
   const rawProducts = convertRawJsonToAppProducts();
+  const samplePricedCount = rawProducts.filter(
+    (p) => typeof p.samplePriceEgp === 'number' && p.samplePriceEgp > 0
+  ).length;
+  const uniqueBrandCount = new Set(rawProducts.map((p) => p.brand).filter(Boolean)).size;
 
   const handleQuickSync = () => {
     setIsProcessing(true);
@@ -64,38 +69,29 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
 
   const handleClientFirestoreUpload = async () => {
     setIsProcessing(true);
-    setUploadLog(['Starting client-side Firestore batch upload...']);
+    setStatusMessage(null);
+    setUploadLog(['Checking Firebase verified administrator session...']);
 
     try {
-      // Check if user has entered custom config or if existing app config is present
-      const { initializeApp, getApps } = await import('firebase/app');
-      const { getFirestore } = await import('firebase/firestore');
-
-      let app;
-      if (firebaseConfigText.trim()) {
-        const parsed = JSON.parse(firebaseConfigText);
-        app = initializeApp(parsed, `zawq-admin-${Date.now()}`);
-        setUploadLog((prev) => [...prev, 'Initialized Firebase app from provided credentials.']);
-      } else {
-        const existing = getApps();
-        if (existing.length > 0) {
-          app = existing[0];
-          setUploadLog((prev) => [...prev, 'Using active Firebase application instance.']);
-        } else {
-          // If no config provided, run local sync and prompt
-          setUploadLog((prev) => [
-            ...prev,
-            'No Firebase client config detected. Please paste your firebaseConfig JSON or use the Node.js Admin script.'
-          ]);
-          setIsProcessing(false);
-          return;
-        }
+      const adminCheck = await verifyFirebaseAdminAccess(auth.currentUser);
+      if (!adminCheck.isAdmin) {
+        const reasonMsg =
+          adminCheck.reason === 'email-not-verified'
+            ? 'Your Firebase account email is not verified. Verify your email before writing catalog data.'
+            : 'Verified Firebase admin session required (dinasaad808@gmail.com or /admins/{uid}).';
+        setUploadLog((prev) => [...prev, `Blocked: ${reasonMsg}`]);
+        setStatusMessage(reasonMsg);
+        return;
       }
 
-      const db = getFirestore(app);
-      setUploadLog((prev) => [...prev, `Uploading ${rawProducts.length} items to 'products' collection in batches of 400...`]);
+      setUploadLog((prev) => [
+        ...prev,
+        `Verified admin: ${auth.currentUser?.email || auth.currentUser?.uid}`,
+        `Using centralized Firestore database '${FIRESTORE_DATABASE_ID}'.`,
+        `Uploading ${rawProducts.length} items to 'products' collection in batches of 400...`,
+      ]);
 
-      const res = await uploadProductsToFirestoreClient(db, (current, total, lastItem) => {
+      const res = await uploadProductsToFirestoreClient(defaultAppDb, (current, total, lastItem) => {
         setProgress({ current, total, lastItem });
         setUploadLog((prev) => [...prev, `[Batch committed] ${current}/${total}: ${lastItem}`]);
       });
@@ -110,7 +106,7 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
       onSuccess(res.totalUploaded);
     } catch (err) {
       setUploadLog((prev) => [...prev, `Error: ${err instanceof Error ? err.message : String(err)}`]);
-      setStatusMessage(`Upload failed. See log below or use the Node.js Admin script.`);
+      setStatusMessage(`Upload failed. Confirm verified admin access or use the Node.js Admin script.`);
     } finally {
       setIsProcessing(false);
     }
@@ -156,7 +152,7 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-500">
-              Upload all 90+ real products from your JSON file into your Firebase Firestore <span className="font-mono text-slate-700">'products'</span> collection and live catalog.
+              Upload all {rawProducts.length} catalog products from your JSON file into your Firebase Firestore <span className="font-mono text-slate-700">'products'</span> collection and live catalog.
             </p>
           </div>
         </div>
@@ -215,7 +211,7 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
                 <span>Instant App Catalog Activation</span>
               </h3>
               <p className="text-xs text-amber-900/80 leading-relaxed">
-                Immediately updates the application's catalog with all <strong>{rawProducts.length} real products</strong> (La Roche-Posay, Kiehl's, SKIN1004, Dior, Chanel, Lattafa, COSRX, Beauty of Joseon, etc.) including high-res photos, 2ml sample prices, full prices in EGP, and affiliate store links.
+                Immediately updates the application's catalog with all <strong>{rawProducts.length} catalog products</strong> (La Roche-Posay, Kiehl's, SKIN1004, Dior, Chanel, Lattafa, COSRX, Beauty of Joseon, etc.) including catalog photos, 2ml sample reference prices, full prices in EGP, and sanitized product metadata (unverified merchant and placeholder URLs are stripped).
               </p>
             </div>
 
@@ -225,16 +221,18 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
                 <div className="text-[10px] text-slate-500">Products</div>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-base font-bold text-slate-900">45+</div>
-                <div className="text-[10px] text-slate-500">Luxury Brands</div>
+                <div className="text-base font-bold text-slate-900">{uniqueBrandCount}</div>
+                <div className="text-[10px] text-slate-500">Brands</div>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-base font-bold text-slate-900">100%</div>
-                <div className="text-[10px] text-slate-500">Real Sample Prices</div>
+                <div className="text-base font-bold text-slate-900">
+                  {samplePricedCount}/{rawProducts.length}
+                </div>
+                <div className="text-[10px] text-slate-500">With Sample Prices</div>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-base font-bold text-slate-900">Amazon & Noon</div>
-                <div className="text-[10px] text-slate-500">Affiliate Links</div>
+                <div className="text-base font-bold text-slate-900">Sanitized</div>
+                <div className="text-[10px] text-slate-500">Merchant Links Pending</div>
               </div>
             </div>
 
@@ -303,20 +301,8 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
                 <span>Upload from Browser via Firebase Client SDK</span>
               </div>
               <p className="text-slate-600 leading-relaxed">
-                Paste your web app Firebase configuration below (from Firebase Console &rarr; Project Settings &rarr; General &rarr; Your apps &rarr; SDK setup and configuration).
+                Uses your currently signed-in, email-verified Firebase administrator session against the centralized named Firestore database (<code className="font-mono text-slate-800">{FIRESTORE_DATABASE_ID}</code>).
               </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-700">
-                Firebase Web Config JSON (optional if already initialized):
-              </label>
-              <textarea
-                value={firebaseConfigText}
-                onChange={(e) => setFirebaseConfigText(e.target.value)}
-                placeholder={`{\n  "apiKey": "AIzaSy...",\n  "authDomain": "zawq.firebaseapp.com",\n  "projectId": "zawq-XXXX",\n  "storageBucket": "zawq.appspot.com"\n}`}
-                className="w-full h-24 p-3 rounded-xl border border-slate-200 font-mono text-[11px] focus:outline-none focus:border-[#D4AF37] bg-white text-slate-800"
-              />
             </div>
 
             {uploadLog.length > 0 && (

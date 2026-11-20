@@ -1,4 +1,21 @@
 import { Product, ProductStatus } from '../types';
+import {
+  StorageLike,
+  StorageScope,
+  USER_SCOPED_KEYS,
+  getActiveStorageScope,
+  getDefaultStorage,
+  readScopedJson,
+  removeScopedKey,
+  writeScopedJson,
+} from './userStorage';
+import {
+  deduplicateCatalogProducts,
+  findRankByIdOrAlias,
+  isProductIdInListOrAlias,
+  resolveCanonicalProductId,
+} from './productIdentity';
+import { classifyCatalogProductPrice } from './catalogSanitizer';
 
 export interface TasteInteractionLog {
   productId: string;
@@ -50,8 +67,8 @@ export interface DNAInsightSummary {
   summaryAr: string;
 }
 
-const STORAGE_KEY = 'zawq_taste_dna_v1';
-const DAILY_STORAGE_KEY = 'zawq_daily_discovery_v1';
+const STORAGE_KEY = USER_SCOPED_KEYS.TASTE_DNA;
+const DAILY_STORAGE_KEY = USER_SCOPED_KEYS.DAILY_DISCOVERY;
 
 export const DEFAULT_TASTE_DNA: TasteDNAProfile = {
   interests: [],
@@ -76,11 +93,13 @@ export const DEFAULT_TASTE_DNA: TasteDNAProfile = {
 
 const clampWeight = (val: number) => Math.max(-15, Math.min(25, val));
 
-export function loadTasteDNA(): TasteDNAProfile {
+export function loadTasteDNA(
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): TasteDNAProfile {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_TASTE_DNA;
-    const parsed = JSON.parse(raw);
+    const parsed = readScopedJson<Partial<TasteDNAProfile> | null>(scope, STORAGE_KEY, null, storage);
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_TASTE_DNA;
     return {
       ...DEFAULT_TASTE_DNA,
       ...parsed,
@@ -104,26 +123,29 @@ export function loadTasteDNA(): TasteDNAProfile {
   }
 }
 
-export function saveTasteDNA(profile: TasteDNAProfile): TasteDNAProfile {
+export function saveTasteDNA(
+  profile: TasteDNAProfile,
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): TasteDNAProfile {
   const next: TasteDNAProfile = {
     ...profile,
     updatedAt: new Date().toISOString(),
   };
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {}
+  writeScopedJson(scope, STORAGE_KEY, next, storage);
   return next;
 }
 
-export function resetTasteDNA(): TasteDNAProfile {
+export function resetTasteDNA(
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): TasteDNAProfile {
   const fresh: TasteDNAProfile = {
     ...DEFAULT_TASTE_DNA,
     updatedAt: new Date().toISOString(),
   };
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
-    localStorage.removeItem(DAILY_STORAGE_KEY);
-  } catch {}
+  writeScopedJson(scope, STORAGE_KEY, fresh, storage);
+  removeScopedKey(scope, DAILY_STORAGE_KEY, storage);
   return fresh;
 }
 
@@ -141,7 +163,9 @@ const ACTION_DELTA: Record<TasteInteractionLog['action'], number> = {
 export function recordInteractionSignal(
   current: TasteDNAProfile,
   action: TasteInteractionLog['action'],
-  product: Product
+  product: Product,
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
 ): TasteDNAProfile {
   const delta = ACTION_DELTA[action] ?? 0;
   const catWeights = { ...current.interactionSignals.categoryWeights };
@@ -168,15 +192,19 @@ export function recordInteractionSignal(
     ...current.interactionSignals.history.slice(0, 49),
   ];
 
-  return saveTasteDNA({
-    ...current,
-    interactionSignals: {
-      categoryWeights: catWeights,
-      brandWeights,
-      ingredientWeights: ingWeights,
-      history: nextHistory,
+  return saveTasteDNA(
+    {
+      ...current,
+      interactionSignals: {
+        categoryWeights: catWeights,
+        brandWeights,
+        ingredientWeights: ingWeights,
+        history: nextHistory,
+      },
     },
-  });
+    scope,
+    storage
+  );
 }
 
 const CONCERN_KEYWORDS: Record<string, string[]> = {
@@ -344,19 +372,41 @@ export function computeTasteMatch(
     }
   }
 
-  // 7. Budget check against verified full-size prices only
+  // 7. Budget check: distinguish verified merchant prices from estimated catalog prices.
+  // Estimated catalog prices yield preliminary/indicative guidance only (never confirmed fit or verified savings).
   let passesBudget = true;
   if (profile.budgetMaxEgp !== null) {
-    const full = typeof product.priceEgp === 'number' ? product.priceEgp : null;
+    const full = typeof product.priceEgp === 'number' && Number.isFinite(product.priceEgp) && product.priceEgp > 0
+      ? product.priceEgp
+      : null;
+    const priceStatus = classifyCatalogProductPrice(product);
     if (full !== null && full <= profile.budgetMaxEgp) {
       score += 6;
-      reasonsEn.push(`Full size fits within your ${profile.budgetMaxEgp} EGP comfort budget`);
-      reasonsAr.push(`سعر الحجم الكامل ضمن ميزانيتكِ (${profile.budgetMaxEgp} ج.م)`);
+      if (priceStatus.priceVerified) {
+        reasonsEn.push(`Verified price (${full} EGP) fits within your ${profile.budgetMaxEgp} EGP comfort budget`);
+        reasonsAr.push(`السعر الموثق (${full} ج.م) ضمن ميزانيتكِ (${profile.budgetMaxEgp} ج.م)`);
+      } else {
+        reasonsEn.push(
+          `Estimated catalog price (~${full} EGP) appears near your ${profile.budgetMaxEgp} EGP budget (preliminary)`
+        );
+        reasonsAr.push(
+          `السعر التقديري بالكتالوج (~${full} ج.م) يبدو مبدئياً ضمن ميزانيتكِ (${profile.budgetMaxEgp} ج.م)`
+        );
+      }
     } else if (full !== null && full > profile.budgetMaxEgp) {
       passesBudget = false;
       score -= 10;
-      cautionsEn.push(`Full size (${full} EGP) exceeds ${profile.budgetMaxEgp} EGP budget`);
-      cautionsAr.push(`الحجم الكامل (${full} ج.م) يتجاوز ميزانيتكِ المحددة`);
+      if (priceStatus.priceVerified) {
+        cautionsEn.push(`Verified price (${full} EGP) exceeds ${profile.budgetMaxEgp} EGP budget`);
+        cautionsAr.push(`السعر الموثق (${full} ج.م) يتجاوز ميزانيتكِ المحددة`);
+      } else {
+        cautionsEn.push(
+          `Estimated catalog price (~${full} EGP) may exceed your ${profile.budgetMaxEgp} EGP budget (preliminary)`
+        );
+        cautionsAr.push(
+          `السعر التقديري بالكتالوج (~${full} ج.م) قد يتجاوز مبدئياً ميزانيتكِ (${profile.budgetMaxEgp} ج.م)`
+        );
+      }
     }
   }
 
@@ -371,7 +421,7 @@ export function computeTasteMatch(
   }
 
   // Direct status adjustment if skipped
-  if (userRanks[product.id] === 'skip') {
+  if (findRankByIdOrAlias(userRanks, product.id) === 'skip') {
     score = Math.min(score, 25);
   }
 
@@ -394,9 +444,11 @@ export function synthesizeDNAInsights(
   userRanks: Record<string, ProductStatus>,
   profile: TasteDNAProfile
 ): DNAInsightSummary {
-  const likedProducts = products.filter(
-    (p) => userRanks[p.id] === 'favorite' || userRanks[p.id] === 'recommend' || userRanks[p.id] === 'wishlist'
-  );
+  const uniqueProducts = deduplicateCatalogProducts(products);
+  const likedProducts = uniqueProducts.filter((p) => {
+    const rank = findRankByIdOrAlias(userRanks, p.id);
+    return rank === 'favorite' || rank === 'recommend' || rank === 'wishlist';
+  });
 
   const signalCount = likedProducts.length + (profile.onboardingCompleted ? 3 : 0);
 
@@ -429,7 +481,7 @@ export function synthesizeDNAInsights(
   }
 
   for (const p of likedProducts) {
-    const weight = userRanks[p.id] === 'favorite' ? 2 : 1;
+    const weight = findRankByIdOrAlias(userRanks, p.id) === 'favorite' ? 2 : 1;
     catCounts[p.category] = (catCounts[p.category] || 0) + weight;
     brandCounts[p.brand] = (brandCounts[p.brand] || 0) + weight;
     if (Array.isArray(p.ingredients)) {
@@ -496,27 +548,33 @@ function getTodayKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function loadDismissedDailyIds(): string[] {
+export function loadDismissedDailyIds(
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): string[] {
   try {
-    const raw = localStorage.getItem(DAILY_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: DailyState = JSON.parse(raw);
-    if (parsed.dateKey !== getTodayKey()) return [];
+    const parsed = readScopedJson<DailyState | null>(scope, DAILY_STORAGE_KEY, null, storage);
+    if (!parsed || parsed.dateKey !== getTodayKey()) return [];
     return Array.isArray(parsed.dismissedIds) ? parsed.dismissedIds : [];
   } catch {
     return [];
   }
 }
 
-export function dismissDailyPick(productId: string): string[] {
-  const current = loadDismissedDailyIds();
-  const next = Array.from(new Set([...current, productId]));
-  try {
-    localStorage.setItem(
-      DAILY_STORAGE_KEY,
-      JSON.stringify({ dateKey: getTodayKey(), dismissedIds: next })
-    );
-  } catch {}
+export function dismissDailyPick(
+  productId: string,
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): string[] {
+  const current = loadDismissedDailyIds(scope, storage);
+  const canonicalId = resolveCanonicalProductId(productId);
+  const next = Array.from(new Set([...current, canonicalId]));
+  writeScopedJson(
+    scope,
+    DAILY_STORAGE_KEY,
+    { dateKey: getTodayKey(), dismissedIds: next },
+    storage
+  );
   return next;
 }
 
@@ -526,14 +584,20 @@ export function getDailyDiscoveryPicks(
   userRanks: Record<string, ProductStatus>,
   dismissedIds: string[]
 ): { product: Product; match: TasteMatchResult }[] {
+  const uniqueProducts = deduplicateCatalogProducts(products);
   // Prefer unexplored (unranked) catalog items not dismissed today
-  const candidates = products.filter((p) => {
-    const status = userRanks[p.id];
+  const candidates = uniqueProducts.filter((p) => {
+    const status = findRankByIdOrAlias(userRanks, p.id);
     const isUnranked = !status || status === 'unranked';
-    return isUnranked && !dismissedIds.includes(p.id);
+    return isUnranked && !isProductIdInListOrAlias(dismissedIds, p.id);
   });
 
-  const pool = candidates.length > 0 ? candidates : products.filter((p) => !dismissedIds.includes(p.id) && userRanks[p.id] !== 'skip');
+  const pool =
+    candidates.length > 0
+      ? candidates
+      : uniqueProducts.filter(
+          (p) => !isProductIdInListOrAlias(dismissedIds, p.id) && findRankByIdOrAlias(userRanks, p.id) !== 'skip'
+        );
 
   const dayHash = getTodayKey()
     .split('-')

@@ -6,6 +6,13 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { INITIAL_PRODUCTS } from './src/data/products';
 import { Product } from './src/types';
+import { buildTrustedCatalogFromSources, RawCatalogProductRecord } from './src/services/catalogSanitizer';
+import {
+  areEquivalentProductIds,
+  findProductByIdOrAlias,
+  isProductIdInListOrAlias,
+  resolveCanonicalProductId,
+} from './src/services/productIdentity';
 import {
   AdvisorConversationState,
   AdvisorTurn,
@@ -60,74 +67,22 @@ const AI_MODEL = 'gemini-4-hydrogen';
 const openrouterApiKey = (process.env.OPENROUTER_API_KEY || '').trim();
 const groqApiKey = (process.env.GROQ_API_KEY || '').trim();
 
-function slugify(text: string): string {
-  return String(text || '')
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-// Build trusted server-side catalog from verified static catalog + JSON inventory
+// Build trusted server-side catalog from static seed + canonical JSON using the shared client/server sanitizer
 function buildTrustedCatalog(): Product[] {
-  const map = new Map<string, Product>();
-  for (const p of INITIAL_PRODUCTS) {
-    map.set(p.id, p);
-  }
-
+  let rawRecords: RawCatalogProductRecord[] = [];
   try {
     const jsonPath = path.join(__dirname, 'public', 'assets', 'aistudio', 'products_images_real_updated_final_c05f38d7.json');
     if (fs.existsSync(jsonPath)) {
-      const raw = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
-      if (Array.isArray(raw)) {
-        for (const item of raw) {
-          const brandName = typeof item.brand_name === 'string' ? item.brand_name : 'Unknown Brand';
-          const productName = typeof item.product_name === 'string' ? item.product_name : '';
-          if (!productName) continue;
-          const id = `${slugify(brandName)}-${slugify(productName)}`;
-          if (!id || map.has(id)) continue;
-
-          const fullPrice =
-            typeof item.full_price_egp === 'number' && Number.isFinite(item.full_price_egp) && item.full_price_egp > 0
-              ? item.full_price_egp
-              : null;
-          const samplePrice =
-            typeof item.sample_price_egp === 'number' && Number.isFinite(item.sample_price_egp) && item.sample_price_egp > 0
-              ? item.sample_price_egp
-              : null;
-
-          map.set(id, {
-            id,
-            name: productName,
-            brand: brandName,
-            category: item.category || 'Skincare',
-            skinTypes: ['All'],
-            size: item.size || '',
-            sampleSize: samplePrice ? '2ml-5ml' : null,
-            priceEgp: fullPrice,
-            samplePriceEgp: samplePrice,
-            rating: null,
-            reviewsCount: null,
-            imageUrl: item.image_url || '',
-            isVegan: Boolean(item.is_vegan),
-            isCrueltyFree: Boolean(item.is_cruelty_free),
-            inStock: null,
-            availabilityStatus: 'unavailable',
-            storesCount: null,
-            description: '',
-            benefits: [],
-            ingredients: [],
-            amazonUrl: typeof item.affiliate_amazon === 'string' ? item.affiliate_amazon : undefined,
-          });
-        }
+      const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+      if (Array.isArray(parsed)) {
+        rawRecords = parsed as RawCatalogProductRecord[];
       }
     }
   } catch (err) {
     console.warn('Could not load extended JSON catalog on server:', err);
   }
 
-  return Array.from(map.values());
+  return buildTrustedCatalogFromSources(INITIAL_PRODUCTS, rawRecords);
 }
 
 const TRUSTED_CATALOG: Product[] = buildTrustedCatalog();
@@ -185,7 +140,7 @@ function buildCatalogSummary(maxItems = 60, queryHint = ''): string {
 
   return sorted
     .map((p, idx) => {
-      const priceLabel = typeof p.priceEgp === 'number' && p.priceEgp > 0 ? `${p.priceEgp} EGP` : 'Price unavailable';
+      const priceLabel = typeof p.priceEgp === 'number' && p.priceEgp > 0 ? `Est. ${p.priceEgp} EGP` : 'Price unavailable';
       const ingLabel = p.ingredients && p.ingredients.length > 0 ? p.ingredients.slice(0, 5).join(', ') : 'Ingredients unavailable';
       return `${idx + 1}. id: "${p.id}" | ${p.brand} - ${p.name} (${p.category}; ${p.size || 'Standard'}; ${priceLabel}; skin: ${p.skinTypes.join('/')}; actives: ${ingLabel})`;
     })
@@ -290,7 +245,7 @@ function buildFocusedAdvisorCatalog(params: {
 
   const summary = selected
     .map((p, idx) => {
-      const priceLabel = typeof p.priceEgp === 'number' && p.priceEgp > 0 ? `${p.priceEgp} EGP` : 'Price unavailable';
+      const priceLabel = typeof p.priceEgp === 'number' && p.priceEgp > 0 ? `Est. ${p.priceEgp} EGP` : 'Price unavailable';
       const ingLabel = p.ingredients && p.ingredients.length > 0 ? p.ingredients.slice(0, 4).join(', ') : 'Ingredients unavailable';
       const sizeLabel = p.size ? `; ${p.size}` : '';
       return `${idx + 1}. id:"${p.id}" | ${p.brand} - ${p.name} (${p.category}${sizeLabel}; ${priceLabel}; skin:${p.skinTypes.join('/')}; actives:${ingLabel})`;
@@ -527,7 +482,7 @@ app.post('/api/ai/before-you-buy', async (req, res) => {
   const language = validateLanguage(req.body?.language);
   try {
     const productId = sanitizeText(req.body?.productId, 120);
-    const product = TRUSTED_CATALOG_MAP.get(productId);
+    const product = findProductByIdOrAlias(TRUSTED_CATALOG, productId);
     if (!product) {
       return res.status(404).json({
         error: 'PRODUCT_NOT_FOUND',
@@ -547,8 +502,8 @@ app.post('/api/ai/before-you-buy', async (req, res) => {
       : [];
     const ownedIds: string[] = Array.isArray(req.body?.ownedProductIds)
       ? req.body.ownedProductIds
-          .map((x: unknown) => sanitizeText(x, 120))
-          .filter((id: string) => TRUSTED_CATALOG_MAP.has(id))
+          .map((x: unknown) => findProductByIdOrAlias(TRUSTED_CATALOG, sanitizeText(x, 120))?.id)
+          .filter((id: string | undefined): id is string => Boolean(id))
           .slice(0, 40)
       : [];
 
@@ -622,26 +577,26 @@ app.post('/api/ai/before-you-buy', async (req, res) => {
       limitations.push(...product.limitations.slice(0, 2));
     }
 
-    // Budget check
+    // Budget check (uses indicative catalog estimates clearly labeled)
     if (budgetMaxEgp !== null && typeof product.priceEgp === 'number') {
       if (product.priceEgp <= budgetMaxEgp) {
         pros.push(
           language === 'ar'
-            ? `السعر الكامل (${product.priceEgp} ج.م) ضمن ميزانيتكِ (${budgetMaxEgp} ج.م)`
-            : `Full-size price (${product.priceEgp} EGP) fits within your ${budgetMaxEgp} EGP budget`
+            ? `السعر التقديري للحجم الكامل (${product.priceEgp} ج.م) ضمن ميزانيتكِ (${budgetMaxEgp} ج.م)`
+            : `Estimated full-size price (${product.priceEgp} EGP) fits within your ${budgetMaxEgp} EGP budget`
         );
       } else {
         limitations.push(
           language === 'ar'
-            ? `السعر الكامل (${product.priceEgp} ج.م) يتجاوز ميزانيتكِ المحددة (${budgetMaxEgp} ج.م)`
-            : `Full-size price (${product.priceEgp} EGP) exceeds your ${budgetMaxEgp} EGP budget`
+            ? `السعر التقديري للحجم الكامل (${product.priceEgp} ج.م) يتجاوز ميزانيتكِ المحددة (${budgetMaxEgp} ج.م)`
+            : `Estimated full-size price (${product.priceEgp} EGP) exceeds your ${budgetMaxEgp} EGP budget`
         );
       }
     }
 
     // Owned duplicate / overlapping active check
     let duplicateWarning: string | null = null;
-    if (ownedIds.includes(product.id)) {
+    if (isProductIdInListOrAlias(ownedIds, product.id)) {
       duplicateWarning =
         language === 'ar'
           ? 'هذا المنتج مسجل بالفعل ضمن مقتنياتكِ الحالية.'
@@ -650,7 +605,7 @@ app.post('/api/ai/before-you-buy', async (req, res) => {
     } else if (ownedIds.length > 0 && product.ingredients && product.ingredients.length > 0) {
       const targetIngs = new Set(product.ingredients.map((i) => i.toLowerCase()));
       for (const oid of ownedIds) {
-        const ownedProd = TRUSTED_CATALOG_MAP.get(oid);
+        const ownedProd = findProductByIdOrAlias(TRUSTED_CATALOG, oid);
         if (!ownedProd || ownedProd.category !== product.category || !ownedProd.ingredients) continue;
         const overlap = ownedProd.ingredients.find((i) => targetIngs.has(i.toLowerCase()));
         if (overlap) {
@@ -664,9 +619,9 @@ app.post('/api/ai/before-you-buy', async (req, res) => {
       }
     }
 
-    // Verified peer prices & real alternatives from TRUSTED_CATALOG
+    // Indicative peer prices & alternatives from TRUSTED_CATALOG
     const sameCategoryPeers = TRUSTED_CATALOG.filter(
-      (p) => p.id !== product.id && p.category === product.category
+      (p) => !areEquivalentProductIds(p.id, product.id) && p.category === product.category
     );
     const alternatives = sameCategoryPeers
       .filter((p) => {
@@ -760,19 +715,24 @@ app.post('/api/ai/compare', async (req, res) => {
   const language = validateLanguage(req.body?.language);
   try {
     const rawIds: unknown[] = Array.isArray(req.body?.productIds) ? req.body.productIds : [];
-    const uniqueIds: string[] = Array.from(
-      new Set<string>(
-        rawIds
-          .map((id) => sanitizeText(id, 120))
-          .filter((id) => TRUSTED_CATALOG_MAP.has(id))
-      )
-    ).slice(0, 3);
+    const resolvedItemsMap = new Map<string, Product>();
+    for (const rawId of rawIds) {
+      const cleanId = sanitizeText(rawId, 120);
+      const found = findProductByIdOrAlias(TRUSTED_CATALOG, cleanId);
+      if (found) {
+        const canonKey = resolveCanonicalProductId(found.id);
+        if (!resolvedItemsMap.has(canonKey)) {
+          resolvedItemsMap.set(canonKey, found);
+        }
+      }
+      if (resolvedItemsMap.size >= 3) break;
+    }
 
-    if (uniqueIds.length < 2) {
+    if (resolvedItemsMap.size < 2) {
       return res.status(400).json({ error: 'AT_LEAST_TWO_VALID_PRODUCTS_REQUIRED' });
     }
 
-    const items = uniqueIds.map((id) => TRUSTED_CATALOG_MAP.get(id)!);
+    const items = Array.from(resolvedItemsMap.values());
     const categories = new Set(items.map((p) => p.category));
     const mode =
       categories.size === 1 && categories.has('Fragrance')
@@ -783,8 +743,8 @@ app.post('/api/ai/compare', async (req, res) => {
 
     let summary =
       language === 'ar'
-        ? `مقارنة موضوعية بين ${items.map((p) => p.name).join(' و')} من حيث السعر والمكونات وملاءمة البشرة.`
-        : `Objective side-by-side comparison across ${items.map((p) => p.name).join(', ')} based on verified catalog specs.`;
+        ? `مقارنة موضوعية بين ${items.map((p) => p.name).join(' و')} من حيث السعر التقديري والمكونات وملاءمة البشرة.`
+        : `Objective side-by-side comparison across ${items.map((p) => p.name).join(', ')} based on catalog specs and estimated prices.`;
 
     const highlights = items.map((p) => ({
       productId: p.id,
@@ -800,7 +760,7 @@ app.post('/api/ai/compare', async (req, res) => {
         const detailsPrompt = items
           .map(
             (p) =>
-              `- id "${p.id}": ${p.brand} ${p.name} (${p.category}), price=${p.priceEgp ?? 'unavailable'} EGP, sample=${
+              `- id "${p.id}": ${p.brand} ${p.name} (${p.category}), estimatedPrice=${p.priceEgp ?? 'unavailable'} EGP, estimatedSample=${
                 p.samplePriceEgp ?? 'unavailable'
               } EGP, skinTypes=${p.skinTypes.join('/')}, ingredients=${(p.ingredients || []).join(', ') || 'unavailable'}`
           )

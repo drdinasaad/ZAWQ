@@ -22,6 +22,8 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { Product, ProductStatus } from '../types';
+import { sanitizeImageUrl, hasVerifiedRating, hasVerifiedReviewsCount } from '../services/catalogSanitizer';
+import { deduplicateCatalogProducts, findRankByIdOrAlias } from '../services/productIdentity';
 
 interface TrendingNowSectionProps {
   products: Product[];
@@ -41,7 +43,7 @@ interface TrendingItem {
   category: string;
   priceEgp: number | null;
   rating: number | null;
-  reviewsCount: number;
+  reviewsCount: number | null;
   engagementScore: number;
   imageUrl: string;
   isUserWishlisted: boolean;
@@ -61,16 +63,16 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
   const [activeView, setActiveView] = useState<'chart' | 'split'>('split');
   const [hoveredProductId, setHoveredProductId] = useState<string | null>(null);
 
-  // Compute factual catalog popularity based on verified review counts, rating, and live user library actions
+  // Compute catalog popularity based on catalog review counts, ratings, and user library actions
   const trendingData: TrendingItem[] = useMemo(() => {
-    return products
+    return deduplicateCatalogProducts(products)
       .map((p) => {
-        const userStatus = userRanks[p.id];
+        const userStatus = findRankByIdOrAlias(userRanks, p.id);
         const isUserWishlisted = userStatus === 'wishlist';
         const isUserSaved = Boolean(userStatus && userStatus !== 'unranked' && userStatus !== 'skip');
-        const reviewsCount = typeof p.reviewsCount === 'number' && p.reviewsCount >= 0 ? p.reviewsCount : 0;
-        const rating = typeof p.rating === 'number' && p.rating > 0 ? p.rating : null;
-        const engagementScore = reviewsCount + (isUserSaved ? 1 : 0);
+        const reviewsCount = hasVerifiedReviewsCount(p) ? p.reviewsCount! : null;
+        const rating = hasVerifiedRating(p) ? p.rating! : null;
+        const engagementScore = (reviewsCount ?? 0) + (isUserSaved ? 1 : 0);
 
         const shortName = p.name.length > 16 ? p.name.slice(0, 14) + '...' : p.name;
 
@@ -81,11 +83,11 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
           brand: p.brand,
           shortName,
           category: p.category,
-          priceEgp: typeof p.priceEgp === 'number' ? p.priceEgp : null,
+          priceEgp: typeof p.priceEgp === 'number' && p.priceEgp > 0 ? p.priceEgp : null,
           rating,
           reviewsCount,
           engagementScore,
-          imageUrl: p.imageUrl,
+          imageUrl: sanitizeImageUrl(p.imageUrl),
           isUserWishlisted,
           product: p,
         };
@@ -116,12 +118,18 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
           }`}
         >
           <div className="flex items-center gap-2.5 mb-2">
-            <img
-              src={data.imageUrl}
-              alt={data.name}
-              className="w-11 h-11 rounded-xl object-cover border border-[#D4AF37]/30 shrink-0"
-              referrerPolicy="no-referrer"
-            />
+            {data.imageUrl ? (
+              <img
+                src={data.imageUrl}
+                alt={data.name}
+                className="w-11 h-11 rounded-xl object-cover border border-[#D4AF37]/30 shrink-0"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="w-11 h-11 rounded-xl border border-[#D4AF37]/30 bg-slate-900/60 flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4 text-[#D4AF37]/60" />
+              </div>
+            )}
             <div className="min-w-0">
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#D4AF37]">
                 {data.brand}
@@ -130,7 +138,7 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                 {language === 'ar' && data.nameAr ? data.nameAr : data.name}
               </p>
               <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                <span className="text-amber-400">
+                <span className={data.rating !== null ? 'text-amber-400' : 'text-slate-400'}>
                   {data.rating !== null ? `★ ${data.rating.toFixed(1)}` : language === 'ar' ? 'بدون تقييم' : 'Unrated'}
                 </span>
                 <span>•</span>
@@ -142,10 +150,14 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
           <div className="pt-2 border-t border-slate-700/30 flex items-center justify-between text-xs font-mono">
             <span className="text-slate-400 flex items-center gap-1">
               <Bookmark className="w-3 h-3 text-[#D4AF37] fill-[#D4AF37]" />
-              {language === 'ar' ? 'المراجعات المسجلة:' : 'Catalog Reviews:'}
+              {language === 'ar' ? 'مراجعات الكتالوج:' : 'Catalog Reviews:'}
             </span>
             <span className="font-bold text-[#D4AF37] tabular-nums">
-              {data.reviewsCount.toLocaleString()} {language === 'ar' ? 'مراجعة' : 'reviews'}
+              {data.reviewsCount !== null
+                ? `${data.reviewsCount.toLocaleString()} ${language === 'ar' ? 'مراجعة' : 'reviews'}`
+                : language === 'ar'
+                ? 'غير متوفر'
+                : 'Unavailable'}
             </span>
           </div>
 
@@ -153,7 +165,7 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
             <span>{language === 'ar' ? 'السعر:' : 'Price:'}</span>
             <span className="font-bold text-[#D4AF37]">
               {data.priceEgp !== null
-                ? `${data.priceEgp.toLocaleString()} EGP`
+                ? `${data.priceEgp.toLocaleString()} EGP${!data.product.priceVerified ? (language === 'ar' ? ' (تقديري)' : ' (est.)') : ''}`
                 : language === 'ar'
                 ? 'غير متوفر'
                 : 'Unavailable'}
@@ -377,18 +389,13 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                 {language === 'ar' ? 'الأعلى تقييماً في الكتالوج' : 'Top Catalog Highlights'}
               </span>
               <span className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                {language === 'ar' ? 'مرتبط ببيانات الكتالوج الفعلية' : 'Sorted by verified reviews'}
+                {language === 'ar' ? 'مرتب حسب بيانات الكتالوج المتوفرة' : 'Sorted by catalog review counts'}
               </span>
             </div>
 
             <div className="space-y-2.5">
               {topPodium.map((item, idx) => {
-                const rankLabels = ['🥇 #1', '🥈 #2', '🥉 #3'];
-                const rankGradients = [
-                  'from-amber-500/20 to-[#D4AF37]/30 border-[#D4AF37]',
-                  'from-slate-400/15 to-slate-300/20 border-slate-400/40',
-                  'from-amber-800/15 to-amber-700/20 border-amber-700/40',
-                ];
+                const rankLabels = ['01', '02', '03'];
 
                 return (
                   <div
@@ -397,26 +404,38 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                     className={`group relative p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
                       isDark
                         ? 'bg-[#0A1128]/80 hover:bg-[#131d38] border-slate-700/80 hover:border-[#D4AF37]'
-                        : 'bg-white hover:bg-white border-[#E5E5DF] hover:border-[#D4AF37] shadow-xs'
+                        : 'bg-white hover:bg-white border-[#E5DFD3] hover:border-[#8C6D1F] shadow-xs'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      {/* Rank Medal */}
+                      {/* Rank Indicator */}
                       <span
-                        className={`w-8 h-8 rounded-xl font-bold font-mono text-xs flex items-center justify-center shrink-0 border bg-gradient-to-br ${
-                          rankGradients[idx]
-                        } ${idx === 0 ? 'text-[#D4AF37]' : isDark ? 'text-white' : 'text-slate-800'}`}
+                        className={`w-8 h-8 rounded-xl font-bold font-mono text-xs flex items-center justify-center shrink-0 border tabular-nums ${
+                          idx === 0
+                            ? isDark
+                              ? 'border-[#D4AF37]/70 bg-[#D4AF37]/15 text-[#D4AF37]'
+                              : 'border-[#8C6D1F]/50 bg-[#D4AF37]/15 text-[#8C6D1F]'
+                            : isDark
+                            ? 'border-slate-700 bg-[#111936] text-slate-300'
+                            : 'border-[#E5DFD3] bg-[#F6F3ED] text-[#0A1128]'
+                        }`}
                       >
                         {rankLabels[idx]}
                       </span>
 
                       {/* Product Thumbnail */}
-                      <img
-                        src={item.imageUrl}
-                        alt={item.name}
-                        className="w-11 h-11 rounded-xl object-cover border border-slate-700/50 group-hover:scale-105 transition-transform shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
+                      {item.imageUrl ? (
+                        <img
+                          src={item.imageUrl}
+                          alt={item.name}
+                          className="w-11 h-11 rounded-xl object-cover border border-slate-700/50 group-hover:scale-105 transition-transform shrink-0"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-xl border border-slate-700/40 bg-slate-900/50 flex items-center justify-center shrink-0">
+                          <Sparkles className="w-4 h-4 text-[#D4AF37]/60" />
+                        </div>
+                      )}
 
                       {/* Info */}
                       <div className="min-w-0">
@@ -427,9 +446,13 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                           {language === 'ar' && item.nameAr ? item.nameAr : item.name}
                         </h4>
                         <div className={`flex items-center gap-2 text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                          <span className="font-mono text-[#D4AF37] font-bold tabular-nums">
-                            {item.reviewsCount.toLocaleString()} {language === 'ar' ? 'مراجعة' : 'reviews'}
-                          </span>
+                          {item.reviewsCount !== null ? (
+                            <span className="font-mono text-[#D4AF37] font-bold tabular-nums">
+                              {item.reviewsCount.toLocaleString()} {language === 'ar' ? 'مراجعة بالكتالوج' : 'catalog reviews'}
+                            </span>
+                          ) : (
+                            <span>{language === 'ar' ? 'المراجعات غير متوفرة' : 'Reviews unavailable'}</span>
+                          )}
                           <span>•</span>
                           <span className={item.rating !== null ? 'text-amber-500 font-semibold' : ''}>
                             {item.rating !== null ? `★ ${item.rating.toFixed(1)}` : (language === 'ar' ? 'بدون تقييم' : 'Unrated')}

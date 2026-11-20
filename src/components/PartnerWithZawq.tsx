@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Users, Heart, BarChart3, Package, Megaphone, TrendingUp, Link as LinkIcon, Gift, Crown, Sprout, X, CheckCircle, Mail, Phone, Building } from 'lucide-react';
-import confetti from 'canvas-confetti';
+import { ArrowRight, Users, Heart, BarChart3, Package, Megaphone, TrendingUp, Link as LinkIcon, Gift, Crown, Sprout, X, Info, Copy, Check, Mail } from 'lucide-react';
 
 interface PartnerWithZawqProps {
   language: 'en' | 'ar';
@@ -16,7 +15,8 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
   const isDark = theme === 'dark';
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
   const [selectedModel, setSelectedModel] = useState<string>('Featured Brand Collection');
-  const [formSubmitted, setFormSubmitted] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+  const [copiedDraft, setCopiedDraft] = useState(false);
 
   // Form states
   const [brandName, setBrandName] = useState('');
@@ -27,28 +27,34 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
 
   const handleOpenContact = (model = 'Featured Brand Collection') => {
     setSelectedModel(model);
-    setFormSubmitted(false);
+    setDraftReady(false);
+    setCopiedDraft(false);
     setIsContactModalOpen(true);
   };
 
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
-    confetti({
-      particleCount: 80,
-      spread: 70,
-      origin: { y: 0.6 },
-      colors: ['#D4AF37', '#F3E5AB', '#FFFFFF'],
-    });
-    setFormSubmitted(true);
-    setTimeout(() => {
-      setIsContactModalOpen(false);
-      setFormSubmitted(false);
-      setBrandName('');
-      setContactName('');
-      setEmail('');
-      setPhone('');
-      setNotes('');
-    }, 2800);
+    setDraftReady(true);
+    setCopiedDraft(false);
+  };
+
+  const inquirySummaryText = [
+    `Partnership Model: ${selectedModel}`,
+    `Brand Name: ${brandName.trim()}`,
+    `Contact Person: ${contactName.trim()}`,
+    `Work Email: ${email.trim()}`,
+    `Phone / WhatsApp: ${phone.trim() || 'Not provided'}`,
+    `Notes: ${notes.trim() || 'None'}`,
+  ].join('\n');
+
+  const handleCopySummary = async () => {
+    try {
+      await navigator.clipboard.writeText(inquirySummaryText);
+      setCopiedDraft(true);
+      setTimeout(() => setCopiedDraft(false), 2500);
+    } catch {
+      setCopiedDraft(false);
+    }
   };
 
   return (
@@ -522,16 +528,58 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
               <X className="w-5 h-5" />
             </button>
 
-            {formSubmitted ? (
-              <div className="text-center py-8 space-y-4">
-                <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto border border-emerald-500/40">
-                  <CheckCircle className="w-8 h-8" />
+            {draftReady ? (
+              <div className="space-y-4 py-2">
+                <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30">
+                  <Info className="w-5 h-5 text-[#D4AF37] shrink-0 mt-0.5" />
+                  <div className="space-y-1 text-xs">
+                    <h3 className="text-sm font-bold font-serif-brand">
+                      Local Partnership Draft Ready (Not Sent to Server)
+                    </h3>
+                    <p className={isDark ? 'text-slate-300' : 'text-slate-700'}>
+                      Direct online B2B submission is not yet connected to a backend. No request was transmitted automatically — copy your summary below or open it in your email client.
+                    </p>
+                  </div>
                 </div>
-                <h3 className="text-2xl font-bold font-serif-brand">Thank You!</h3>
-                <p className="text-sm text-slate-400 max-w-sm mx-auto">
-                  Our Brand Partnerships Director in Cairo will contact you within 24 hours with our
-                  brand deck & partnership tiers.
-                </p>
+
+                <pre
+                  className={`p-3.5 rounded-xl border text-xs font-mono whitespace-pre-wrap leading-relaxed ${
+                    isDark ? 'bg-[#141E3D] border-slate-700 text-slate-200' : 'bg-[#F5F5F0] border-[#E5E5DF] text-slate-800'
+                  }`}
+                >
+                  {inquirySummaryText}
+                </pre>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleCopySummary}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {copiedDraft ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    <span>{copiedDraft ? 'Copied Summary' : 'Copy Inquiry Summary'}</span>
+                  </button>
+                  <a
+                    href={`mailto:partnerships@zawq.app?subject=${encodeURIComponent(
+                      `Zawq Partnership Inquiry — ${brandName.trim()}`
+                    )}&body=${encodeURIComponent(inquirySummaryText)}`}
+                    className={`py-2.5 px-4 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${
+                      isDark
+                        ? 'border-slate-700 text-slate-200 hover:border-[#D4AF37]'
+                        : 'border-[#E5E5DF] text-slate-800 hover:border-[#D4AF37]'
+                    }`}
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Open Email Draft</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setDraftReady(false)}
+                    className="py-2.5 px-3 rounded-xl text-xs text-slate-400 hover:text-[#D4AF37] cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                </div>
               </div>
             ) : (
               <form onSubmit={handleSubmitForm} className="space-y-4">
@@ -540,7 +588,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                     Partner With Zawq
                   </span>
                   <h3 className="text-xl sm:text-2xl font-bold font-serif-brand mt-1">
-                    Request Partnership Deck
+                    Prepare Partnership Inquiry
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">
                     Selected Model: <strong className="text-[#D4AF37]">{selectedModel}</strong>
@@ -621,11 +669,16 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                   />
                 </div>
 
+                <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                  <Info className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                  <span>Prepares a local inquiry brief — online backend submission is coming soon.</span>
+                </p>
+
                 <button
                   type="submit"
                   className="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-sm hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer shadow-lg shadow-[#D4AF37]/20"
                 >
-                  Submit Partnership Request ✨
+                  Generate Inquiry Draft
                 </button>
               </form>
             )}

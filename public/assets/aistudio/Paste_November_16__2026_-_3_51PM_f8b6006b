@@ -1,0 +1,1164 @@
+# ZAWQ — Comprehensive Product, UX/UI, Marketing & Experience Transformation
+
+## ROLE & OBJECTIVE
+
+Act as a senior multidisciplinary product team consisting of:
+
+- Senior UX/UI Designer specializing in premium beauty and lifestyle platforms.
+- Product Strategist specializing in consumer-facing digital products.
+- Beauty E-commerce & Growth Marketing Strategist.
+- Female Consumer Behavior Researcher.
+- UX Researcher specializing in decision-making, trust, personalization, and user retention.
+- Senior Frontend Engineer.
+- Accessibility, Localization, and Responsive Design Specialist.
+
+Your task is to transform the existing ZAWQ application into a distinctive, premium, user-centered beauty discovery and personal taste platform.
+
+This is NOT a request to create a new application, replace the current architecture, or simply redesign the colors and cards.
+
+You must understand the existing product, preserve its working functionality, improve its information architecture, eliminate unnecessary duplication, and strengthen its competitive positioning.
+
+The application currently opens and runs. Do not introduce changes that compromise its existing stability.
+
+---
+
+# PART 1 — PRODUCT VISION & STRATEGIC POSITIONING
+
+## 1.1 What is ZAWQ?
+
+ZAWQ is a personal beauty taste and discovery platform designed initially for women in Egypt, particularly Gen Z and Millennials, with potential future expansion into the Gulf market.
+
+Its purpose is to help women:
+
+1. Discover their personal beauty preferences.
+2. Understand which products may suit their preferences and needs.
+3. Explore skincare, fragrances, and beauty products.
+4. Record products they have tried and their actual experiences.
+5. Organize their personal beauty collections.
+6. Receive increasingly relevant recommendations based on their preferences and real interactions.
+7. Discover trustworthy experiences from other users.
+
+ZAWQ should not feel like another online cosmetics store, generic product catalog, review website, or AI chatbot.
+
+## 1.2 Strategic Differentiation
+
+Build the product around this positioning:
+
+**ZAWQ — Personal Beauty Taste Intelligence**
+
+Core brand idea:
+
+"Your taste. Your story. Your beauty choices."
+
+The platform should help users understand and develop their personal beauty taste rather than simply follow trends or purchase popular products.
+
+The central experience should follow this journey:
+
+DISCOVER → UNDERSTAND → EXPLORE → TRY → RANK → LEARN
+
+Each existing feature should support this journey.
+
+## 1.3 Core Product Loop: The ZAWQ Taste Loop
+
+Create a coherent experience in which:
+
+- Users discover products.
+- They understand why products may suit them.
+- They try products and record their experiences.
+- They rank products based on their own preferences.
+- Their interactions gradually improve their personal taste profile.
+- Future discovery becomes more relevant.
+
+Important: This must be supported by real product logic and existing user data. Do not simulate personalization or claim that the system knows something about a user without sufficient evidence.
+
+---
+
+# PART 2 — MANDATORY CODEBASE AUDIT BEFORE MODIFICATION
+
+Before editing any file, inspect the current application and understand its architecture.
+
+The previous read-only audit identified these existing areas:
+
+### Existing application structure
+
+- Home / Discovery.
+- Rank Board.
+- My Library.
+- Community.
+- For Brands.
+- Brand pages.
+- Profile and Settings.
+- AI Beauty Advisor.
+- Admin routes.
+- Public shareable library routes.
+
+### Existing functionality
+
+**Homepage and Discovery**
+- Campaign hero slides.
+- Beauty Advisor entry point.
+- Skin & Scent DNA entry point.
+- Journey summary.
+- Onboarding prompts.
+- Daily Discovery.
+- Trending products and dashboard.
+- Product categories.
+- Search and AdvancedSearchDrawer.
+- Discovery paths: All, Matches, Trending, Budget, New, Similar, Compare.
+- Sorting and product comparison.
+
+**Skin & Scent DNA**
+- Five-step onboarding journey.
+- Personal profile.
+- Preferences.
+- Budget.
+- Results.
+- Local persistence.
+- Taste matching.
+- DNA insights.
+
+**Beauty Advisor**
+- AI consultation.
+- Ingredient analysis.
+- Active ingredient conflict detection.
+- Medical red-flag checks.
+- Bathroom Shelf Scanner.
+- Consultation history.
+- Library integration.
+- Backend and local fallback.
+
+**Product details**
+- Product gallery.
+- Ingredients.
+- Reviews.
+- Before-You-Buy evaluation.
+- Product notes.
+- Experience logs.
+- Already-owned status.
+- Wishlist and ranking actions.
+- Educational tips.
+
+**Rank Board and Library**
+- Four ranking tiers: Favorite, Recommend, Maybe, Skip.
+- Manual and swipe ranking.
+- Tried & Ranked.
+- Want to Try.
+- Custom shelves.
+- Public library sharing.
+- Image export.
+
+**Community and Brands**
+- Feed.
+- Clubs.
+- Discussions.
+- Brand details.
+- Partner inquiry.
+- User profile.
+- Notifications.
+
+These are existing features. Do not recreate them or introduce duplicate versions.
+
+### Critical technical preservation requirements
+
+Preserve all existing functionality, including:
+
+- Firestore synchronization.
+- Existing product catalog and Product schema.
+- TasteDNAProfile property names.
+- saveTasteDNA.
+- computeTasteMatch.
+- recordInteractionSignal.
+- getDailyDiscoveryPicks.
+- Existing AI Advisor API contracts.
+- POST /api/ai/advisor.
+- GET /api/ai/status.
+- Ingredient safety rules and fallback logic.
+- Rank Board batching and persistence.
+- userRanks.
+- alreadyOwned, notes, and experience logs.
+- Custom shelves.
+- Shared library functionality.
+- Existing public routes.
+- CompareModal and CompareFloatingBar.
+- Authentication and guest mode.
+- Existing language and theme settings.
+
+Preserve these exact DOM IDs because existing export and sharing features depend on them:
+
+- #top-picks-container
+- #library-container
+- #rank-board-capture
+
+Do not rename, remove, or break them.
+
+Preserve click propagation behavior for product-card quick actions.
+
+Do not replace real catalog data with hardcoded mock products.
+
+Do not overwrite existing users' saved data.
+
+Before modifying a component, inspect all its dependencies and usages.
+
+---
+
+# PART 3 — BRAND IDENTITY & VISUAL DESIGN SYSTEM
+
+ZAWQ should feel like a premium beauty editorial platform.
+
+## 3.1 Visual direction
+
+Use:
+
+- Luxury Minimalism.
+- Editorial beauty aesthetics.
+- Refined typography.
+- Generous whitespace.
+- Clear visual hierarchy.
+- Subtle interactions.
+- Sophisticated product photography.
+- Calm and confident visual language.
+
+Avoid:
+
+- Generic SaaS dashboard appearance.
+- Excessive cards and borders.
+- Unnecessary gradients.
+- Excessive animations.
+- Too many badges.
+- Decorative icons without functional value.
+- Overly crowded screens.
+- Cheap-looking e-commerce patterns.
+
+## 3.2 Color palette
+
+Preserve and standardize the existing ZAWQ identity:
+
+- Primary Navy: #0A1128
+- Secondary Navy: #1C2541
+- Gold: #D4AF37
+- Warm Ivory: #F6F3ED
+- Accessible Gold Ink: #8C6D1F
+
+Use gold as an accent, not as a dominant text color on light backgrounds.
+
+Ensure accessible text contrast, especially for gold on ivory and white.
+
+Standardize inconsistent existing canvas colors and avoid introducing additional competing neutral shades.
+
+## 3.3 Typography
+
+- Arabic: Cairo.
+- English: DM Sans or Inter.
+- Maintain consistent font hierarchy.
+- Ensure comfortable reading sizes on mobile.
+- Avoid tiny labels and overly dense product descriptions.
+
+## 3.4 Design consistency
+
+Create or improve reusable design tokens and components.
+
+Standardize:
+
+- Buttons.
+- Inputs.
+- Product cards.
+- Section headings.
+- Badges.
+- Modals.
+- Empty states.
+- Loading states.
+- Error states.
+- Navigation.
+- Spacing.
+- Border radii.
+- Shadows.
+- Typography.
+
+Support both light and dark themes.
+
+---
+
+# PART 4 — HOMEPAGE TRANSFORMATION
+
+This is the highest-priority area.
+
+The homepage must communicate ZAWQ's value within the first five seconds.
+
+A new visitor should immediately understand:
+
+- What ZAWQ does.
+- Why it is different.
+- What she can do first.
+- What value she will receive.
+
+## 4.1 Hero Section
+
+Redesign the existing HeroBanner.
+
+The hero should communicate:
+
+"Beauty is personal. Discover what truly matches your taste."
+
+Suggested supporting copy:
+
+"Explore beauty products, understand your preferences, and build a personal library of everything you love."
+
+Primary CTA:
+
+"Discover Your Taste"
+
+Secondary CTA:
+
+"Explore Products"
+
+Requirements:
+
+- Keep the existing brand identity.
+- Avoid generic campaign banners that do not explain the product.
+- Use a sophisticated editorial composition.
+- Make the primary CTA visually dominant.
+- Ensure the CTA works correctly.
+- Fix the existing broken scroll target: the hero CTA must use the actual #top-picks-container anchor.
+- Avoid excessive carousel slides or competing actions.
+- Make the design responsive.
+
+Do not remove the existing campaign functionality if it has real business value. Reposition or simplify it when appropriate.
+
+## 4.2 Homepage Information Architecture
+
+Reorganize the homepage into a clear sequence:
+
+1. Navigation.
+2. Editorial Hero.
+3. A concise explanation of the ZAWQ journey.
+4. One personalized state card.
+5. Curated product discovery.
+6. Additional discovery or community content below the primary experience.
+
+### ZAWQ Journey Overview
+
+Communicate the four main stages:
+
+- Discover your taste.
+- Explore products.
+- Build your beauty library.
+- Understand your choices.
+
+Use existing features. Do not build duplicate functionality.
+
+Keep this overview concise and visually elegant.
+
+### Personalized Homepage States
+
+Create appropriate homepage states based on actual user activity.
+
+**New visitor**
+- Introduce ZAWQ.
+- Invite the user to discover her taste.
+- Offer product browsing.
+- Do not display fake progress or fake activity.
+
+**User with incomplete DNA**
+- Show a clear continuation prompt.
+- Preserve previous answers.
+- Avoid repeating unnecessary onboarding content.
+
+**User with completed DNA**
+- Show relevant personalized recommendations.
+- Explain why they are relevant.
+- Offer a way to update preferences.
+
+**Returning active user**
+- Highlight meaningful recent activity.
+- Show relevant discovery suggestions.
+- Provide quick access to their library and ongoing journey.
+
+Never show fabricated statistics or actions.
+
+## 4.3 Remove Homepage Duplication
+
+The previous audit identified overlapping elements:
+
+- Daily Beauty Discovery.
+- TrendingNowSection.
+- Top Picks for You.
+- Multiple Skin & Scent DNA prompts.
+- Journey Summary and onboarding banners.
+
+Evaluate these components based on their actual purpose.
+
+Do not display several sections competing to show similar product subsets.
+
+Keep the most valuable version in the appropriate position.
+
+Move secondary discovery sections lower on the page or simplify them.
+
+Remove the duplicate DNA invitation. Keep one clear, context-aware entry point.
+
+## 4.4 Trending Dashboard
+
+Simplify the prominent Recharts dashboard and Top 3 podium.
+
+Product discovery should be more important than decorative analytics.
+
+Retain useful trending information if it helps users make decisions, but avoid allowing charts and podiums to dominate the homepage.
+
+---
+
+# PART 5 — SKIN & SCENT DNA DEVELOPMENT
+
+DNA should become one of ZAWQ's strongest differentiating assets.
+
+Do not redesign it as a disconnected questionnaire.
+
+It should be a living personal preference profile.
+
+## 5.1 Improve the Results Experience
+
+Organize results into distinct sections:
+
+**My Stated Preferences**
+- Skin type.
+- Skin concerns and priorities.
+- Preferred textures.
+- Fragrance preferences.
+- Budget.
+- Other declared preferences.
+
+**My Real Experiences**
+- Products actually tried.
+- Products ranked.
+- Actual user feedback.
+- Recorded experience logs.
+
+**My Saved Interests**
+- Products added to Want to Try.
+- Saved products.
+- Wishlist items.
+
+Never treat saved products as tried products.
+
+Never treat questionnaire answers as proof of actual product experience.
+
+## 5.2 Improve Explanations
+
+Avoid showing percentages without explanations.
+
+Every meaningful result should explain:
+
+- What the metric means.
+- Which data supports it.
+- Whether it comes from stated preferences or actual interactions.
+- How it affects recommendations.
+- What information is still missing.
+
+Remove artificial signal padding.
+
+Specifically review the existing synthetic +3 signal contribution from onboardingCompleted.
+
+Do not inflate user activity or present onboarding completion as equivalent to actual product interactions.
+
+## 5.3 Progressive Learning
+
+The profile should evolve as users:
+
+- Try products.
+- Rank products.
+- Record experiences.
+- Update preferences.
+- Save products.
+
+Keep the existing DNA model and scoring contracts intact.
+
+Improve the UI and data interpretation without breaking the underlying logic.
+
+## 5.4 Mobile Questionnaire
+
+Review the five-step journey.
+
+The previous audit identified excessive scrolling in Step 3.
+
+Improve the grouping and layout of its five sections.
+
+Use progressive disclosure where appropriate.
+
+Ensure the modal is usable on smaller screens without hiding essential actions or forcing excessive internal scrolling.
+
+---
+
+# PART 6 — PRODUCT DISCOVERY & PRODUCT CARDS
+
+The product catalog should feel curated, clear, and useful.
+
+It should not look like a crowded marketplace.
+
+## 6.1 Product Cards
+
+Improve:
+
+- Product image proportions.
+- Brand and product name hierarchy.
+- Price readability.
+- Category clarity.
+- Action placement.
+- Card consistency.
+- Responsive behavior.
+
+Reduce:
+
+- Repeated badges.
+- Unnecessary animations.
+- Decorative pulsing indicators.
+- Excessive information inside each card.
+
+Remove the repetitive animate-ping decoration from every ProductCard.
+
+Replace emoji-based status indicators with consistent icons where appropriate.
+
+## 6.2 Explain Personal Relevance
+
+Where real matching data exists, show a short explanation such as:
+
+"Matches your preference for lightweight textures."
+
+"Selected because of your fragrance preferences."
+
+"Popular among users with similar preferences."
+
+Only display these messages when the relevant data actually supports them.
+
+Distinguish clearly between:
+
+- Personalized recommendations.
+- Trending products.
+- Editorial recommendations.
+- Community opinions.
+
+Do not present popularity as personal suitability.
+
+## 6.3 Discovery Paths
+
+Review the existing discovery tabs:
+
+- All.
+- Matches.
+- Trending.
+- Budget.
+- New.
+- Similar.
+- Compare.
+
+Preserve their functionality.
+
+Improve labels and explanations so users understand the difference.
+
+If no products meet the matching threshold, do not silently remove the Matches path without explanation.
+
+Provide an informative empty state and useful next action.
+
+## 6.4 Product Details
+
+Improve information hierarchy.
+
+The user should quickly understand:
+
+1. What the product is.
+2. What it does.
+3. Its ingredients and relevant details.
+4. Who may benefit from it.
+5. Potential limitations.
+6. Its price.
+7. How it compares with alternatives.
+
+Preserve all existing tabs, evaluation tools, notes, ownership status, ranking, and experience logs.
+
+---
+
+# PART 7 — ZAWQ BEAUTY ADVISOR
+
+The Beauty Advisor should be a context-aware beauty assistant, not a generic chatbot.
+
+Its value comes from combining:
+
+- User preferences.
+- DNA profile.
+- Existing product catalog.
+- Ingredient knowledge.
+- Safety rules.
+- Product comparison.
+- User experience history.
+
+## 7.1 Response Structure
+
+Organize responses into:
+
+1. Direct answer.
+2. Why.
+3. How it relates to the user's preferences.
+4. Important ingredients or considerations.
+5. Safety warnings when relevant.
+6. Suggested next action.
+
+Use readable sections, concise paragraphs, and expandable details where appropriate.
+
+Avoid large blocks of text.
+
+## 7.2 Explain Recommendations
+
+Users should be able to understand why a product or recommendation was suggested.
+
+Where possible, provide a "Why this recommendation?" explanation based on actual data.
+
+## 7.3 Safety and Reliability
+
+Preserve existing:
+
+- Medical red-flag checks.
+- Ingredient conflict detection.
+- AI fallback logic.
+- API payloads.
+- Bathroom Shelf Scanner.
+- Consultation history.
+
+Do not weaken or bypass safety checks.
+
+Do not claim medical certainty.
+
+Do not invent product ingredients, clinical evidence, or suitability information.
+
+Clearly communicate uncertainty when information is incomplete.
+
+---
+
+# PART 8 — MY LIBRARY & RANK BOARD
+
+These features should become the user's personal beauty memory.
+
+The Library should not feel like a basic wishlist.
+
+## 8.1 Library Organization
+
+Preserve the existing sections:
+
+- Tried & Ranked.
+- Want to Try.
+- Custom Shelves.
+
+Make the distinction between them immediately clear.
+
+Do not confuse saved products with tested products.
+
+Improve empty states so users understand how to begin building their library.
+
+## 8.2 Personal Experience Records
+
+Where appropriate, provide an optional quick way to record:
+
+- What the user liked.
+- What the user disliked.
+- When she tried the product.
+- Whether she would purchase it again.
+
+Keep this process lightweight.
+
+Do not force users to complete long forms.
+
+## 8.3 Rank Board
+
+Preserve the existing four tiers:
+
+- Favorite.
+- Recommend.
+- Maybe.
+- Skip.
+
+Improve their visual communication.
+
+Replace the existing thinking-face emoji for Maybe with a consistent icon or visual label.
+
+Ensure users understand that rankings represent personal opinions, not objective product quality.
+
+Preserve swipe interactions, manual ranking, batch persistence, and all existing state.
+
+## 8.4 Shareability
+
+Preserve public library routes and image exports.
+
+Improve visual presentation of shareable libraries while respecting privacy settings.
+
+Do not expose private notes, personal information, or sensitive preferences in public exports.
+
+---
+
+# PART 9 — COMMUNITY & SOCIAL EXPERIENCE
+
+Do not turn ZAWQ into another generic social media feed.
+
+Its community should provide useful beauty experiences and trustworthy product discussions.
+
+Improve the existing Community through:
+
+- Product-specific discussions.
+- Real user experiences.
+- Skincare and fragrance questions.
+- Comparisons between products.
+- Helpful community recommendations.
+- Connections between posts and actual product pages.
+
+Where possible, allow a user to navigate from an experience to the corresponding product.
+
+Prioritize content quality and usefulness over decorative engagement features.
+
+Do not add artificial engagement numbers, fake reviews, or fabricated user activity.
+
+Preserve the current community functionality.
+
+---
+
+# PART 10 — MARKETING, RETENTION & VIRAL GROWTH
+
+Design the product experience to naturally communicate its value and encourage return visits.
+
+Do not introduce manipulative engagement tactics.
+
+## 10.1 Shareable Taste Identity
+
+Explore a polished "My ZAWQ Taste Card" using real, non-sensitive preference data.
+
+It may include:
+- Personal beauty preferences.
+- Favorite categories.
+- Preferred textures or fragrance families.
+- A short personal taste description.
+
+Users must control what they share.
+
+Do not expose sensitive skin or health information by default.
+
+## 10.2 Shareable Beauty Library
+
+Improve the existing shareable library to make it visually appealing and easy to share.
+
+The design should feel like a personal beauty collection rather than a generic shopping wishlist.
+
+## 10.3 Content and Community Integration
+
+Create opportunities for useful content such as:
+
+- This or That product comparisons.
+- Real product experiences.
+- Personal beauty shelves.
+- Product discoveries.
+- User preference-based recommendations.
+
+Use existing application capabilities wherever possible.
+
+Do not create duplicate social systems or unnecessary new features.
+
+---
+
+# PART 11 — ARABIC, ENGLISH, RTL & RESPONSIVE DESIGN
+
+The application must feel equally polished in Arabic and English.
+
+## Arabic requirements
+
+- Proper RTL layout.
+- Correct alignment.
+- Correct icon positioning.
+- Logical spacing.
+- Proper Arabic typography.
+- No overlapping search icons and input text.
+- No mixed-direction layout problems.
+- No unnecessary English strings.
+
+Use logical CSS properties such as:
+
+- start / end.
+- padding-inline-start.
+- padding-inline-end.
+- margin-inline-start.
+- margin-inline-end.
+
+Avoid unnecessary hardcoded left/right positioning.
+
+Review:
+
+- Header.
+- HeroBanner.
+- ProductCard.
+- LibraryView.
+- ExpertTipPulse.
+- Modals.
+- Bottom navigation.
+- Search components.
+
+Mirror directional arrows and controls where appropriate.
+
+## Localization
+
+Unify product naming and terminology.
+
+For example:
+
+- ZAWQ Beauty Advisor / مستشارة زوق.
+- Skin & Scent DNA / بصمة البشرة والعطور.
+- My Library / مكتبتي.
+- Rank Board / لوحة التقييم.
+
+Avoid inconsistent or concatenated bilingual text.
+
+Localize counters, empty states, accessibility labels, notifications, and buttons.
+
+## Mobile requirements
+
+The mobile experience is a priority, not a reduced desktop version.
+
+Review:
+
+- Navigation.
+- Language selector.
+- Theme selector.
+- Search.
+- Product cards.
+- Modals.
+- DNA questionnaire.
+- Product details.
+- Library.
+- Community.
+- Buttons and touch targets.
+
+Correct the existing bottom navigation inconsistency where the fifth item displays a Social/Notifications label but opens a notifications modal rather than the intended Community destination.
+
+Provide a logical mobile navigation system.
+
+Make important sections accessible without requiring users to navigate through confusing hidden controls.
+
+---
+
+# PART 12 — WHAT TO REMOVE, MERGE, OR REDUCE
+
+Review the application critically.
+
+Do not preserve an element merely because it already exists.
+
+However, distinguish between removing a visual element and deleting its underlying functionality.
+
+### Remove or merge:
+
+- Duplicate DNA prompts on the homepage.
+- Overlapping discovery sections that present similar product subsets.
+- Repetitive decorative badges.
+- Unnecessary pulsing animations.
+- Redundant visual elements.
+- Confusing labels.
+- Misleading fake activity.
+- Untranslated strings.
+- Decorative dashboard elements that compete with primary actions.
+
+### Simplify:
+
+- Homepage analytics.
+- Trending sections.
+- Product card information density.
+- Repeated navigation options.
+- Long text-heavy AI responses.
+- Dense mobile questionnaire sections.
+
+### Do not delete without dependency analysis:
+
+- Legacy components.
+- Existing modals.
+- API integrations.
+- Data services.
+- Sharing components.
+- Export functionality.
+
+The previous audit identified some apparently unused legacy components, including:
+
+- AIAssistantModal.tsx
+- OrderSampleModal.tsx
+- EcoPointsModal.tsx
+
+Verify their references and dependencies before deciding whether they should remain, be refactored, or be removed.
+
+Do not delete them simply because they appear unused in one initial scan.
+
+---
+
+# PART 13 — UX PRINCIPLES AND FEMALE CONSUMER EXPERIENCE
+
+Design around user needs, not stereotypes.
+
+Do not assume that every female user has identical preferences, motivations, budgets, skin needs, or shopping behavior.
+
+Prioritize these experience principles:
+
+**1. Confidence**
+Help users understand why a recommendation may suit them.
+
+**2. Personal identity**
+Allow users to express and organize their individual beauty preferences.
+
+**3. Simplicity**
+Reduce decision fatigue and unnecessary complexity.
+
+**4. Trust**
+Clearly distinguish real experiences, expert guidance, editorial recommendations, and popular products.
+
+**5. Control**
+Let users manage their preferences, privacy, and shared information.
+
+**6. Emotional satisfaction**
+Make discovering, organizing, and reviewing beauty products feel enjoyable and personal.
+
+**7. Progress**
+Give users a meaningful sense that their personal beauty profile improves as they use the platform.
+
+Avoid manipulative urgency, fake scarcity, fake reviews, and fabricated social proof.
+
+---
+
+# PART 14 — IMPLEMENTATION WORKFLOW
+
+Do not attempt an uncontrolled rewrite.
+
+Work in the following phases.
+
+## Phase 0 — Final Pre-Implementation Audit
+
+Inspect the current application and compare it against the requirements above.
+
+Identify:
+- Existing components to preserve.
+- Components to improve.
+- Duplicate elements.
+- Broken interactions.
+- Data and API dependencies.
+- Risks to existing functionality.
+
+Provide a concise implementation plan.
+
+Do not stop after producing a plan. Continue with implementation in the phases below unless a genuine technical blocker requires clarification.
+
+## Phase 1 — Homepage & Navigation
+
+Implement:
+- New Hero.
+- Clear value proposition.
+- Better homepage hierarchy.
+- One contextual DNA entry point.
+- Simplified discovery layout.
+- Correct CTA behavior.
+- Improved mobile navigation.
+- Arabic/English consistency.
+- Correct new-user homepage state.
+- Removal of fake activity.
+
+## Phase 2 — DNA Experience
+
+Implement:
+- Clearer results.
+- Separation of stated preferences and actual behavior.
+- Improved result explanations.
+- More usable mobile questionnaire.
+- Accurate activity signals.
+- Better empty states.
+
+## Phase 3 — Product Discovery & Product Details
+
+Implement:
+- Better product cards.
+- Clearer discovery paths.
+- Recommendation explanations.
+- Reduced visual clutter.
+- Better mobile product details.
+- Consistent labels and icons.
+
+## Phase 4 — Beauty Advisor, Library & Rank Board
+
+Implement:
+- Better AI response presentation.
+- Context-aware recommendation explanations.
+- Improved personal library.
+- Clear distinction between tried and saved products.
+- Better ranking experience.
+- Privacy-conscious sharing.
+
+## Phase 5 — Community & Growth Experience
+
+Implement:
+- Better product-linked discussions.
+- Shareable taste card using real data.
+- Better public library presentation.
+- Consistent product experience sharing.
+
+Only add new components when existing architecture cannot support the requirement appropriately.
+
+## Phase 6 — Final QA
+
+Test the complete application.
+
+Do not declare success based solely on a successful build.
+
+---
+
+# PART 15 — TECHNICAL QUALITY ASSURANCE
+
+Test these viewports:
+
+- Desktop: 1440 × 900.
+- Tablet: 768 × 1024.
+- Mobile: 390 × 844.
+
+Test both:
+
+- Arabic RTL.
+- English LTR.
+
+Test:
+
+- Light theme.
+- Dark theme.
+- New visitor.
+- Returning visitor.
+- Guest user.
+- Authenticated user.
+- User with incomplete DNA.
+- User with completed DNA.
+- User with existing saved products.
+- User with existing rankings.
+- User with a public library.
+
+Verify:
+
+- No horizontal overflow.
+- No broken routes.
+- No missing components.
+- No React runtime errors.
+- No console errors.
+- No infinite render loops.
+- No broken buttons.
+- No broken modals.
+- No loss of localStorage data.
+- No Firestore synchronization regression.
+- No API contract changes.
+- No broken share or export functionality.
+- No RTL layout regressions.
+
+Check that Recharts ResponsiveContainer has a visible parent with explicit dimensions.
+
+Ensure the application starts successfully after modifications.
+
+Run the available build and type-check commands.
+
+Where browser testing is available, test actual user journeys rather than relying on screenshots alone.
+
+---
+
+# PART 16 — DATA INTEGRITY AND NEW USER EXPERIENCE
+
+Pay special attention to INITIAL_USER_RANKS.
+
+The previous audit found that it pre-seeds ranked and wishlist products, potentially making new users appear to have completed activities they never performed.
+
+Correct this behavior.
+
+Requirements:
+
+- New users must start with genuinely empty activity states.
+- Returning users must retain their actual existing saved data.
+- Do not reset existing localStorage records.
+- Do not delete existing rankings.
+- Do not overwrite existing DNA profiles.
+- Do not confuse demonstration data with real user activity.
+- If demo content is necessary, clearly label it as sample content and never mix it with personal activity.
+
+Review these existing storage keys carefully:
+
+- zawq_user_ranks
+- zawq_taste_dna_v1
+
+Use safe migration logic if necessary.
+
+---
+
+# PART 17 — IMPORTANT DEVELOPMENT RULES
+
+1. Work inside the existing codebase.
+2. Preserve the existing application architecture unless a change is technically necessary.
+3. Do not replace working features with static mockups.
+4. Do not create duplicate components or duplicate product experiences.
+5. Do not invent products, reviews, prices, or user activity.
+6. Do not break existing authentication.
+7. Do not break Firestore or API integrations.
+8. Do not change existing schemas or endpoint payloads without a demonstrated necessity.
+9. Do not remove functionality simply to make the interface look cleaner.
+10. Do not introduce unnecessary dependencies.
+11. Keep the code maintainable and reusable.
+12. Do not sacrifice usability for visual aesthetics.
+13. Maintain responsive behavior.
+14. Preserve both Arabic and English experiences.
+15. Test every major interaction after changing its component.
+
+If a requirement conflicts with existing architecture, explain the conflict and implement the safest compatible solution.
+
+Do not silently make destructive changes.
+
+---
+
+# PART 18 — FINAL DELIVERABLES
+
+When implementation is complete, provide:
+
+### 1. Summary of changes
+Explain what changed and why.
+
+### 2. Files modified
+List the modified files and their purpose.
+
+### 3. Features preserved
+Confirm which existing features and integrations were retained.
+
+### 4. Features removed or merged
+Explain what was removed, merged, simplified, or repositioned.
+
+### 5. Technical test results
+Report:
+- Build status.
+- TypeScript status.
+- Runtime status.
+- Desktop testing.
+- Mobile testing.
+- Arabic RTL testing.
+- English LTR testing.
+- Light/dark theme testing.
+
+Clearly distinguish tests that actually passed from tests that were not performed.
+
+### 6. Known limitations
+List any incomplete tasks or unresolved issues.
+
+### 7. Product improvement recommendations
+Identify the next most valuable improvements based on actual implementation findings.
+
+---
+
+# FINAL PRODUCT STANDARD
+
+The final ZAWQ experience should feel:
+
+- Premium but approachable.
+- Personal rather than generic.
+- Intelligent but trustworthy.
+- Beautiful but functional.
+- Simple without losing depth.
+- Editorial rather than cluttered.
+- Consistent across Arabic and English.
+- Designed around the user rather than around the number of features.
+
+The ultimate goal is not to make ZAWQ look like a more beautiful shopping website.
+
+The goal is to make it a distinctive personal beauty taste platform where users discover what they love, understand why they love it, remember their experiences, and receive increasingly relevant discoveries.
+
+**Think strategically. Audit carefully. Preserve what works. Remove what creates confusion. Improve what creates value. Implement in controlled phases. Test before declaring completion.**

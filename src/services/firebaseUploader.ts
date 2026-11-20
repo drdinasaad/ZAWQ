@@ -1,90 +1,124 @@
 import { Product } from '../types';
 import { zawqStore } from './store';
 import rawProductsData from '../../public/assets/aistudio/products_images_real_updated_final_c05f38d7.json';
+import {
+  slugify,
+  inferSkinTypes,
+  isVerifiedExternalUrl,
+  sanitizeMerchantUrl,
+  sanitizeImageUrl,
+  mapRawCatalogRecordToAppProduct,
+  RawCatalogProductRecord,
+} from './catalogSanitizer';
 
-export interface RawJsonProduct {
-  brand_name?: string;
-  product_name?: string;
-  category?: string;
+export { slugify, inferSkinTypes, isVerifiedExternalUrl, sanitizeMerchantUrl, sanitizeImageUrl };
+
+export type RawJsonProduct = RawCatalogProductRecord;
+
+export const PHASE_17B_VALIDATION_ONLY = true;
+
+export interface CanonicalFirestoreProductPayload {
+  id: string;
+  name: string;
+  brand: string;
+  category: string;
   size?: string;
-  full_price_egp?: number;
-  sample_price_egp?: number;
-  image_url?: string;
-  is_vegan?: boolean;
-  is_cruelty_free?: boolean;
-  affiliate_amazon?: string;
-  affiliate_noon?: string;
-  affiliate_dr_daoud?: string;
-  [key: string]: unknown;
+  priceEgp?: number;
+  samplePriceEgp?: number;
+  imageUrl?: string;
+  isVegan?: boolean;
+  isCrueltyFree?: boolean;
+  updatedAt: string;
 }
 
-export function slugify(text: string): string {
-  return String(text || '')
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
+const ALLOWED_RAW_FIELDS = new Set([
+  'id',
+  'brand_name',
+  'product_name',
+  'category',
+  'size',
+  'full_price_egp',
+  'sample_price_egp',
+  'image_url',
+  'is_vegan',
+  'is_cruelty_free',
+  'affiliate_amazon',
+  'affiliate_noon',
+]);
 
-export function inferSkinTypes(category: string, name: string): ('All' | 'Oily' | 'Dry' | 'Combination' | 'Sensitive' | 'Normal')[] {
-  const text = `${category} ${name}`.toLowerCase();
-  if (text.includes('oily') || text.includes('acne') || text.includes('effaclar') || text.includes('tea tree')) {
-    return ['Oily', 'Combination'];
+const ALLOWED_CATEGORIES = new Set([
+  'Skincare',
+  'Makeup',
+  'Haircare',
+  'Fragrance',
+  'Bodycare',
+  'Tools',
+]);
+
+export function mapRawJsonToCanonicalFirestorePayload(
+  item: RawJsonProduct,
+  index: number,
+  updatedAt: string = new Date().toISOString()
+): CanonicalFirestoreProductPayload {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    throw new Error(`Invalid raw product at index ${index}`);
   }
-  if (text.includes('dry') || text.includes('hydra') || text.includes('hyaluron') || text.includes('cream')) {
-    return ['Dry', 'Normal', 'Sensitive'];
+  const unexpected = Object.keys(item).filter((k) => !ALLOWED_RAW_FIELDS.has(k));
+  if (unexpected.length > 0) {
+    throw new Error(`Unexpected raw product field(s) at index ${index}: ${unexpected.join(', ')}`);
   }
-  if (text.includes('fragrance') || text.includes('hair') || text.includes('oil')) {
-    return ['All'];
+
+  const brandName = typeof item.brand_name === 'string' ? item.brand_name.trim() : '';
+  const productName = typeof item.product_name === 'string' ? item.product_name.trim() : '';
+  const category = typeof item.category === 'string' ? item.category.trim() : '';
+  if (!brandName || brandName.length > 120) {
+    throw new Error(`Invalid brand_name at index ${index}`);
   }
-  return ['All', 'Combination', 'Sensitive'];
+  if (!productName || productName.length > 200) {
+    throw new Error(`Invalid product_name at index ${index}`);
+  }
+  if (!category || !ALLOWED_CATEGORIES.has(category)) {
+    throw new Error(`Invalid category at index ${index}`);
+  }
+
+  const explicitId = typeof item.id === 'string' ? item.id.trim() : '';
+  const id = explicitId || `${slugify(brandName)}-${slugify(productName)}`;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) {
+    throw new Error(`Invalid derived product id "${id}" at index ${index}`);
+  }
+
+  const payload: CanonicalFirestoreProductPayload = {
+    id,
+    name: productName,
+    brand: brandName,
+    category,
+    updatedAt,
+  };
+
+  if (typeof item.size === 'string' && item.size.trim().length > 0 && item.size.trim().length <= 64) {
+    payload.size = item.size.trim();
+  }
+  if (typeof item.full_price_egp === 'number' && Number.isFinite(item.full_price_egp) && item.full_price_egp > 0) {
+    payload.priceEgp = item.full_price_egp;
+  }
+  if (typeof item.sample_price_egp === 'number' && Number.isFinite(item.sample_price_egp) && item.sample_price_egp > 0) {
+    payload.samplePriceEgp = item.sample_price_egp;
+  }
+  if (isVerifiedExternalUrl(item.image_url)) {
+    payload.imageUrl = item.image_url.trim();
+  }
+  if (typeof item.is_vegan === 'boolean') {
+    payload.isVegan = item.is_vegan;
+  }
+  if (typeof item.is_cruelty_free === 'boolean') {
+    payload.isCrueltyFree = item.is_cruelty_free;
+  }
+
+  return payload;
 }
 
 export function convertRawJsonToAppProducts(data: RawJsonProduct[] = rawProductsData as RawJsonProduct[]): Product[] {
-  return data.map((item, index) => {
-    const brandName = item.brand_name || 'Unknown Brand';
-    const productName = item.product_name || `Beauty Product ${index + 1}`;
-    const id = `${slugify(brandName)}-${slugify(productName)}` || `prod-${index + 1}`;
-    const fullPrice =
-      typeof item.full_price_egp === 'number' && Number.isFinite(item.full_price_egp) && item.full_price_egp > 0
-        ? item.full_price_egp
-        : null;
-    const samplePrice =
-      typeof item.sample_price_egp === 'number' && Number.isFinite(item.sample_price_egp) && item.sample_price_egp > 0
-        ? item.sample_price_egp
-        : null;
-
-    const category = (item.category as Product['category']) || 'Skincare';
-    const imageUrl = item.image_url || 'https://placehold.co/400x400/0A1128/D4AF37?text=Zawq';
-
-    return {
-      id,
-      name: productName,
-      nameAr: productName,
-      brand: brandName,
-      category,
-      skinTypes: inferSkinTypes(category, productName),
-      size: item.size || '',
-      sampleSize: samplePrice ? '2ml-5ml' : null,
-      priceEgp: fullPrice,
-      samplePriceEgp: samplePrice,
-      rating: null,
-      reviewsCount: null,
-      imageUrl,
-      galleryUrls: [imageUrl],
-      isVegan: Boolean(item.is_vegan),
-      isCrueltyFree: Boolean(item.is_cruelty_free),
-      inStock: null,
-      availabilityStatus: 'unavailable',
-      storesCount: null,
-      description: '',
-      benefits: [],
-      ingredients: [],
-      amazonUrl: item.affiliate_amazon || undefined,
-      sourceType: 'trends',
-    };
-  });
+  return data.map((item, index) => mapRawCatalogRecordToAppProduct(item, index));
 }
 
 /**
@@ -98,60 +132,30 @@ export function syncProductsToLocalCatalog(): { count: number; products: Product
 
 /**
  * Client-Side Firestore Batch Uploader
- * Can be called with a standard Firestore instance (from firebase/firestore)
+ * Locked in Phase 1.7B validation-only mode: validates canonical payloads and
+ * refuses to execute live Firestore writes until a later phase is approved.
  */
 export async function uploadProductsToFirestoreClient(
-  firestoreDb: unknown,
-  onProgress?: (current: number, total: number, lastItem: string) => void
+  _firestoreDb: unknown,
+  _onProgress?: (current: number, total: number, lastItem: string) => void
 ): Promise<{ success: boolean; totalUploaded: number }> {
-  try {
-    // Dynamic import to avoid hard dependency failures if Firestore not provisioned
-    const { collection, doc, writeBatch } = await import('firebase/firestore');
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const db = firestoreDb as any;
-    if (!db) {
-      throw new Error('Firestore instance is required.');
+  const rawItems = rawProductsData as RawJsonProduct[];
+  const timestamp = new Date().toISOString();
+  const seenIds = new Set<string>();
+
+  rawItems.forEach((item, index) => {
+    const payload = mapRawJsonToCanonicalFirestorePayload(item, index, timestamp);
+    if (seenIds.has(payload.id)) {
+      throw new Error(`Duplicate canonical product ID "${payload.id}" at index ${index}`);
     }
+    seenIds.add(payload.id);
+  });
 
-    const items = convertRawJsonToAppProducts();
-    const batchSize = 400; // max 500
-    let totalUploaded = 0;
-
-    for (let i = 0; i < items.length; i += batchSize) {
-      const chunk = items.slice(i, i + batchSize);
-      const batch = writeBatch(db);
-
-      chunk.forEach((product) => {
-        const docRef = doc(collection(db, 'products'), product.id);
-        const firestorePayload = {
-          ...product,
-          // snake_case aliases for flexible querying
-          brand_name: product.brand,
-          product_name: product.name,
-          full_price_egp: product.priceEgp,
-          sample_price_egp: product.samplePriceEgp,
-          image_url: product.imageUrl,
-          is_vegan: product.isVegan,
-          is_cruelty_free: product.isCrueltyFree,
-          updatedAt: new Date().toISOString(),
-        };
-        batch.set(docRef, firestorePayload, { merge: true });
-      });
-
-      await batch.commit();
-      totalUploaded += chunk.length;
-      if (onProgress) {
-        const last = chunk[chunk.length - 1];
-        onProgress(totalUploaded, items.length, `${last.brand} ${last.name}`);
-      }
-    }
-
-    // Also update local store
-    syncProductsToLocalCatalog();
-
-    return { success: true, totalUploaded };
-  } catch (err) {
-    console.error('Failed to upload products via client Firestore:', err);
-    throw err;
+  if (PHASE_17B_VALIDATION_ONLY) {
+    throw new Error(
+      'Firestore catalog upload is locked in validation-only mode for Phase 1.7B. No Firestore documents were modified.'
+    );
   }
+
+  return { success: false, totalUploaded: 0 };
 }

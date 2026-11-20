@@ -13,6 +13,7 @@ import {
 import { toPng } from 'html-to-image';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus } from '../types';
+import { deduplicateCatalogProducts, findRankByIdOrAlias } from '../services/productIdentity';
 
 interface ShareImageModalProps {
   isOpen: boolean;
@@ -102,19 +103,21 @@ export const ShareImageModal: React.FC<ShareImageModalProps> = ({
       ctx.fillText('Verified Beauty Taste Shelf & 4-Tier Rank Board', 450, 155);
 
       // User's actual products by category
-      const favs = products.filter((p) => userRanks[p.id] === 'favorite');
-      const recs = products.filter((p) => userRanks[p.id] === 'recommend');
-      const mbs = products.filter((p) => userRanks[p.id] === 'maybe');
-      const skps = products.filter((p) => userRanks[p.id] === 'skip');
-      const unranked = products.filter(
-        (p) => !userRanks[p.id] || userRanks[p.id] === 'unranked'
-      );
+      const uniqueProducts = deduplicateCatalogProducts(products);
+      const favs = uniqueProducts.filter((p) => findRankByIdOrAlias(userRanks, p.id) === 'favorite');
+      const recs = uniqueProducts.filter((p) => findRankByIdOrAlias(userRanks, p.id) === 'recommend');
+      const mbs = uniqueProducts.filter((p) => findRankByIdOrAlias(userRanks, p.id) === 'maybe');
+      const skps = uniqueProducts.filter((p) => findRankByIdOrAlias(userRanks, p.id) === 'skip');
+      const unranked = uniqueProducts.filter((p) => {
+        const st = findRankByIdOrAlias(userRanks, p.id);
+        return !st || st === 'unranked';
+      });
 
       const tiers = [
-        { name: 'FAVORITE / مفضل', color: '#D4AF37', items: favs.length > 0 ? favs : products.slice(0, 2) },
-        { name: 'RECOMMEND / أوصي به', color: '#38BDF8', items: recs.length > 0 ? recs : products.slice(2, 4) },
-        { name: 'MAYBE / ممكن', color: '#C084FC', items: mbs.length > 0 ? mbs : products.slice(4, 5) },
-        { name: 'SKIP / تخطي', color: '#FB7185', items: skps.length > 0 ? skps : products.slice(5, 6) },
+        { name: 'FAVORITE / مفضل', color: '#D4AF37', items: favs.length > 0 ? favs : uniqueProducts.slice(0, 2) },
+        { name: 'RECOMMEND / أوصي به', color: '#38BDF8', items: recs.length > 0 ? recs : uniqueProducts.slice(2, 4) },
+        { name: 'MAYBE / ممكن', color: '#C084FC', items: mbs.length > 0 ? mbs : uniqueProducts.slice(4, 5) },
+        { name: 'SKIP / تخطي', color: '#FB7185', items: skps.length > 0 ? skps : uniqueProducts.slice(5, 6) },
       ];
 
       let y = 185;
@@ -144,7 +147,13 @@ export const ShareImageModal: React.FC<ShareImageModalProps> = ({
           ctx.fillText(p.name.substring(0, 24), px + 12, py + 48);
           ctx.fillStyle = '#D4AF37';
           ctx.font = '10px monospace';
-          ctx.fillText(`${p.priceEgp} EGP`, px + 12, py + 70);
+          ctx.fillText(
+            typeof p.priceEgp === 'number'
+              ? `${p.priceEgp} EGP${p.priceVerified ? '' : ' (est.)'}`
+              : 'Price unavailable',
+            px + 12,
+            py + 70
+          );
         });
 
         y += 170;

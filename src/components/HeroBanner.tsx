@@ -39,8 +39,8 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
             }`}
           >
             {isAr
-              ? 'ذوق · منصة اكتشاف الجمال الشخصي في مصر'
-              : 'Zawq · Personal Beauty Discovery'}
+              ? 'ذوق · دليلكِ الشخصي لاكتشاف الجمال'
+              : 'Zawq · Personal Beauty Taste Intelligence'}
           </p>
 
           <h1
@@ -52,7 +52,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           >
             {isAr
               ? 'الجمال شخصي... وذوقكِ يستحق أن يعكسكِ.'
-              : 'Beauty is personal. Your taste should be too.'}
+              : 'Beauty is personal. Your taste deserves to reflect you.'}
           </h1>
 
           <p
@@ -61,8 +61,8 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
             }`}
           >
             {isAr
-              ? 'اكتشفي مستحضرات العناية والعطور، افهمي ما يناسب بشرتكِ وتفضيلاتكِ بوضوح، وابني مكتبتكِ الخاصة بثقة.'
-              : 'Discover beauty products, understand your preferences, and build a library that reflects your taste.'}
+              ? 'اكتشفي المنتجات التي تشبه ذوقك، وافهمي اختياراتك، وابني مكتبتك الخاصة لتجارب الجمال.'
+              : 'Discover beauty products that match your preferences, understand your choices, and build your personal beauty library.'}
           </p>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -71,7 +71,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
               onClick={onExploreTaste || onDiscoverClick}
               className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#D4AF37] hover:bg-[#E2BD52] text-[#0A1128] font-bold text-sm transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 font-arabic shadow-sm"
             >
-              <span>{isAr ? 'استكشفي ذوقكِ' : 'Explore Your Taste'}</span>
+              <span>{isAr ? 'اكتشفي ذوقك' : 'Discover Your Taste'}</span>
               <DirectionalArrow className="w-4 h-4" />
             </button>
 
@@ -84,7 +84,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
                   : 'border-[#D8D0C2] text-[#0A1128] bg-[#F6F3ED]/60 hover:bg-[#F6F3ED] hover:border-[#8C6D1F]'
               }`}
             >
-              <span>{isAr ? 'اكتشفي المنتجات' : 'Discover Products'}</span>
+              <span>{isAr ? 'تصفحي المنتجات' : 'Explore Products'}</span>
             </button>
           </div>
 

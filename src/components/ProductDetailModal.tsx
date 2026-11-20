@@ -29,6 +29,15 @@ import { zawqStore } from '../services/store';
 import { TasteDNAProfile } from '../services/tasteDnaService';
 import { ProductLibraryMeta } from '../services/libraryMetadataService';
 import { trackEvent } from '../services/analyticsService';
+import {
+  sanitizeMerchantUrl,
+  sanitizeImageUrl,
+  isVerifiedAffiliateUrl,
+  hasVerifiedStockSource,
+  hasVerifiedRating,
+  hasVerifiedReviewsCount,
+} from '../services/catalogSanitizer';
+import { findProductByIdOrAlias } from '../services/productIdentity';
 
 interface BeforeYouBuyEvaluation {
   verdict: 'worth_considering' | 'consider_carefully' | 'probably_not_best_match';
@@ -96,16 +105,22 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [noteDraft, setNoteDraft] = useState('');
   const [noteSavedFeedback, setNoteSavedFeedback] = useState(false);
   const [logDraft, setLogDraft] = useState('');
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
   const isDark = theme === 'dark';
 
   React.useEffect(() => {
     setBuyEval(null);
     setBuyEvalError(null);
     setSelectedImageIndex(0);
+    setImageLoadFailed(false);
     setNoteDraft(productMeta?.personalNote || '');
     setLogDraft('');
     setNoteSavedFeedback(false);
   }, [product?.id]);
+
+  React.useEffect(() => {
+    setImageLoadFailed(false);
+  }, [selectedImageIndex]);
 
   React.useEffect(() => {
     setNoteDraft(productMeta?.personalNote || '');
@@ -157,12 +172,17 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     }
   };
 
-  const gallery =
-    product.galleryUrls && product.galleryUrls.length > 0
-      ? product.galleryUrls
-      : [product.imageUrl];
+  const sanitizedMainImg = sanitizeImageUrl(product.imageUrl);
+  const gallery = (product.galleryUrls && product.galleryUrls.length > 0 ? product.galleryUrls : [sanitizedMainImg])
+    .map((u) => sanitizeImageUrl(u))
+    .filter((u): u is string => Boolean(u));
 
-  const currentImage = gallery[selectedImageIndex] || product.imageUrl;
+  const currentImage = gallery[selectedImageIndex] || sanitizedMainImg || '';
+  const verifiedMerchantUrl = sanitizeMerchantUrl(product.amazonUrl);
+  const isVerifiedAffiliate = isVerifiedAffiliateUrl(product);
+  const hasVerifiedStock = hasVerifiedStockSource(product);
+  const hasRating = hasVerifiedRating(product);
+  const hasReviewsCount = hasVerifiedReviewsCount(product);
 
   // Filter real reviews from central store matching product or brand
   const allReviews = zawqStore.getReviews ? zawqStore.getReviews() : [];
@@ -246,16 +266,27 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
             {/* Main Image */}
             <div
-              className={`flex-1 aspect-square rounded-2xl border overflow-hidden relative shadow-md ${
+              className={`flex-1 aspect-square rounded-2xl border overflow-hidden relative shadow-md flex items-center justify-center ${
                 isDark ? 'bg-[#0A1128] border-slate-800' : 'bg-[#F5F5F0] border-[#E5E5DF]'
               }`}
             >
-              <img
-                src={currentImage}
-                alt={product.name}
-                className="w-full h-full object-cover filter brightness-95"
-                referrerPolicy="no-referrer"
-              />
+              {currentImage && !imageLoadFailed ? (
+                <img
+                  src={currentImage}
+                  alt={product.name}
+                  className="w-full h-full object-cover filter brightness-95"
+                  referrerPolicy="no-referrer"
+                  onError={() => setImageLoadFailed(true)}
+                />
+              ) : (
+                <div className="flex flex-col items-center justify-center p-6 text-center text-slate-400">
+                  <Sparkles className="w-10 h-10 text-[#D4AF37]/60 mb-2" />
+                  <span className="text-xs font-bold uppercase tracking-wider">{product.brand}</span>
+                  <span className="text-[11px] opacity-75 mt-0.5 font-arabic">
+                    {language === 'ar' ? 'صورة المنتج غير متوفرة' : 'Product image unavailable'}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -273,19 +304,21 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               {language === 'ar' && product.nameAr ? product.nameAr : product.name}
             </h1>
 
-            <p className="text-xs text-slate-400 mb-3 font-mono tabular-nums">
-              {product.size}
-            </p>
+            {product.size && (
+              <p className="text-xs text-slate-400 mb-3 font-mono tabular-nums">
+                {product.size}
+              </p>
+            )}
 
             {/* Rating & Trust Badges */}
             <div className="flex flex-wrap items-center gap-3 mb-4">
-              {typeof product.rating === 'number' ? (
+              {hasRating && typeof product.rating === 'number' ? (
                 <div className="flex items-center gap-1.5 text-amber-500 text-xs font-bold font-mono">
                   <Star className="w-4 h-4 fill-amber-500 text-amber-500" />
                   <span>{product.rating.toFixed(1)}</span>
-                  {typeof product.reviewsCount === 'number' && (
+                  {hasReviewsCount && typeof product.reviewsCount === 'number' && (
                     <span className="text-slate-400 font-sans font-normal">
-                      ({product.reviewsCount} {language === 'ar' ? 'تقييم' : 'reviews'})
+                      ({product.reviewsCount} {language === 'ar' ? 'تقييم بالكتالوج' : 'catalog reviews'})
                     </span>
                   )}
                 </div>
@@ -294,10 +327,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   {language === 'ar' ? 'لا توجد تقييمات موثقة بعد' : 'Rating unavailable'}
                 </span>
               )}
-              {product.availabilityStatus === 'in_stock' || product.inStock === true ? (
+              {hasVerifiedStock ? (
                 <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 font-medium flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>{language === 'ar' ? 'متوفر ومفحوص في مصر' : 'Verified in Egypt'}</span>
+                  <span>
+                    {language === 'ar'
+                      ? `متوفر لدى ${product.sourceSeller}`
+                      : `In stock (${product.sourceSeller})`}
+                  </span>
+                </span>
+              ) : product.availabilityStatus === 'out_of_stock' || product.inStock === false ? (
+                <span className="text-xs px-2.5 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20 font-medium flex items-center gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>{language === 'ar' ? 'غير متوفر حالياً' : 'Out of stock'}</span>
                 </span>
               ) : (
                 <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-500/10 text-slate-400 border border-slate-500/20 font-medium flex items-center gap-1">
@@ -329,41 +371,57 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
             {/* Price & Stock Strip */}
             <div className={`flex flex-wrap items-baseline justify-between gap-3 mb-4 pb-4 border-b ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
-              <div className="flex items-baseline gap-2">
-                {typeof product.priceEgp === 'number' && product.priceEgp > 0 ? (
-                  <>
-                    <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums">
-                      {product.priceEgp}
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  {typeof product.priceEgp === 'number' && product.priceEgp > 0 ? (
+                    <>
+                      <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums">
+                        {product.priceEgp}
+                      </span>
+                      <span className={`text-sm font-sans font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
+                        EGP
+                      </span>
+                      <span className="text-xs text-slate-400 font-arabic">
+                        ({language === 'ar' ? 'الحجم الكامل' : 'Full size'})
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-arabic">
+                        ·{' '}
+                        {product.priceVerified && product.priceSource
+                          ? product.priceSource
+                          : language === 'ar'
+                          ? 'سعر تقديري بالكتالوج'
+                          : 'Estimated catalog price'}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-sm font-semibold text-slate-400 font-arabic">
+                      {language === 'ar' ? 'سعر العبوة الكاملة غير متوفر' : 'Full-size price unavailable'}
                     </span>
-                    <span className={`text-sm font-sans font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
-                      EGP
-                    </span>
-                    <span className="text-xs text-slate-400 font-arabic">({language === 'ar' ? 'الحجم الكامل' : 'Full size'})</span>
-                    {product.priceSource && (
-                      <span className="text-[10px] text-slate-400 font-mono">· {product.priceSource}</span>
-                    )}
-                  </>
-                ) : (
-                  <span className="text-sm font-semibold text-slate-400 font-arabic">
-                    {language === 'ar' ? 'سعر العبوة الكاملة غير متوفر' : 'Full-size price unavailable'}
-                  </span>
+                  )}
+                </div>
+                {typeof product.samplePriceEgp === 'number' && product.samplePriceEgp > 0 && (
+                  <p className="text-[11px] text-slate-400 font-arabic">
+                    {language === 'ar'
+                      ? `سعر العينة التقديري: ${product.samplePriceEgp} ج.م${product.sampleSize ? ` (${product.sampleSize})` : ''} · توفر العينة غير مؤكد`
+                      : `Indicative sample price: ${product.samplePriceEgp} EGP${product.sampleSize ? ` (${product.sampleSize})` : ''} · sample availability unverified`}
+                  </p>
                 )}
               </div>
 
-              {typeof product.storesCount === 'number' && product.storesCount > 0 ? (
+              {hasVerifiedStock ? (
                 <div className="flex items-center gap-1.5 text-xs text-emerald-500 font-medium">
                   <span className="w-2 h-2 rounded-full bg-emerald-500" />
                   <span className="font-arabic">
                     {language === 'ar'
-                      ? `متوفر في ${product.storesCount} صيدلية وموزع معتمد بالقاهرة`
-                      : `In Stock at ${product.storesCount} verified stores in Cairo`}
+                      ? `متوفر لدى ${product.sourceSeller}`
+                      : `Verified stock via ${product.sourceSeller}`}
                   </span>
                 </div>
               ) : (
                 <div className="flex items-center gap-1.5 text-xs text-slate-400 font-medium">
                   <span className="w-2 h-2 rounded-full bg-slate-400" />
                   <span className="font-arabic">
-                    {language === 'ar' ? 'بيانات التوفر بالمتاجر غير متوفرة' : 'Store availability unavailable'}
+                    {language === 'ar' ? 'حالة التوفر بالمتاجر غير مؤكدة' : 'Store availability unverified'}
                   </span>
                 </div>
               )}
@@ -568,7 +626,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     {buyEval.priceComparison.categoryMedianEgp !== null &&
                       buyEval.priceComparison.productPriceEgp !== null && (
                         <span className={`text-[11px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                          {language === 'ar' ? 'متوسط الفئة:' : 'Category median:'}{' '}
+                          {language === 'ar' ? 'متوسط الفئة التقديري:' : 'Estimated category median:'}{' '}
                           {buyEval.priceComparison.categoryMedianEgp} EGP
                         </span>
                       )}
@@ -628,7 +686,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       </span>
                       <div className="flex flex-wrap gap-2">
                         {buyEval.alternativeIds
-                          .map((altId) => allProducts.find((p) => p.id === altId))
+                          .map((altId) => findProductByIdOrAlias(allProducts, altId))
                           .filter((alt): alt is Product => Boolean(alt))
                           .map((alt) => (
                             <button
@@ -642,7 +700,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                               }`}
                             >
                               {alt.brand} — {language === 'ar' && alt.nameAr ? alt.nameAr : alt.name}
-                              {typeof alt.priceEgp === 'number' ? ` (${alt.priceEgp} EGP)` : ''}
+                              {typeof alt.priceEgp === 'number'
+                                ? ` (${alt.priceEgp} EGP${alt.priceVerified ? '' : language === 'ar' ? ' تقديري' : ' est.'})`
+                                : ''}
                             </button>
                           ))}
                       </div>
@@ -652,28 +712,59 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               )}
             </div>
 
-            {/* Amazon Affiliate Link Box */}
+            {/* Honest Merchant Store Link Status Box */}
             <div
-              className={`p-3 rounded-xl border flex items-center justify-between ${
+              className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
                 isDark ? 'bg-[#0A1128] border-slate-800' : 'bg-[#F5F5F0] border-[#E5E5DF]'
               }`}
             >
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-amber-500 font-mono">amazon.eg</span>
-                <span className="text-xs text-slate-400 font-arabic">
-                  {language === 'ar' ? 'شراء الحجم الكامل مع شحن برايم السريع' : 'Full size with next-day Prime'}
-                </span>
-              </div>
-              <a
-                href={product.amazonUrl || `https://www.amazon.eg/s?k=${encodeURIComponent(product.name)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => trackEvent('affiliate_click', product.category)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-600 dark:text-amber-500 text-xs font-semibold transition-colors font-arabic"
-              >
-                <span>{language === 'ar' ? 'شراء الآن' : 'Buy Full Size'}</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+              {verifiedMerchantUrl ? (
+                <>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-amber-500 font-mono">
+                      {isVerifiedAffiliate ? 'Verified Partner' : 'Merchant Link'}
+                    </span>
+                    <span className="text-xs text-slate-400 font-arabic">
+                      {language === 'ar'
+                        ? 'رابط صفحة المنتج لدى المتجر الخارجي'
+                        : 'External merchant product listing'}
+                    </span>
+                  </div>
+                  <a
+                    href={verifiedMerchantUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      if (isVerifiedAffiliate) {
+                        trackEvent('affiliate_click', product.category);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-600 dark:text-amber-500 text-xs font-semibold transition-colors font-arabic"
+                  >
+                    <span>
+                      {isVerifiedAffiliate
+                        ? language === 'ar'
+                          ? 'عرض لدى الشريك'
+                          : 'View Partner Offer'
+                        : language === 'ar'
+                        ? 'عرض صفحة المتجر'
+                        : 'View Store Listing'}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </>
+              ) : (
+                <div className="flex items-center justify-between w-full gap-2">
+                  <span className="text-xs text-slate-400 font-arabic">
+                    {language === 'ar'
+                      ? 'رابط المتجر الموثق غير متوفر حالياً'
+                      : 'Verified store link unavailable'}
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    {language === 'ar' ? 'بدون رابط شراء خارجي' : 'No verified CTA'}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -713,8 +804,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               { id: 'ingredients', labelEn: 'Key Ingredients', labelAr: 'المكونات والتركيبة' },
               {
                 id: 'reviews',
-                labelEn: `Reviews (${productReviews.length || product.reviewsCount || 0})`,
-                labelAr: `آراء وتجارب (${productReviews.length || product.reviewsCount || 0})`,
+                labelEn: productReviews.length > 0 ? `Reviews (${productReviews.length})` : 'Reviews',
+                labelAr: productReviews.length > 0 ? `آراء وتجارب (${productReviews.length})` : 'آراء وتجارب',
               },
             ].map((tab) => (
               <button
@@ -823,6 +914,21 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                           <span>{language === 'ar' ? 'حفظ الملاحظة' : 'Save Note'}</span>
                         </button>
                       </div>
+                      {productMeta?.conflictingNotes && productMeta.conflictingNotes.length > 1 && (
+                        <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] space-y-1">
+                          <div className="font-bold text-amber-500 font-arabic">
+                            {language === 'ar'
+                              ? 'تم الاحتفاظ بملاحظات إضافية من سجل قديم:'
+                              : 'Preserved notes from legacy & canonical records:'}
+                          </div>
+                          {productMeta.conflictingNotes.map((entry, idx) => (
+                            <div key={`${entry.sourceId}-${idx}`} className="text-slate-300 font-arabic">
+                              <span className="font-mono text-[10px] text-amber-400 mr-1.5">[{entry.sourceId}]</span>
+                              <span>{entry.note}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1004,13 +1110,17 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       : 'bg-[#F5F5F0] hover:bg-white border-[#E5E5DF] hover:border-[#D4AF37]'
                   }`}
                 >
-                  <div className="aspect-square rounded-lg overflow-hidden mb-2 bg-slate-900/40">
-                    <img
-                      src={rel.imageUrl}
-                      alt={rel.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                      referrerPolicy="no-referrer"
-                    />
+                  <div className="aspect-square rounded-lg overflow-hidden mb-2 bg-slate-900/40 flex items-center justify-center">
+                    {sanitizeImageUrl(rel.imageUrl) ? (
+                      <img
+                        src={sanitizeImageUrl(rel.imageUrl)}
+                        alt={rel.name}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <Sparkles className="w-6 h-6 text-[#D4AF37]/50" />
+                    )}
                   </div>
                   <span className="text-[10px] font-semibold text-slate-400 uppercase block truncate">
                     {rel.brand}
@@ -1022,7 +1132,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>{rel.size || '—'}</span>
                     <span className={`font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                       {typeof rel.priceEgp === 'number' && rel.priceEgp > 0
-                        ? `${rel.priceEgp} EGP`
+                        ? `${rel.priceEgp} EGP${rel.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
                         : language === 'ar'
                         ? 'السعر غير متوفر'
                         : 'Unavailable'}

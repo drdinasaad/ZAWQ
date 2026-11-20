@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, SlidersHorizontal, Globe, User, Sun, Moon, Sparkles, X, Bell } from 'lucide-react';
+import { Search, SlidersHorizontal, Globe, User, Sun, Moon, Sparkles, X, Bell, LogIn } from 'lucide-react';
 
 export type TabType = 'home' | 'rank' | 'library' | 'community' | 'for-brands' | 'brand' | 'profile' | 'ai-agent';
 
@@ -18,6 +18,10 @@ interface HeaderProps {
   onOpenNotifications?: () => void;
   onOpenProfile: () => void;
   onOpenAIAgent: () => void;
+  isAuthenticated?: boolean;
+  userName?: string;
+  userPhotoUrl?: string;
+  onOpenAuth?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -35,6 +39,10 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenNotifications,
   onOpenProfile,
   onOpenAIAgent,
+  isAuthenticated = false,
+  userName,
+  userPhotoUrl,
+  onOpenAuth,
 }) => {
   const isDark = theme === 'dark';
   const isAr = language === 'ar';
@@ -43,7 +51,7 @@ export const Header: React.FC<HeaderProps> = ({
   const navItems: { id: TabType; labelEn: string; labelAr: string; matchAlso?: TabType[] }[] = [
     { id: 'home', labelEn: 'Home', labelAr: 'الرئيسية', matchAlso: ['brand'] },
     { id: 'rank', labelEn: 'Rank Board', labelAr: 'لوحة التقييم' },
-    { id: 'library', labelEn: 'Library', labelAr: 'مكتبتي' },
+    { id: 'library', labelEn: 'My Library', labelAr: 'مكتبتي' },
     { id: 'community', labelEn: 'Community', labelAr: 'المجتمع' },
     { id: 'for-brands', labelEn: 'For Brands', labelAr: 'للشركاء' },
   ];
@@ -56,10 +64,10 @@ export const Header: React.FC<HeaderProps> = ({
           : 'bg-[#FFFFFF]/95 border-b border-[#E5DFD3] shadow-[0_2px_12px_rgba(10,17,40,0.04)]'
       }`}
     >
-      <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
-        {/* MOBILE EXPANDED SEARCH BAR */}
+      <div className="w-full max-w-7xl mx-auto px-3 sm:px-5 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-3 lg:gap-5">
+        {/* COMPACT SEARCH BAR (Mobile & Tablet < 1024px) */}
         {isMobileSearchExpanded ? (
-          <div className="md:hidden w-full flex items-center gap-2">
+          <div className="lg:hidden w-full flex items-center gap-2">
             <div className="relative flex-1 flex items-center">
               <Search className="absolute start-3 w-4 h-4 text-slate-400 pointer-events-none" />
               <input
@@ -106,7 +114,7 @@ export const Header: React.FC<HeaderProps> = ({
         ) : (
           <>
             {/* Brand & Desktop Navigation Zone */}
-            <div className="flex items-center gap-4 lg:gap-7 shrink-0">
+            <div className="flex items-center gap-3 lg:gap-6 shrink-0">
               <button
                 type="button"
                 onClick={() => onTabChange('home')}
@@ -123,7 +131,7 @@ export const Header: React.FC<HeaderProps> = ({
                   Zawq<span className="text-[#D4AF37]">.</span>
                 </span>
                 <span
-                  className={`text-xs font-arabic ms-1 hidden sm:inline font-semibold ${
+                  className={`text-xs font-arabic ms-1 hidden lg:inline font-semibold ${
                     isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
                   }`}
                 >
@@ -134,7 +142,7 @@ export const Header: React.FC<HeaderProps> = ({
               {/* Desktop Nav Links */}
               <nav
                 aria-label={isAr ? 'التنقل الرئيسي' : 'Primary Navigation'}
-                className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium"
+                className="hidden md:flex items-center gap-3 lg:gap-5 text-xs lg:text-sm font-medium"
               >
                 {navItems.map((item) => {
                   const isActive =
@@ -166,7 +174,7 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
 
             {/* Desktop Search Input */}
-            <div className="hidden md:flex flex-1 max-w-md lg:max-w-lg mx-1">
+            <div className="hidden lg:flex flex-1 min-w-[160px] max-w-md lg:max-w-lg mx-1">
               <div className="relative w-full flex items-center">
                 <Search className="absolute start-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                 <input
@@ -175,11 +183,11 @@ export const Header: React.FC<HeaderProps> = ({
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder={
                     isAr
-                      ? 'ابحثي عن المنتجات أو الماركات أو التصنيفات...'
-                      : 'Search products, brands, or categories...'
+                      ? 'ابحثي عن المنتجات أو الماركات...'
+                      : 'Search products, brands...'
                   }
                   aria-label={isAr ? 'ابحثي عن المنتجات أو الماركات' : 'Search products or brands'}
-                  className={`w-full text-sm ps-10 pe-10 py-2 rounded-full transition-colors focus:outline-none focus:ring-1 focus:ring-[#D4AF37] ${
+                  className={`w-full text-xs lg:text-sm ps-9 pe-9 py-2 rounded-full transition-colors focus:outline-none focus:ring-1 focus:ring-[#D4AF37] ${
                     isDark
                       ? 'bg-[#1C2541]/90 text-[#F5F5F0] border border-slate-700/60 focus:border-[#D4AF37] placeholder:text-slate-500'
                       : 'bg-[#F6F3ED] text-[#0A1128] border border-[#E5DFD3] focus:border-[#D4AF37] placeholder:text-slate-400 focus:bg-white'
@@ -204,12 +212,12 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
 
             {/* Right Utility Controls (Accessible on Mobile & Desktop) */}
-            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-              {/* Mobile Search Trigger */}
+            <div className="flex items-center gap-1 sm:gap-1.5 lg:gap-2 shrink-0">
+              {/* Compact Search Trigger (Mobile & Tablet) */}
               <button
                 type="button"
                 onClick={() => setIsMobileSearchExpanded(true)}
-                className={`md:hidden p-2 rounded-xl transition-colors cursor-pointer ${
+                className={`lg:hidden p-2 rounded-xl transition-colors cursor-pointer ${
                   isDark
                     ? 'text-slate-300 hover:text-[#D4AF37] hover:bg-[#1C2541]'
                     : 'text-slate-700 hover:text-[#8C6D1F] hover:bg-[#F6F3ED]'
@@ -220,7 +228,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <Search className="w-4 h-4" />
               </button>
 
-              {/* Beauty Advisor */}
+              {/* ZAWQ Beauty Advisor */}
               <button
                 type="button"
                 onClick={onOpenAIAgent}
@@ -231,12 +239,18 @@ export const Header: React.FC<HeaderProps> = ({
                     ? 'bg-[#1C2541] border border-[#D4AF37]/40 text-[#D4AF37] hover:bg-[#253256]'
                     : 'bg-[#F6F3ED] border border-[#D4AF37]/50 text-[#0A1128] hover:bg-[#EFE9DC]'
                 }`}
-                title={isAr ? 'مستشارة ذوق للجمال' : 'Zawq Beauty Advisor'}
-                aria-label={isAr ? 'مستشارة ذوق للجمال' : 'Zawq Beauty Advisor'}
+                title={isAr ? 'مستشارة زوق' : 'ZAWQ Beauty Advisor'}
+                aria-label={isAr ? 'مستشارة زوق' : 'ZAWQ Beauty Advisor'}
               >
                 <Sparkles className={`w-3.5 h-3.5 ${currentTab === 'ai-agent' ? 'text-[#0A1128]' : 'text-[#D4AF37]'}`} />
                 <span className="font-arabic text-[11px] sm:text-xs">
-                  {isAr ? 'المستشارة' : 'Advisor'}
+                  {isAr ? (
+                    'مستشارة زوق'
+                  ) : (
+                    <>
+                      <span className="hidden lg:inline">Beauty </span>Advisor
+                    </>
+                  )}
                 </span>
               </button>
 
@@ -313,11 +327,23 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
               )}
 
+              {/* Sign In CTA for Logged-out Visitors */}
+              {!isAuthenticated && onOpenAuth && (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-[#0A1128] font-bold text-[11px] sm:text-xs shadow-sm hover:brightness-105 transition-all cursor-pointer whitespace-nowrap shrink-0 font-arabic"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'دخول' : 'Sign In'}</span>
+                </button>
+              )}
+
               {/* Profile Button */}
               <button
                 type="button"
                 onClick={onOpenProfile}
-                className={`p-1.5 sm:p-2 rounded-full border transition-colors cursor-pointer shrink-0 ${
+                className={`p-1 sm:p-1.5 rounded-full border transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
                   currentTab === 'profile'
                     ? 'bg-[#D4AF37] text-[#0A1128] border-[#D4AF37]'
                     : isDark
@@ -325,9 +351,24 @@ export const Header: React.FC<HeaderProps> = ({
                     : 'bg-white hover:bg-[#F6F3ED] border-[#E5DFD3] text-[#0A1128] hover:text-[#8C6D1F]'
                 }`}
                 aria-label={isAr ? 'الملف الشخصي والإعدادات' : 'Profile & Settings'}
-                title={isAr ? 'الملف الشخصي والإعدادات' : 'Profile & Settings'}
+                title={
+                  isAuthenticated && userName
+                    ? userName
+                    : isAr
+                    ? 'الملف الشخصي والإعدادات'
+                    : 'Profile & Settings'
+                }
               >
-                <User className="w-4 h-4" />
+                {isAuthenticated && userPhotoUrl ? (
+                  <img
+                    src={userPhotoUrl}
+                    alt={userName || 'User'}
+                    className="w-5 h-5 rounded-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <User className="w-4 h-4 m-0.5" />
+                )}
               </button>
             </div>
           </>

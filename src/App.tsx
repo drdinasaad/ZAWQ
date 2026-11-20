@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Sparkles, ArrowRight, ArrowLeft, Dna, Share2, ArrowUpDown, Search, RotateCcw, X } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { Product, ProductStatus, FilterState, UserProfile } from './types';
+import { Product, ProductStatus, FilterState } from './types';
 import { INITIAL_PRODUCTS } from './data/products';
 import { Header, TabType } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
@@ -29,8 +29,19 @@ import { AdminDashboard } from './admin/AdminDashboard';
 import { AdminLogin } from './admin/AdminLogin';
 import { zawqStore, CustomShelf } from './services/store';
 import { Toast } from './components/Toast';
-import { fetchProductsFromFirestore, subscribeToProductsFromFirestore } from './services/firebase';
-import { publishSharedLibrary, updateLibraryPrivacy } from './services/sharedLibraryService';
+import {
+  fetchProductsFromFirestore,
+  subscribeToProductsFromFirestore,
+  saveUserLibraryItemToFirestore,
+} from './services/firebase';
+import {
+  canAutoPublishSharedLibrary,
+  normalizeUsername,
+  publishSharedLibrary,
+  updateLibraryPrivacy,
+} from './services/sharedLibraryService';
+import { useAuth } from './contexts/AuthContext';
+import { verifyFirebaseAdminAccess } from './services/adminAuthService';
 import { CommunityFeed } from './components/CommunityFeed';
 import { CompareModal } from './components/CompareModal';
 import { CompareFloatingBar } from './components/CompareFloatingBar';
@@ -50,19 +61,48 @@ import {
 import {
   LibraryMetadataMap,
   loadAllLibraryMeta,
+  getProductMeta,
   getOwnedProductIds,
   toggleAlreadyOwned,
   setPersonalNote,
   addExperienceLog,
   deleteExperienceLog,
 } from './services/libraryMetadataService';
+import {
+  areEquivalentProductIds,
+  deduplicateCatalogProducts,
+  findProductByIdOrAlias,
+  findRankByIdOrAlias,
+  getEquivalentProductIds,
+  isProductIdInListOrAlias,
+  normalizeLastViewedProductId,
+  normalizeUserRanks,
+  resolveCanonicalProductId,
+  resolveProductsUniqueByIds,
+} from './services/productIdentity';
 import { BeautyEducationModal } from './components/BeautyEducationModal';
 import {
   trackEvent,
   saveLastViewedProductId,
   loadLastViewedProductId,
 } from './services/analyticsService';
-import { Bookmark, Check, Compass } from 'lucide-react';
+import {
+  StorageScope,
+  USER_SCOPED_KEYS,
+  readScopedJson,
+  resolveUserScope,
+  setActiveStorageScope,
+  writeScopedJson,
+} from './services/userStorage';
+import {
+  LegacyMigrationReport,
+  dismissLegacyReviewForUser,
+  inspectLegacyMigrationForUser,
+  migrateLegacyDataWithReview,
+  preserveLegacyDataSafely,
+} from './services/legacyMigrationService';
+import { Bookmark, Check, Compass, Users, Award, MessageCircle } from 'lucide-react';
+import { INITIAL_FEED_POSTS } from './services/feedService';
 
 // Helper to parse shared library username from pathname (e.g. /library/dina, /@dina/library, ?library=dina)
 const parseSharedLibraryUsername = (path: string): string | null => {
@@ -90,9 +130,7 @@ export default function App() {
       window.location.search.includes('admin=true')
     );
   });
-  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(() => {
-    return sessionStorage.getItem('zawq_admin_auth') === 'true';
-  });
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
 
   // Branded Shared Library Route State (/library/:username or /@:username)
   const [sharedLibraryUsername, setSharedLibraryUsername] = useState<string | null>(() => {
@@ -197,30 +235,58 @@ export default function App() {
     searchQuery: '',
   });
 
-  // Data & Ranks from central reactive store & Firestore with localStorage persistence
-  const [products, setProducts] = useState<Product[]>(() => zawqStore.getProducts());
-  const [shelves, setShelves] = useState<CustomShelf[]>(() => zawqStore.getShelves());
-  const [shelfProduct, setShelfProduct] = useState<Product | null>(null);
-  const [userRanks, setUserRanks] = useState<Record<string, ProductStatus>>(() => {
-    try {
-      const saved = localStorage.getItem('zawq_user_ranks');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {
-      console.warn('Could not read user ranks from localStorage:', e);
-    }
-    return {};
-  });
+  // Authenticated User Profile from Firebase Auth + users/{uid}
+  const {
+    firebaseUser,
+    firestoreProfile,
+    authLoading,
+    isEmailVerified,
+    userProfile,
+    isAuthenticated,
+    updateProfileSettings,
+    logout,
+  } = useAuth();
+  const activeUid = firebaseUser?.uid ?? null;
+  const activeScope: StorageScope = resolveUserScope(activeUid);
+  const activeScopeRef = useRef<StorageScope>(activeScope);
+  activeScopeRef.current = activeScope;
 
-  useEffect(() => {
-    try {
-      const hasExisting = localStorage.getItem('zawq_user_ranks') !== null;
-      if (hasExisting || Object.keys(userRanks).length > 0) {
-        localStorage.setItem('zawq_user_ranks', JSON.stringify(userRanks));
-      }
-    } catch (e) {
-      console.warn('Could not save user ranks to localStorage:', e);
-    }
-  }, [userRanks]);
+  const loadUserRanksForScope = (scope: StorageScope): Record<string, ProductStatus> => {
+    const parsed = readScopedJson<Record<string, ProductStatus> | null>(
+      scope,
+      USER_SCOPED_KEYS.USER_RANKS,
+      null
+    );
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? normalizeUserRanks(parsed)
+      : {};
+  };
+
+  interface ScopedValue<T> {
+    scope: StorageScope;
+    data: T;
+  }
+
+  // Track explicit local mutations so background sharing only runs after verified owner changes
+  const libraryDirtyScopeRef = useRef<StorageScope | null>(null);
+
+  // Toast
+  const [toast, setToast] = useState<{ message: string; submessage?: string } | null>(null);
+
+  // Data & Ranks from central reactive store & Firestore with UID-scoped persistence
+  const [products, setProducts] = useState<Product[]>(() => zawqStore.getProducts());
+  const [shelvesState, setShelvesState] = useState<ScopedValue<CustomShelf[]>>(() => {
+    zawqStore.setScope(activeScope);
+    return { scope: activeScope, data: zawqStore.getShelves() };
+  });
+  const shelves = shelvesState.scope === activeScope ? shelvesState.data : [];
+  const [shelfProduct, setShelfProduct] = useState<Product | null>(null);
+  const [ranksState, setRanksState] = useState<ScopedValue<Record<string, ProductStatus>>>(() => ({
+    scope: activeScope,
+    data: loadUserRanksForScope(activeScope),
+  }));
+  const userRanks =
+    ranksState.scope === activeScope ? ranksState.data : loadUserRanksForScope(activeScope);
 
   const [isSyncingFromFirestore, setIsSyncingFromFirestore] = useState(true);
 
@@ -230,18 +296,19 @@ export default function App() {
 
   const handleToggleCompare = (product: Product, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    const canonicalId = resolveCanonicalProductId(product.id);
     setCompareProductIds((prev) => {
-      if (prev.includes(product.id)) {
-        return prev.filter((id) => id !== product.id);
+      if (prev.some((id) => areEquivalentProductIds(id, canonicalId))) {
+        return prev.filter((id) => !areEquivalentProductIds(id, canonicalId));
       }
       if (prev.length >= 3) {
         setToast({
           message: language === 'ar' ? 'تم تحديث منتجات المقارنة (3/3)' : 'Comparison updated (3/3)',
           submessage: `${product.name} replaced the 3rd item`,
         });
-        return [prev[0], prev[1], product.id];
+        return [prev[0], prev[1], canonicalId];
       }
-      const next = [...prev, product.id];
+      const next = [...prev, canonicalId];
       if (next.length >= 2) {
         confetti({
           particleCount: 25,
@@ -271,20 +338,24 @@ export default function App() {
   };
 
   const handleRemoveFromCompare = (productId: string) => {
-    setCompareProductIds((prev) => prev.filter((id) => id !== productId));
+    setCompareProductIds((prev) => prev.filter((id) => !areEquivalentProductIds(id, productId)));
   };
 
   const handleClearCompare = () => {
     setCompareProductIds([]);
   };
 
-  const selectedCompareProducts = products.filter((p) => compareProductIds.includes(p.id));
+  const selectedCompareProducts = React.useMemo(
+    () => resolveProductsUniqueByIds(products, compareProductIds),
+    [products, compareProductIds]
+  );
 
   useEffect(() => {
     // 1. Reactive store listener for local changes
     const unsubStore = zawqStore.subscribe(() => {
+      const storeScope = zawqStore.getScope();
       setProducts(zawqStore.getProducts());
-      setShelves(zawqStore.getShelves());
+      setShelvesState({ scope: storeScope, data: zawqStore.getShelves() });
     });
 
     // 2. Real-time Firestore 'products' listener
@@ -308,74 +379,189 @@ export default function App() {
     };
   }, []);
 
-  // User Profile
-  const [userProfile, setUserProfile] = useState<UserProfile>(() => {
+  useEffect(() => {
     try {
-      const saved = localStorage.getItem('zawq_user_profile');
-      if (saved) return JSON.parse(saved);
+      sessionStorage.removeItem('zawq_admin_auth');
     } catch {}
-    return {
-      name: 'Sarah A.',
-      username: 'sarah_a',
-      bio: 'Clean beauty enthusiast & skincare curator in Cairo.',
-      avatarUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=240&q=80',
-      email: 'sarah.beauty@gmail.com',
-      points: 120,
-      isGuest: false,
-      isLibraryPublic: true,
-      shareWishlist: true,
-      shareShelves: true,
-      joinedDate: 'October 2026',
-      redeemedVouchers: [],
+
+    let active = true;
+    async function syncAdminStatus() {
+      if (!firebaseUser || !isEmailVerified) {
+        if (active) setIsAdminAuthenticated(false);
+        return;
+      }
+      const res = await verifyFirebaseAdminAccess(firebaseUser);
+      if (active) {
+        setIsAdminAuthenticated(res.isAdmin);
+      }
+    }
+    syncAdminStatus();
+    return () => {
+      active = false;
     };
-  });
+  }, [firebaseUser, isEmailVerified]);
 
   const [isShareLibraryModalOpen, setIsShareLibraryModalOpen] = useState(false);
 
   const handleUpdateProfilePrivacy = async (
     isPublic: boolean,
     options: { shareWishlist: boolean; shareShelves: boolean }
-  ) => {
-    setUserProfile((prev) => {
-      const updated: UserProfile = {
-        ...prev,
-        isLibraryPublic: isPublic,
-        shareWishlist: options.shareWishlist,
-        shareShelves: options.shareShelves,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isAuthenticated || !firebaseUser?.uid) {
+      setIsAuthModalOpen(true);
+      return {
+        ok: false,
+        error:
+          language === 'ar'
+            ? 'يرجى تسجيل الدخول أولاً.'
+            : 'Please sign in first.',
       };
-      try {
-        localStorage.setItem('zawq_user_profile', JSON.stringify(updated));
-      } catch {}
-      return updated;
-    });
-
-    try {
-      const activeUsername = userProfile.username || 'sarah_a';
-      await updateLibraryPrivacy(activeUsername, isPublic, options);
-    } catch (err) {
-      console.warn('Error updating library privacy:', err);
     }
+
+    if (isPublic && !isEmailVerified) {
+      return {
+        ok: false,
+        error:
+          language === 'ar'
+            ? 'يرجى تفعيل بريدكِ الإلكتروني أولاً قبل نشر مكتبتكِ بشكل عام.'
+            : 'Please verify your email address before publishing your library.',
+      };
+    }
+
+    const cleanHandle = normalizeUsername(userProfile.username || '');
+    if (isPublic && !cleanHandle) {
+      return {
+        ok: false,
+        error:
+          language === 'ar'
+            ? 'يرجى اختيار اسم مستخدم للرابط أولاً.'
+            : 'Please set a valid library handle first.',
+      };
+    }
+
+    if (cleanHandle) {
+      let publishResult = isPublic
+        ? await publishSharedLibrary({
+            ownerUid: firebaseUser.uid,
+            username: cleanHandle,
+            displayName: userProfile.name,
+            bio: userProfile.bio || '',
+            avatarUrl: userProfile.avatarUrl || '',
+            isPublic: true,
+            shareWishlist: options.shareWishlist,
+            shareShelves: options.shareShelves,
+            ranks: userRanks,
+            shelves,
+            updatedAt: new Date().toISOString(),
+            ecoPoints: userProfile.points,
+          })
+        : await updateLibraryPrivacy(cleanHandle, false, options);
+
+      // If switching to private on a handle not yet created in /shared_libraries, create/update profile cleanly
+      if (!isPublic && !publishResult.ok && publishResult.errorCode === 'not_published' && isEmailVerified) {
+        publishResult = await publishSharedLibrary({
+          ownerUid: firebaseUser.uid,
+          username: cleanHandle,
+          displayName: userProfile.name,
+          bio: userProfile.bio || '',
+          avatarUrl: userProfile.avatarUrl || '',
+          isPublic: false,
+          shareWishlist: options.shareWishlist,
+          shareShelves: options.shareShelves,
+          ranks: userRanks,
+          shelves,
+          updatedAt: new Date().toISOString(),
+          ecoPoints: userProfile.points,
+        });
+      }
+
+      if (!publishResult.ok && (isPublic || publishResult.errorCode !== 'not_published')) {
+        return { ok: false, error: publishResult.error };
+      }
+    }
+
+    const profileRes = await updateProfileSettings({
+      isLibraryPublic: isPublic,
+      shareWishlist: options.shareWishlist,
+      shareShelves: options.shareShelves,
+    });
+    if (!profileRes.ok) {
+      return { ok: false, error: profileRes.error };
+    }
+
+    return { ok: true };
   };
 
-  // Sync user's library to shared collection in Firestore and localStorage whenever ranks/shelves update
+  // Sync ONLY when authenticated, email-verified, owner-matched, explicitly public,
+  // and user made verified mutations in the current UID scope.
   useEffect(() => {
-    if (userProfile.isLibraryPublic !== false) {
-      const activeUsername = userProfile.username || 'sarah_a';
-      publishSharedLibrary({
-        username: activeUsername,
-        displayName: userProfile.name,
-        bio: userProfile.bio || 'Clean beauty enthusiast curating favorites in Cairo.',
-        avatarUrl: userProfile.avatarUrl || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=240&q=80',
-        isPublic: true,
-        shareWishlist: userProfile.shareWishlist !== false,
-        shareShelves: userProfile.shareShelves !== false,
-        ranks: userRanks,
-        shelves,
-        updatedAt: new Date().toISOString(),
-        ecoPoints: userProfile.points,
-      }).catch((err) => console.warn('Background sync shared library:', err));
+    const eligible = canAutoPublishSharedLibrary({
+      authLoading,
+      isAuthenticated,
+      isEmailVerified,
+      currentUid: firebaseUser?.uid ?? null,
+      profileOwnerUid: firestoreProfile?.uid,
+      isLibraryPublic: firestoreProfile?.isLibraryPublic === true,
+      username: firestoreProfile?.username,
+      activeScope,
+      stateScope: ranksState.scope,
+      dirtyScope: libraryDirtyScopeRef.current,
+    });
+
+    if (!eligible || !firebaseUser?.uid || !firestoreProfile?.username) {
+      return;
     }
-  }, [userRanks, shelves, userProfile.name, userProfile.bio, userProfile.isLibraryPublic, userProfile.shareWishlist, userProfile.shareShelves, userProfile.points]);
+
+    let cancelled = false;
+    const targetUsername = firestoreProfile.username;
+    const ownerUid = firebaseUser.uid;
+    const snapshotRanks = ranksState.data;
+    const snapshotShelves = shelvesState.scope === activeScope ? shelvesState.data : [];
+
+    publishSharedLibrary({
+      ownerUid,
+      username: targetUsername,
+      displayName: userProfile.name,
+      bio: userProfile.bio || '',
+      avatarUrl: userProfile.avatarUrl || '',
+      isPublic: true,
+      shareWishlist: firestoreProfile.shareWishlist === true,
+      shareShelves: firestoreProfile.shareShelves === true,
+      ranks: snapshotRanks,
+      shelves: snapshotShelves,
+      updatedAt: new Date().toISOString(),
+      ecoPoints: userProfile.points,
+    })
+      .then((res) => {
+        if (!cancelled && !res.ok) {
+          console.warn('Background shared library sync rejected:', res.errorCode);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) console.warn('Background sync shared library:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authLoading,
+    isAuthenticated,
+    isEmailVerified,
+    firebaseUser?.uid,
+    firestoreProfile?.uid,
+    firestoreProfile?.username,
+    firestoreProfile?.isLibraryPublic,
+    firestoreProfile?.shareWishlist,
+    firestoreProfile?.shareShelves,
+    activeScope,
+    ranksState,
+    shelvesState,
+    userProfile.name,
+    userProfile.bio,
+    userProfile.avatarUrl,
+    userProfile.points,
+  ]);
 
   // Modals state
   const [quickActionProduct, setQuickActionProduct] = useState<Product | null>(null);
@@ -384,63 +570,205 @@ export default function App() {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isScentDNAOpen, setIsScentDNAOpen] = useState(false);
 
-  // Zawq Taste DNA & Discovery Paths
-  const [tasteDna, setTasteDna] = useState<TasteDNAProfile>(() => loadTasteDNA());
+  // Zawq Taste DNA & Discovery Paths (UID-scoped)
+  const [tasteDnaState, setTasteDnaState] = useState<ScopedValue<TasteDNAProfile>>(() => ({
+    scope: activeScope,
+    data: loadTasteDNA(activeScope),
+  }));
+  const tasteDna =
+    tasteDnaState.scope === activeScope ? tasteDnaState.data : loadTasteDNA(activeScope);
+
   const [isTasteOnboardingOpen, setIsTasteOnboardingOpen] = useState(false);
   const [isEducationOpen, setIsEducationOpen] = useState(false);
   const [educationFocusProduct, setEducationFocusProduct] = useState<Product | null>(null);
-  const [dismissedDailyIds, setDismissedDailyIds] = useState<string[]>(() => loadDismissedDailyIds());
+  const [dismissedDailyState, setDismissedDailyState] = useState<ScopedValue<string[]>>(() => ({
+    scope: activeScope,
+    data: loadDismissedDailyIds(activeScope),
+  }));
+  const dismissedDailyIds =
+    dismissedDailyState.scope === activeScope
+      ? dismissedDailyState.data
+      : loadDismissedDailyIds(activeScope);
+
   const [discoveryPath, setDiscoveryPath] = useState<
     'all' | 'trending' | 'matches' | 'budget' | 'new' | 'similar' | 'compare'
   >('all');
 
-  // Private Library Metadata (notes, experience logs, alreadyOwned)
-  const [libraryMeta, setLibraryMeta] = useState<LibraryMetadataMap>(() => loadAllLibraryMeta());
+  // Private Library Metadata (notes, experience logs, alreadyOwned) — UID-scoped
+  const [libraryMetaState, setLibraryMetaState] = useState<ScopedValue<LibraryMetadataMap>>(() => ({
+    scope: activeScope,
+    data: loadAllLibraryMeta(activeScope),
+  }));
+  const libraryMeta =
+    libraryMetaState.scope === activeScope ? libraryMetaState.data : loadAllLibraryMeta(activeScope);
   const ownedProductIds = React.useMemo(() => getOwnedProductIds(libraryMeta), [libraryMeta]);
 
-  // Social Notification Unread Count (synced live with SocialNotificationsModal)
+  // Social Notification Unread Count
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(3);
   const [lastViewedProductId, setLastViewedProductId] = useState<string | null>(() =>
-    loadLastViewedProductId()
+    normalizeLastViewedProductId(loadLastViewedProductId(activeScope))
+  );
+
+  // Non-destructive legacy unscoped data preservation & optional review
+  const [legacyMigrationReport, setLegacyMigrationReport] = useState<LegacyMigrationReport | null>(
+    null
   );
 
   useEffect(() => {
-    trackEvent('session_visit');
+    preserveLegacyDataSafely();
+    trackEvent('session_visit', undefined, activeScopeRef.current);
   }, []);
 
+  useLayoutEffect(() => {
+    setActiveStorageScope(activeScope);
+    zawqStore.setScope(activeScope);
+  }, [activeScope]);
+
+  // Isolate and reset in-memory personal states cleanly on every logout / account switch
+  useEffect(() => {
+    setActiveStorageScope(activeScope);
+    zawqStore.setScope(activeScope);
+    libraryDirtyScopeRef.current = null;
+
+    setRanksState({ scope: activeScope, data: loadUserRanksForScope(activeScope) });
+    setTasteDnaState({ scope: activeScope, data: loadTasteDNA(activeScope) });
+    setDismissedDailyState({ scope: activeScope, data: loadDismissedDailyIds(activeScope) });
+    setLibraryMetaState({ scope: activeScope, data: loadAllLibraryMeta(activeScope) });
+    setShelvesState({ scope: activeScope, data: zawqStore.getShelves() });
+    setLastViewedProductId(normalizeLastViewedProductId(loadLastViewedProductId(activeScope)));
+
+    setCompareProductIds([]);
+    setIsCompareModalOpen(false);
+    setQuickActionProduct(null);
+    setDetailProduct(null);
+    setShelfProduct(null);
+    setIsShareLibraryModalOpen(false);
+    setIsShareModalOpen(false);
+    setIsScentDNAOpen(false);
+    setIsTasteOnboardingOpen(false);
+    setDiscoveryPath('all');
+  }, [activeScope]);
+
+  // Check whether preserved unscoped legacy records need explicit ownership review
+  useEffect(() => {
+    if (authLoading || !activeUid) {
+      setLegacyMigrationReport(null);
+      return;
+    }
+    const report = inspectLegacyMigrationForUser(activeUid);
+    setLegacyMigrationReport(report.requiresReviewCount > 0 ? report : null);
+  }, [authLoading, activeUid]);
+
+  const handleImportLegacyData = () => {
+    if (!activeUid) return;
+    const result = migrateLegacyDataWithReview({
+      uid: activeUid,
+      confirmOwnership: true,
+    });
+    const targetScope = resolveUserScope(activeUid);
+    setActiveStorageScope(targetScope);
+    zawqStore.setScope(targetScope);
+    setRanksState({ scope: targetScope, data: loadUserRanksForScope(targetScope) });
+    setTasteDnaState({ scope: targetScope, data: loadTasteDNA(targetScope) });
+    setDismissedDailyState({ scope: targetScope, data: loadDismissedDailyIds(targetScope) });
+    setLibraryMetaState({ scope: targetScope, data: loadAllLibraryMeta(targetScope) });
+    setShelvesState({ scope: targetScope, data: zawqStore.getShelves() });
+    setLastViewedProductId(normalizeLastViewedProductId(loadLastViewedProductId(targetScope)));
+    setLegacyMigrationReport(null);
+    setToast({
+      message:
+        language === 'ar'
+          ? `تم استيراد ${result.migratedCount} سجل إلى حسابكِ بأمان`
+          : `Safely imported ${result.migratedCount} legacy record(s) to your account`,
+      submessage:
+        language === 'ar'
+          ? `محفوظ: ${result.preservedCount} · متخطّى بدون تكرار: ${result.skippedCount}`
+          : `Preserved: ${result.preservedCount} · Skipped duplicates: ${result.skippedCount}`,
+    });
+  };
+
+  const handleDismissLegacyReview = () => {
+    if (!activeUid) return;
+    dismissLegacyReviewForUser(activeUid);
+    setLegacyMigrationReport(null);
+  };
+
+  const updateUserRanksForScope = (
+    targetScope: StorageScope,
+    updater: (prev: Record<string, ProductStatus>) => Record<string, ProductStatus>
+  ) => {
+    setRanksState((prev) => {
+      const base = prev.scope === targetScope ? prev.data : loadUserRanksForScope(targetScope);
+      const next = updater(base);
+      writeScopedJson(targetScope, USER_SCOPED_KEYS.USER_RANKS, next);
+      return { scope: targetScope, data: next };
+    });
+  };
+
+  const applyTasteDnaUpdate = (
+    targetScope: StorageScope,
+    updater: (prev: TasteDNAProfile) => TasteDNAProfile
+  ) => {
+    setTasteDnaState((prev) => {
+      const base = prev.scope === targetScope ? prev.data : loadTasteDNA(targetScope);
+      return { scope: targetScope, data: updater(base) };
+    });
+  };
+
+  const requireAuthForAction = (actionLabelAr: string, actionLabelEn: string): boolean => {
+    if (isAuthenticated) return true;
+    setToast({
+      message: language === 'ar' ? `سجلي الدخول لـ ${actionLabelAr}` : `Sign in to ${actionLabelEn}`,
+      submessage:
+        language === 'ar'
+          ? 'يمكنكِ تصفح الكتالوج بحرية، وتسجيل الدخول لحفظ مكتبتكِ الشخصية.'
+          : 'Browse the catalog freely, or sign in to save your personal beauty library.',
+    });
+    setIsAuthModalOpen(true);
+    return false;
+  };
+
   const handleToggleOwned = (productId: string) => {
-    const updated = toggleAlreadyOwned(productId);
-    setLibraryMeta(updated);
-    const prod = products.find((item) => item.id === productId);
-    if (prod && updated[productId]?.alreadyOwned) {
-      setTasteDna((prev) => recordInteractionSignal(prev, 'owned', prod));
-      trackEvent('owned_marked', prod.category);
+    if (!requireAuthForAction('حفظ المنتجات المملوكة', 'track owned products')) return;
+    const targetScope = activeScope;
+    const canonicalId = resolveCanonicalProductId(productId);
+    const updated = toggleAlreadyOwned(canonicalId, undefined, targetScope);
+    setLibraryMetaState({ scope: targetScope, data: updated });
+    const prod = findProductByIdOrAlias(products, canonicalId);
+    if (prod && updated[canonicalId]?.alreadyOwned) {
+      applyTasteDnaUpdate(targetScope, (prev) => recordInteractionSignal(prev, 'owned', prod, targetScope));
+      trackEvent('owned_marked', prod.category, targetScope);
     }
   };
 
   const handleSaveNote = (productId: string, note: string) => {
-    setLibraryMeta(setPersonalNote(productId, note));
-    trackEvent('library_note_added');
+    if (!requireAuthForAction('حفظ الملاحظات الشخصية', 'save personal notes')) return;
+    const targetScope = activeScope;
+    setLibraryMetaState({ scope: targetScope, data: setPersonalNote(productId, note, targetScope) });
+    trackEvent('library_note_added', undefined, targetScope);
   };
 
   const handleAddLog = (productId: string, text: string) => {
-    setLibraryMeta(addExperienceLog(productId, text));
-    trackEvent('library_note_added');
+    if (!requireAuthForAction('إضافة سجل تجربة', 'add experience logs')) return;
+    const targetScope = activeScope;
+    setLibraryMetaState({ scope: targetScope, data: addExperienceLog(productId, text, targetScope) });
+    trackEvent('library_note_added', undefined, targetScope);
   };
 
   const handleDeleteLog = (productId: string, logId: string) => {
-    setLibraryMeta(deleteExperienceLog(productId, logId));
+    if (!requireAuthForAction('تعديل سجل التجربة', 'edit experience logs')) return;
+    const targetScope = activeScope;
+    setLibraryMetaState({ scope: targetScope, data: deleteExperienceLog(productId, logId, targetScope) });
   };
 
-  // Toast
-  const [toast, setToast] = useState<{ message: string; submessage?: string } | null>(null);
-
   const handleOpenProductDetail = (p: Product) => {
+    const targetScope = activeScope;
+    const canonicalId = resolveCanonicalProductId(p.id);
     setDetailProduct(p);
-    setLastViewedProductId(p.id);
-    saveLastViewedProductId(p.id);
-    trackEvent('discovery_view', p.category);
-    setTasteDna((prev) => recordInteractionSignal(prev, 'view', p));
+    setLastViewedProductId(canonicalId);
+    saveLastViewedProductId(canonicalId, targetScope);
+    trackEvent('discovery_view', p.category, targetScope);
+    applyTasteDnaUpdate(targetScope, (prev) => recordInteractionSignal(prev, 'view', p, targetScope));
   };
 
   // Filter products for Home View
@@ -473,6 +801,11 @@ export default function App() {
     return true;
   });
 
+  const dedupedFilteredProducts = React.useMemo(
+    () => deduplicateCatalogProducts(filteredProducts),
+    [filteredProducts]
+  );
+
   // Top Picks Sorting
   const [topPicksSort, setTopPicksSort] = useState<'featured' | 'price-asc' | 'price-desc' | 'brand' | 'rating'>('featured');
 
@@ -488,7 +821,7 @@ export default function App() {
     const brands = new Set<string>();
     const cats = new Set<string>();
     for (const p of products) {
-      const s = userRanks[p.id];
+      const s = findRankByIdOrAlias(userRanks, p.id);
       if (s === 'favorite' || s === 'recommend') {
         brands.add(p.brand);
         cats.add(p.category);
@@ -500,25 +833,30 @@ export default function App() {
   const discoveryTabs = React.useMemo(() => {
     const budgetCeiling = tasteDna.budgetMaxEgp ?? 650;
     const counts = {
-      all: filteredProducts.length,
-      trending: filteredProducts.filter((p) => (p.reviewsCount ?? 0) > 0 || (p.rating ?? 0) >= 4.4).length,
-      matches: filteredProducts.filter((p) => {
+      all: dedupedFilteredProducts.length,
+      trending: dedupedFilteredProducts.filter((p) => (p.reviewsCount ?? 0) > 0 || (p.rating ?? 0) >= 4.4).length,
+      matches: dedupedFilteredProducts.filter((p) => {
         const m = tasteMatchMap[p.id];
         return m?.hasPersonalization && m.score >= 62 && !m.hasAvoidedIngredient;
       }).length,
-      budget: filteredProducts.filter(
+      budget: dedupedFilteredProducts.filter(
         (p) => typeof p.priceEgp === 'number' && p.priceEgp <= budgetCeiling
       ).length,
-      new: filteredProducts.filter((p) => !userRanks[p.id] || userRanks[p.id] === 'unranked').length,
+      new: dedupedFilteredProducts.filter((p) => {
+        const st = findRankByIdOrAlias(userRanks, p.id);
+        return !st || st === 'unranked';
+      }).length,
       similar:
         likedBrandsAndCats.brands.size > 0
-          ? filteredProducts.filter(
-              (p) =>
-                (!userRanks[p.id] || userRanks[p.id] === 'unranked') &&
+          ? dedupedFilteredProducts.filter((p) => {
+              const st = findRankByIdOrAlias(userRanks, p.id);
+              return (
+                (!st || st === 'unranked') &&
                 (likedBrandsAndCats.brands.has(p.brand) || likedBrandsAndCats.cats.has(p.category))
-            ).length
+              );
+            }).length
           : 0,
-      compare: filteredProducts.filter((p) => (p.ingredients?.length || 0) > 0 || (p.benefits?.length || 0) > 0).length,
+      compare: dedupedFilteredProducts.filter((p) => (p.ingredients?.length || 0) > 0 || (p.benefits?.length || 0) > 0).length,
     };
 
     const defs: {
@@ -537,11 +875,11 @@ export default function App() {
     ];
 
     return defs.filter((t) => t.id === 'all' || t.count > 0);
-  }, [filteredProducts, tasteDna.budgetMaxEgp, tasteMatchMap, userRanks, likedBrandsAndCats]);
+  }, [dedupedFilteredProducts, tasteDna.budgetMaxEgp, tasteMatchMap, userRanks, likedBrandsAndCats]);
 
   const discoveryFilteredProducts = React.useMemo(() => {
     const budgetCeiling = tasteDna.budgetMaxEgp ?? 650;
-    const base = filteredProducts.filter((p) => {
+    const base = dedupedFilteredProducts.filter((p) => {
       if (discoveryPath === 'all') return true;
       if (discoveryPath === 'trending') return (p.reviewsCount ?? 0) > 0 || (p.rating ?? 0) >= 4.4;
       if (discoveryPath === 'matches') {
@@ -551,10 +889,14 @@ export default function App() {
       if (discoveryPath === 'budget') {
         return typeof p.priceEgp === 'number' && p.priceEgp <= budgetCeiling;
       }
-      if (discoveryPath === 'new') return !userRanks[p.id] || userRanks[p.id] === 'unranked';
+      if (discoveryPath === 'new') {
+        const st = findRankByIdOrAlias(userRanks, p.id);
+        return !st || st === 'unranked';
+      }
       if (discoveryPath === 'similar') {
+        const st = findRankByIdOrAlias(userRanks, p.id);
         return (
-          (!userRanks[p.id] || userRanks[p.id] === 'unranked') &&
+          (!st || st === 'unranked') &&
           (likedBrandsAndCats.brands.has(p.brand) || likedBrandsAndCats.cats.has(p.category))
         );
       }
@@ -577,7 +919,7 @@ export default function App() {
       }
       return 0;
     });
-  }, [filteredProducts, discoveryPath, topPicksSort, tasteDna.budgetMaxEgp, tasteMatchMap, userRanks, likedBrandsAndCats]);
+  }, [dedupedFilteredProducts, discoveryPath, topPicksSort, tasteDna.budgetMaxEgp, tasteMatchMap, userRanks, likedBrandsAndCats]);
 
   const dailyDiscoveries = React.useMemo(
     () => getDailyDiscoveryPicks(products, tasteDna, userRanks, dismissedDailyIds),
@@ -601,10 +943,43 @@ export default function App() {
   };
 
   const handleUpdateRank = (productId: string, status: ProductStatus) => {
-    setUserRanks((prev) => ({
-      ...prev,
-      [productId]: status,
-    }));
+    if (!requireAuthForAction('حفظ وتقييم المنتجات في مكتبتكِ', 'save or rank products in your library')) {
+      return;
+    }
+
+    const targetScope = activeScope;
+    libraryDirtyScopeRef.current = targetScope;
+    const canonicalId = resolveCanonicalProductId(productId);
+    const equivIds = getEquivalentProductIds(canonicalId);
+
+    updateUserRanksForScope(targetScope, (prev) => {
+      const siblingConflict = equivIds.some(
+        (id) =>
+          id !== productId &&
+          id !== canonicalId &&
+          prev[id] &&
+          prev[id] !== 'unranked' &&
+          prev[id] !== prev[canonicalId]
+      );
+      if (siblingConflict) {
+        return {
+          ...prev,
+          [productId]: status,
+        };
+      }
+      const next = { ...prev };
+      for (const eq of equivIds) {
+        if (eq !== canonicalId) delete next[eq];
+      }
+      next[canonicalId] = status;
+      return next;
+    });
+
+    if (status && status !== 'unranked') {
+      saveUserLibraryItemToFirestore(canonicalId, status).catch((err) =>
+        console.warn('Library sync note:', err)
+      );
+    }
 
     let statusLabel = 'Saved';
     if (status === 'favorite') statusLabel = 'Ranked as Favorite ❤️';
@@ -614,10 +989,10 @@ export default function App() {
     if (status === 'wishlist') statusLabel = 'Added to Want to Try 🔖';
     if (status === 'unranked') statusLabel = 'Reset to unranked';
 
-    const p = products.find((item) => item.id === productId);
+    const p = findProductByIdOrAlias(products, canonicalId);
     if (p && (status === 'favorite' || status === 'recommend' || status === 'maybe' || status === 'skip' || status === 'wishlist')) {
-      setTasteDna((prev) => recordInteractionSignal(prev, status, p));
-      trackEvent('product_saved', p.category);
+      applyTasteDnaUpdate(targetScope, (prev) => recordInteractionSignal(prev, status, p, targetScope));
+      trackEvent('product_saved', p.category, targetScope);
     }
     setToast({
       message: language === 'ar' ? 'تمت الإضافة بنجاح ✨' : `${statusLabel}! ✨`,
@@ -664,9 +1039,9 @@ export default function App() {
     if (isAdminAuthenticated) {
       return (
         <AdminDashboard
-          onLogout={() => {
+          onLogout={async () => {
             setIsAdminAuthenticated(false);
-            sessionStorage.removeItem('zawq_admin_auth');
+            await logout();
           }}
           onExitToStore={() => {
             setIsAdminRoute(false);
@@ -679,7 +1054,6 @@ export default function App() {
       <AdminLogin
         onLoginSuccess={() => {
           setIsAdminAuthenticated(true);
-          sessionStorage.setItem('zawq_admin_auth', 'true');
         }}
         onExit={() => {
           setIsAdminRoute(false);
@@ -714,6 +1088,10 @@ export default function App() {
         onOpenNotifications={() => setIsNotificationsOpen(true)}
         onOpenProfile={() => setCurrentTab('profile')}
         onOpenAIAgent={() => setCurrentTab('ai-agent')}
+        isAuthenticated={isAuthenticated}
+        userName={userProfile.name}
+        userPhotoUrl={userProfile.avatarUrl}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
       />
 
       {/* Advanced Search Filter Drawer */}
@@ -757,7 +1135,7 @@ export default function App() {
               handleClosePublicLibrary();
               setCurrentTab('library');
             }}
-            currentUsername={userProfile.username || 'sarah_a'}
+            currentUsername={userProfile.username || ''}
             language={language}
             theme={theme}
           />
@@ -767,12 +1145,13 @@ export default function App() {
         {currentTab === 'home' && (() => {
           const isAr = language === 'ar';
           const DirectionalArrow = isAr ? ArrowLeft : ArrowRight;
+          const dedupedAllProducts = deduplicateCatalogProducts(products);
           const rankedCount = Object.values(userRanks).filter(
             (s) => s === 'favorite' || s === 'recommend' || s === 'maybe' || s === 'skip'
           ).length;
           const wishlistCount = Object.values(userRanks).filter((s) => s === 'wishlist').length;
           const lastProduct = lastViewedProductId
-            ? products.find((p) => p.id === lastViewedProductId)
+            ? findProductByIdOrAlias(products, lastViewedProductId)
             : undefined;
           const hasSavedActivity =
             rankedCount > 0 || wishlistCount > 0 || ownedProductIds.length > 0 || Boolean(lastProduct);
@@ -810,8 +1189,13 @@ export default function App() {
             );
           }
           if (tasteDna.interests.length > 0) {
+            dnaSummaryParts.push(tasteDna.interests.slice(0, 2).join(' · '));
+          }
+          if (tasteDna.skinConcerns.length > 0) {
             dnaSummaryParts.push(
-              tasteDna.interests.slice(0, 2).join(' · ')
+              isAr
+                ? `${tasteDna.skinConcerns.length} أولويات عناية`
+                : `${tasteDna.skinConcerns.length} care priorities`
             );
           }
           if (tasteDna.budgetMaxEgp) {
@@ -820,44 +1204,65 @@ export default function App() {
             );
           }
 
+          const savedPrefsCount = [
+            Boolean(tasteDna.skinType) && tasteDna.skinType !== 'All',
+            tasteDna.interests.length > 0,
+            tasteDna.skinConcerns.length > 0,
+            tasteDna.fragrancePrefs.length > 0 || tasteDna.texturePrefs.length > 0,
+            tasteDna.budgetMaxEgp !== null,
+          ].filter(Boolean).length;
+
+          const triedLibraryProducts = dedupedAllProducts.filter((p) => {
+            const st = findRankByIdOrAlias(userRanks, p.id);
+            return st === 'favorite' || st === 'recommend' || st === 'maybe' || st === 'skip';
+          });
+          const wishlistLibraryProducts = dedupedAllProducts.filter(
+            (p) => findRankByIdOrAlias(userRanks, p.id) === 'wishlist'
+          );
+          const libraryPreviewProducts = [...triedLibraryProducts, ...wishlistLibraryProducts].slice(0, 4);
+          const hasRealLibraryItems =
+            triedLibraryProducts.length > 0 || wishlistLibraryProducts.length > 0 || ownedProductIds.length > 0;
+
           const journeySteps = [
             {
               num: '01',
-              titleEn: 'Discover Your Beauty DNA',
-              titleAr: 'اكتشفي بصمة جمالكِ',
-              descEn: 'Set your skin, scent, and budget preferences in minutes.',
+              titleEn: 'Discover your taste',
+              titleAr: 'اكتشفي ذوقكِ',
+              descEn: 'Set your skin, scent, texture, and budget preferences clearly.',
               descAr: 'حددي نوع بشرتكِ، تفضيلات العطور، والميزانية بوضوح.',
               onClick: openBeautyDna,
             },
             {
               num: '02',
-              titleEn: 'Explore Products',
-              titleAr: 'استكشفي المستحضرات',
-              descEn: 'Filter verified formulas, compare ingredients, and check fit.',
+              titleEn: 'Explore beauty products',
+              titleAr: 'استكشفي منتجات الجمال',
+              descEn: 'Compare verified formulas, ingredients, and suitability before buying.',
               descAr: 'تصفحي التركيبات الموثقة وقارني المكونات قبل الاختيار.',
               onClick: scrollToDiscoveryGrid,
             },
             {
               num: '03',
-              titleEn: 'Build Your Library',
-              titleAr: 'ابني مكتبتكِ الخاصة',
-              descEn: 'Save wishlists, rank tried favorites, and organize personal shelves.',
-              descAr: 'احفظي قائمة رغباتكِ، قيّمي تجاربكِ، ورتبي رفوفكِ الخاصة.',
+              titleEn: 'Build your personal library',
+              titleAr: 'ابني مكتبتكِ الشخصية',
+              descEn: 'Separate tried rankings from saved wishlists and custom shelves.',
+              descAr: 'افصلي تجاربكِ المقيّمة عن قائمة الرغبات والرفوف الخاصة.',
               onClick: () => setCurrentTab('library'),
             },
             {
               num: '04',
-              titleEn: 'Get Personalized Beauty Insights',
-              titleAr: 'إرشاد جمالي مخصص',
-              descEn: 'Consult Zawq Beauty Advisor for tailored routines and guidance.',
-              descAr: 'استشيري مستشارة ذوق لبناء روتين يناسب احتياجاتكِ.',
+              titleEn: 'Understand your choices',
+              titleAr: 'افهمي اختياراتكِ',
+              descEn: 'Get clear ingredient guidance from ZAWQ Beauty Advisor.',
+              descAr: 'احصلي على إرشاد جمالي واضح من مستشارة زوق.',
               onClick: () => setCurrentTab('ai-agent'),
             },
           ];
 
+          const featuredExperiences = INITIAL_FEED_POSTS.slice(0, 3);
+
           return (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8 animate-in fade-in duration-300">
-            {/* 1. Editorial Hero */}
+            {/* SECTION 1: Editorial Hero */}
             <HeroBanner
               onExploreTaste={openBeautyDna}
               onDiscoverClick={scrollToDiscoveryGrid}
@@ -865,18 +1270,18 @@ export default function App() {
               theme={theme}
             />
 
-            {/* 2. Four-Step ZAWQ Journey Overview */}
-            <section aria-label={isAr ? 'رحلة ذوق' : 'How Zawq Works'}>
+            {/* SECTION 2: The ZAWQ Journey (Four Visual Steps) */}
+            <section aria-label={isAr ? 'رحلة ذوق' : 'The ZAWQ Journey'}>
               <div className="flex items-baseline justify-between mb-3">
                 <h2
                   className={`text-sm sm:text-base font-bold font-serif-brand ${
                     isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
                   }`}
                 >
-                  {isAr ? 'كيف تبدئين مع ذوق' : 'Your Zawq Discovery Journey'}
+                  {isAr ? 'رحلتكِ مع ذوق' : 'The ZAWQ Journey'}
                 </h2>
                 <span className={`text-xs font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                  {isAr ? 'أربع خطوات لاكتشاف أدق' : 'Four intentional steps'}
+                  {isAr ? 'أربع خطوات واضحة لاكتشاف أدق' : 'Four intentional steps'}
                 </span>
               </div>
 
@@ -929,8 +1334,8 @@ export default function App() {
               </div>
             </section>
 
-            {/* 3. One Adaptive Personalized State Card */}
-            <section aria-label={isAr ? 'حالة ذوقكِ الشخصية' : 'Your Personal Beauty Space'}>
+            {/* SECTION 3: Personalized User State (One Contextual Card) */}
+            <section aria-label={isAr ? 'مساحتكِ الشخصية في ذوق' : 'Your Personal Beauty State'}>
               <div
                 className={`p-5 sm:p-6 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
                   isDark
@@ -945,13 +1350,13 @@ export default function App() {
                       <div className="flex items-center gap-2">
                         <Dna className={`w-4 h-4 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`} />
                         <h3 className="text-sm sm:text-base font-bold font-arabic">
-                          {isAr ? 'مرحباً بعودتكِ — استكملي رحلتكِ في ذوق' : 'Welcome back — continue your beauty library'}
+                          {isAr ? 'مرحباً بعودتكِ — تابعي مكتبتكِ وتجاربكِ' : 'Welcome back — continue your beauty library'}
                         </h3>
                       </div>
                       <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-arabic ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                         <span>
                           <strong className="tabular-nums">{rankedCount}</strong>{' '}
-                          {isAr ? 'تقييمات' : 'ranked'}
+                          {isAr ? 'تجارب مقيّمة' : 'ranked'}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>
@@ -982,6 +1387,11 @@ export default function App() {
                           </>
                         )}
                       </div>
+                      {hasCompletedDna && dnaSummaryParts.length > 0 && (
+                        <p className={`text-[11px] font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                          {isAr ? `الترشيحات مبنية على تفضيلاتكِ (${dnaSummaryParts.join(' · ')})` : `Recommendations follow your stated profile (${dnaSummaryParts.join(' · ')})`}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1011,37 +1421,39 @@ export default function App() {
                       >
                         {hasCompletedDna
                           ? isAr
-                            ? 'بصمة الجمال'
-                            : 'Beauty DNA'
+                            ? 'تحديث البصمة'
+                            : 'Update Skin & Scent DNA'
                           : isAr
                           ? 'إكمال البصمة'
-                          : 'Set Beauty DNA'}
+                          : 'Complete Skin & Scent DNA'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setCurrentTab('library')}
                         className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E2BD52] text-[#0A1128] font-bold text-xs cursor-pointer font-arabic transition-colors whitespace-nowrap"
                       >
-                        {isAr ? 'مكتبتي' : 'Open Library'}
+                        {isAr ? 'مكتبتي' : 'My Library'}
                       </button>
                     </div>
                   </>
                 ) : hasCompletedDna ? (
-                  /* State: Completed Beauty DNA */
+                  /* State: Completed Skin & Scent DNA */
                   <>
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-2">
                         <Dna className={`w-4 h-4 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`} />
                         <h3 className="text-sm sm:text-base font-bold font-arabic">
-                          {isAr ? 'بصمة جمالكِ جاهزة ومفعّلة' : 'Your Beauty DNA is active'}
+                          {isAr ? 'بصمة البشرة والعطور جاهزة ومفعّلة' : 'Your Skin & Scent DNA is active'}
                         </h3>
                       </div>
                       <p className={`text-xs font-arabic ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                         {dnaSummaryParts.length > 0
-                          ? dnaSummaryParts.join(' · ')
+                          ? isAr
+                            ? `الترشيحات التالية مرتبطة باختياراتكِ: ${dnaSummaryParts.join(' · ')}`
+                            : `Recommendations match your stated profile: ${dnaSummaryParts.join(' · ')}`
                           : isAr
-                          ? 'تفضيلاتكِ محفوظة لتخصيص اكتشاف المستحضرات ونصائح المستشارة.'
-                          : 'Your preferences are saved to tailor product matches and advisor insights.'}
+                          ? 'تفضيلاتكِ محفوظة لتوضيح سبب تناسب المستحضرات وإرشادات مستشارة زوق.'
+                          : 'Your preferences are saved to highlight why catalog products suit your taste.'}
                       </p>
                     </div>
 
@@ -1055,7 +1467,7 @@ export default function App() {
                           }}
                           className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E2BD52] text-[#0A1128] font-bold text-xs cursor-pointer font-arabic transition-colors whitespace-nowrap"
                         >
-                          {isAr ? `عرض التوافقات (${matchesCount})` : `View Matches (${matchesCount})`}
+                          {isAr ? `استعراض التوافقات (${matchesCount})` : `View Matches (${matchesCount})`}
                         </button>
                       )}
                       <button
@@ -1067,7 +1479,7 @@ export default function App() {
                             : 'border-[#D8D0C2] text-[#0A1128] hover:border-[#8C6D1F]'
                         }`}
                       >
-                        {isAr ? 'مراجعة أو تعديل البصمة' : 'Edit Beauty DNA'}
+                        {isAr ? 'تحديث التفضيلات' : 'Update Preferences'}
                       </button>
                       <button
                         type="button"
@@ -1078,24 +1490,24 @@ export default function App() {
                             : 'border-[#E5DFD3] text-[#0A1128] hover:border-[#8C6D1F]'
                         }`}
                       >
-                        {isAr ? 'استشارة ذكية' : 'Ask Advisor'}
+                        {isAr ? 'مستشارة زوق' : 'ZAWQ Beauty Advisor'}
                       </button>
                     </div>
                   </>
                 ) : hasPartialDna ? (
-                  /* State: Incomplete / In-Progress Beauty DNA */
+                  /* State: Incomplete / In-Progress Skin & Scent DNA */
                   <>
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-2">
                         <Dna className={`w-4 h-4 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`} />
                         <h3 className="text-sm sm:text-base font-bold font-arabic">
-                          {isAr ? 'أكملي بصمة ذوقكِ للحصول على ترشيحات أدق' : 'Finish your Beauty DNA profile'}
+                          {isAr ? 'أكملي بصمة البشرة والعطور من حيث توقفتِ' : 'Continue your Skin & Scent DNA'}
                         </h3>
                       </div>
                       <p className={`text-xs font-arabic ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                         {isAr
-                          ? 'لقد بدأتِ بتحديد جزء من تفضيلاتكِ — أكملي الخطوات المتبقية لتفعيل التوافق الشخصي.'
-                          : 'You started setting your preferences — complete the remaining steps to unlock tailored matches.'}
+                          ? `إجاباتكِ السابقة محفوظة (${savedPrefsCount} اختيارات مسجلة) — أكملي الخطوات المتبقية لتفعيل التوافق الشخصي.`
+                          : `Your previous selections are preserved (${savedPrefsCount} saved) — finish the remaining steps to activate tailored matches.`}
                       </p>
                     </div>
 
@@ -1105,7 +1517,7 @@ export default function App() {
                         onClick={() => setIsTasteOnboardingOpen(true)}
                         className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E2BD52] text-[#0A1128] font-bold text-xs cursor-pointer font-arabic transition-colors whitespace-nowrap"
                       >
-                        {isAr ? 'استكمال البصمة' : 'Continue Beauty DNA'}
+                        {isAr ? 'استكمال البصمة' : 'Continue DNA'}
                       </button>
                       <button
                         type="button"
@@ -1116,7 +1528,7 @@ export default function App() {
                             : 'border-[#E5DFD3] text-[#0A1128] hover:border-[#8C6D1F]'
                         }`}
                       >
-                        {isAr ? 'اسألي المستشارة' : 'Ask Beauty Advisor'}
+                        {isAr ? 'مستشارة زوق' : 'ZAWQ Beauty Advisor'}
                       </button>
                     </div>
                   </>
@@ -1128,14 +1540,14 @@ export default function App() {
                         <Sparkles className={`w-4 h-4 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`} />
                         <h3 className="text-sm sm:text-base font-bold font-arabic">
                           {isAr
-                            ? 'ابدئي بتحديد ذوقكِ — أو استشيري مستشارة ذوق'
-                            : 'Personalize your discovery — or ask Zawq Advisor'}
+                            ? 'ابدئي بتحديد بصمة البشرة والعطور — أو تصفحي الكتالوج مباشرة'
+                            : 'Start by defining your taste — or browse products directly'}
                         </h3>
                       </div>
                       <p className={`text-xs font-arabic max-w-2xl ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                         {isAr
-                          ? 'رحلة سريعة من 5 خطوات لتحديد احتياجات بشرتكِ وعطوركِ، أو محادثة فورية مع مستشارة ذوق لمساعدتكِ في الاختيار.'
-                          : 'Create your 5-step Beauty DNA for transparent ingredient and budget matches, or chat directly with our Beauty Advisor.'}
+                          ? 'شاركي نوع بشرتكِ وتفضيلات العطور والميزانية لنوضح لكِ سبب ملاءمة كل مستحضر، أو تصفحي التركيبات الموثقة في الكتالوج.'
+                          : 'Share your skin type, scent style, and budget to see transparent product matches, or browse verified formulas right below.'}
                       </p>
                     </div>
 
@@ -1145,18 +1557,18 @@ export default function App() {
                         onClick={() => setIsTasteOnboardingOpen(true)}
                         className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E2BD52] text-[#0A1128] font-bold text-xs cursor-pointer font-arabic transition-colors whitespace-nowrap"
                       >
-                        {isAr ? 'ابدئي بصمة الجمال' : 'Create Beauty DNA'}
+                        {isAr ? 'اكتشفي ذوقك' : 'Discover Your Taste'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCurrentTab('ai-agent')}
+                        onClick={scrollToDiscoveryGrid}
                         className={`px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors whitespace-nowrap ${
                           isDark
                             ? 'border-[#D4AF37]/40 text-[#F5F5F0] hover:border-[#D4AF37]'
                             : 'border-[#D8D0C2] text-[#0A1128] hover:border-[#8C6D1F]'
                         }`}
                       >
-                        {isAr ? 'تحدثي مع المستشارة' : 'Ask Beauty Advisor'}
+                        {isAr ? 'تصفحي المنتجات' : 'Browse Products'}
                       </button>
                     </div>
                   </>
@@ -1193,7 +1605,7 @@ export default function App() {
                   </h3>
                   <p className={`text-xs mt-0.5 font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                     {language === 'ar'
-                      ? 'مستحضرات الكتالوج الموثقة مرتبة حسب مسار الاكتشاف المختار'
+                      ? 'مستحضرات الكتالوج مرتبة حسب مسار الاكتشاف المختار'
                       : 'Curated catalog products filtered by your active discovery path'}
                   </p>
                 </div>
@@ -1425,7 +1837,7 @@ export default function App() {
                       <ProductCard
                         key={product.id}
                         product={product}
-                        status={userRanks[product.id] || 'unranked'}
+                        status={findRankByIdOrAlias(userRanks, product.id) || 'unranked'}
                         onOpenQuickAction={(p, e) => {
                           e.stopPropagation();
                           setQuickActionProduct(p);
@@ -1433,9 +1845,10 @@ export default function App() {
                         onCardClick={handleOpenProductDetail}
                         onAddToShelf={(p, e) => {
                           e.stopPropagation();
+                          if (!requireAuthForAction('تنظيم المنتجات في رفوف', 'organize products into shelves')) return;
                           setShelfProduct(p);
                         }}
-                        isComparing={compareProductIds.includes(product.id)}
+                        isComparing={isProductIdInListOrAlias(compareProductIds, product.id)}
                         onToggleCompare={handleToggleCompare}
                         matchScore={showReason ? tm.score : undefined}
                         matchReason={
@@ -1454,31 +1867,34 @@ export default function App() {
               )}
             </section>
 
-            {/* 5. Personalized Daily Discovery (Only when user has real personalization or saved items) */}
+            {/* Personalized Daily Highlights (Merged into Section 4 only when user has DNA or library activity) */}
             {(hasCompletedDna || rankedCount > 0 || wishlistCount > 0) && dailyDiscoveries.length > 0 && (
               <section
-                aria-label={isAr ? 'اكتشاف اليوم المناسب لذوقكِ' : 'Daily Beauty Discovery'}
-                className={`p-4 sm:p-5 rounded-3xl border ${
+                aria-label={isAr ? 'مختارات اليوم حسب ذوقكِ' : 'Picked for Your Taste Today'}
+                className={`p-4 sm:p-5 rounded-2xl border ${
                   isDark
                     ? 'bg-[#0F1830] border-slate-800/90 text-[#F5F5F0]'
                     : 'bg-white border-[#E5DFD3] text-[#0A1128] shadow-[0_2px_14px_rgba(10,17,40,0.03)]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 mb-3.5">
+                <div className="flex items-center justify-between gap-2 mb-3">
                   <div className="flex items-center gap-2">
                     <Compass className={`w-4 h-4 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`} />
                     <h3 className="text-sm sm:text-base font-bold font-arabic">
-                      {isAr ? 'اكتشاف اليوم المناسب لذوقكِ' : 'Daily Beauty Discovery'}
+                      {isAr ? 'مختارات اليوم حسب ذوقكِ' : 'Picked for Your Taste Today'}
                     </h3>
                   </div>
+                  <span className={`text-[11px] font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                    {isAr ? 'مرتبطة بتفضيلاتكِ المحفوظة' : 'Matched to your saved preferences'}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {dailyDiscoveries.map(({ product, match }) => {
-                    const isSaved = userRanks[product.id] === 'wishlist';
+                    const isSaved = findRankByIdOrAlias(userRanks, product.id) === 'wishlist';
                     const reasonText = isAr
-                      ? match.reasonsAr[0] || `${product.category} من ${product.brand}`
-                      : match.reasonsEn[0] || `${product.category} by ${product.brand}`;
+                      ? match.reasonsAr[0] || `${product.category} · ${product.brand}`
+                      : match.reasonsEn[0] || `${product.category} · ${product.brand}`;
                     return (
                       <div
                         key={product.id}
@@ -1515,7 +1931,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => handleUpdateRank(product.id, isSaved ? 'unranked' : 'wishlist')}
-                            aria-label={isAr ? 'حفظ في قائمة الرغبات' : 'Save discovery'}
+                            aria-label={isAr ? 'حفظ في قائمة الرغبات' : 'Save to Want to Try'}
                             title={isAr ? 'حفظ' : 'Save'}
                             className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
                               isSaved
@@ -1530,8 +1946,14 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => {
-                              setDismissedDailyIds(dismissDailyPick(product.id));
-                              setTasteDna((prev) => recordInteractionSignal(prev, 'dismiss_daily', product));
+                              const targetScope = activeScope;
+                              setDismissedDailyState({
+                                scope: targetScope,
+                                data: dismissDailyPick(product.id, targetScope),
+                              });
+                              applyTasteDnaUpdate(targetScope, (prev) =>
+                                recordInteractionSignal(prev, 'dismiss_daily', product, targetScope)
+                              );
                             }}
                             aria-label={isAr ? 'إخفاء اليوم' : 'Dismiss today'}
                             title={isAr ? 'إخفاء اليوم' : 'Dismiss'}
@@ -1551,13 +1973,307 @@ export default function App() {
               </section>
             )}
 
-            {/* 6. Simplified Trending & Catalog Highlights (Below Primary Discovery) */}
+            {/* SECTION 5: Personal Beauty Library Preview (Real user data only; honest empty explanation for new visitors) */}
+            <section
+              aria-label={isAr ? 'معاينة مكتبتكِ الشخصية' : 'Personal Beauty Library Preview'}
+              className={`p-5 sm:p-6 rounded-3xl border ${
+                isDark
+                  ? 'bg-[#0E162E] border-slate-800 text-[#F5F5F0]'
+                  : 'bg-white border-[#E5DFD3] text-[#0A1128] shadow-[0_2px_14px_rgba(10,17,40,0.03)]'
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                <div>
+                  <span
+                    className={`text-[11px] font-semibold uppercase tracking-wider block mb-1 font-arabic ${
+                      isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                    }`}
+                  >
+                    {isAr ? 'مكتبتي' : 'My Library'}
+                  </span>
+                  <h3 className="text-lg sm:text-xl font-bold font-serif-brand">
+                    {isAr ? 'مكتبتكِ الشخصية لتجارب الجمال' : 'Your Personal Beauty Library'}
+                  </h3>
+                  <p className={`text-xs mt-0.5 font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                    {hasRealLibraryItems
+                      ? isAr
+                        ? 'فصل واضح بين المنتجات التي جربتِها وقيّمتِها والمنتجات المحفوظة للتجربة لاحقاً.'
+                        : 'Clear separation between products you tried & ranked and items saved to try later.'
+                      : isAr
+                      ? 'سجّلي تجاربكِ الحقيقية، واحفظي ما تودين تجربته، ونظمي روتينكِ في رفوف خاصة — كل شيء هنا يعكس اختياراتكِ الفعلية فقط.'
+                      : 'Keep tried product rankings separate from wishlists and custom shelves — built purely from your real activity.'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentTab('rank')}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors whitespace-nowrap ${
+                      isDark
+                        ? 'border-slate-700 text-slate-200 hover:border-[#D4AF37]'
+                        : 'border-[#E5DFD3] text-[#0A1128] hover:border-[#8C6D1F]'
+                    }`}
+                  >
+                    <Award className="w-3.5 h-3.5 text-[#D4AF37]" />
+                    <span>{isAr ? 'لوحة التقييم' : 'Rank Board'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentTab('library')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E2BD52] text-[#0A1128] font-bold text-xs cursor-pointer font-arabic transition-colors whitespace-nowrap"
+                  >
+                    <span>{isAr ? 'فتح مكتبتي' : 'Open My Library'}</span>
+                    <DirectionalArrow className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {hasRealLibraryItems ? (
+                <div className="space-y-4">
+                  <div className={`flex flex-wrap items-center gap-4 text-xs font-arabic pb-3 border-b ${isDark ? 'border-slate-800/80 text-slate-300' : 'border-[#EAE4D8] text-slate-700'}`}>
+                    <span>
+                      <strong className="tabular-nums">{triedLibraryProducts.length}</strong>{' '}
+                      {isAr ? 'منتجات مجربة ومقيّمة' : 'Tried & Ranked'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      <strong className="tabular-nums">{wishlistLibraryProducts.length}</strong>{' '}
+                      {isAr ? 'في قائمة أرغب بتجربتها' : 'Want to Try'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      <strong className="tabular-nums">{ownedProductIds.length}</strong>{' '}
+                      {isAr ? 'تملكينها حالياً' : 'Owned'}
+                    </span>
+                  </div>
+
+                  {libraryPreviewProducts.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {libraryPreviewProducts.map((prod) => {
+                        const st = findRankByIdOrAlias(userRanks, prod.id);
+                        const statusLabel =
+                          st === 'wishlist'
+                            ? isAr
+                              ? 'للتجربة لاحقاً'
+                              : 'Want to Try'
+                            : st === 'favorite'
+                            ? isAr
+                              ? 'مفضّل (مجرّب)'
+                              : 'Favorite (Tried)'
+                            : st === 'recommend'
+                            ? isAr
+                              ? 'موصى به (مجرّب)'
+                              : 'Recommend (Tried)'
+                            : st === 'maybe'
+                            ? isAr
+                              ? 'ممكن (مجرّب)'
+                              : 'Maybe (Tried)'
+                            : isAr
+                            ? 'متخطّى (مجرّب)'
+                            : 'Skip (Tried)';
+                        return (
+                          <button
+                            key={prod.id}
+                            type="button"
+                            onClick={() => handleOpenProductDetail(prod)}
+                            className={`text-start p-3 rounded-2xl border flex items-center gap-3 cursor-pointer transition-colors ${
+                              isDark
+                                ? 'bg-[#0A1128]/70 border-slate-800 hover:border-[#D4AF37]/60'
+                                : 'bg-[#F6F3ED]/60 border-[#E5DFD3] hover:border-[#8C6D1F]'
+                            }`}
+                          >
+                            <img
+                              src={prod.imageUrl}
+                              alt={prod.name}
+                              className="w-12 h-12 rounded-xl object-cover shrink-0 border border-slate-700/30"
+                              referrerPolicy="no-referrer"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <span className={`text-[10px] font-bold block truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                                {statusLabel}
+                              </span>
+                              <p className="text-xs font-bold truncate font-arabic">
+                                {isAr && prod.nameAr ? prod.nameAr : prod.name}
+                              </p>
+                              <p className={`text-[11px] truncate ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                                {prod.brand}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {[
+                    {
+                      titleEn: 'Tried & Ranked',
+                      titleAr: 'جرّبتِه وقيّمتِه',
+                      descEn: 'Rate formulas you personally tested as Favorite, Recommend, Maybe, or Skip.',
+                      descAr: 'صنّفي المستحضرات التي جرّبتِها فعلياً (مفضّل، أنصح به، ممكن، أو تخطّي).',
+                    },
+                    {
+                      titleEn: 'Want to Try',
+                      titleAr: 'أرغب بتجربته',
+                      descEn: 'Save discoveries to evaluate later without mixing them with products you already tested.',
+                      descAr: 'احفظي المستحضرات التي لفتت انتباهكِ لتجربتها لاحقاً دون خلطها بالمجرب.',
+                    },
+                    {
+                      titleEn: 'Custom Shelves',
+                      titleAr: 'رفوفكِ المخصصة',
+                      descEn: 'Group routines by morning, barrier care, or season whenever you start saving items.',
+                      descAr: 'نظّمي روتينكِ الصباحي أو المسائي أو الصيفي في رفوف خاصة بكِ.',
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.titleEn}
+                      className={`p-4 rounded-2xl border ${
+                        isDark
+                          ? 'bg-[#0A1128]/70 border-slate-800/90'
+                          : 'bg-[#F6F3ED]/60 border-[#E5DFD3]'
+                      }`}
+                    >
+                      <h4 className="text-xs sm:text-sm font-bold font-arabic mb-1">
+                        {isAr ? item.titleAr : item.titleEn}
+                      </h4>
+                      <p className={`text-xs leading-relaxed font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                        {isAr ? item.descAr : item.descEn}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* SECTION 6: Community Experiences (Useful product-linked experiences positioned below primary discovery) */}
+            <section
+              aria-label={isAr ? 'تجارب المجتمع المرتبطة بالمنتجات' : 'Community Experiences'}
+              className={`p-5 sm:p-6 rounded-3xl border ${
+                isDark
+                  ? 'bg-[#0E162E] border-slate-800 text-[#F5F5F0]'
+                  : 'bg-white border-[#E5DFD3] text-[#0A1128] shadow-[0_2px_14px_rgba(10,17,40,0.03)]'
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                <div>
+                  <span
+                    className={`text-[11px] font-semibold uppercase tracking-wider block mb-1 font-arabic ${
+                      isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                    }`}
+                  >
+                    {isAr ? 'المجتمع' : 'Community'}
+                  </span>
+                  <h3 className="text-lg sm:text-xl font-bold font-serif-brand">
+                    {isAr ? 'تجارب حقيقية مرتبطة بالمستحضرات' : 'Product Experiences from the Community'}
+                  </h3>
+                  <p className={`text-xs mt-0.5 font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                    {isAr
+                      ? 'ملاحظات واضحة حول مدة الاستخدام ونوع البشرة مرتبطة مباشرة بصفحات المستحضرات.'
+                      : 'Practical skincare and fragrance takeaways with skin type and usage duration, linked directly to catalog products.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCurrentTab('community')}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer font-arabic transition-colors whitespace-nowrap shrink-0 ${
+                    isDark
+                      ? 'border-[#D4AF37]/40 text-[#D4AF37] hover:bg-[#D4AF37]/10'
+                      : 'border-[#D8D0C2] text-[#0A1128] hover:border-[#8C6D1F]'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'عرض تجارب المجتمع' : 'Explore Community'}</span>
+                  <DirectionalArrow className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {featuredExperiences.map((post) => {
+                  const linkedProd =
+                    findProductByIdOrAlias(products, post.productId) ||
+                    products.find((p) => p.name.toLowerCase().includes(post.productName.toLowerCase()));
+                  return (
+                    <article
+                      key={post.id}
+                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 ${
+                        isDark
+                          ? 'bg-[#0A1128]/70 border-slate-800/90'
+                          : 'bg-[#F6F3ED]/60 border-[#E5DFD3]'
+                      }`}
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className={`font-semibold truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                            {post.userTag}
+                          </span>
+                          {post.usageDuration && (
+                            <span className={`shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                              {post.usageDuration}
+                            </span>
+                          )}
+                        </div>
+                        <p className={`text-xs leading-relaxed line-clamp-3 font-arabic ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
+                          "{isAr ? post.reviewTextAr : post.reviewTextEn}"
+                        </p>
+                      </div>
+
+                      <div className={`pt-2.5 border-t flex items-center justify-between gap-2 ${isDark ? 'border-slate-800/80' : 'border-[#E5DFD3]'}`}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (linkedProd) {
+                              handleOpenProductDetail(linkedProd);
+                            } else {
+                              setCurrentTab('community');
+                            }
+                          }}
+                          className="flex items-center gap-2 min-w-0 text-start group cursor-pointer"
+                        >
+                          <img
+                            src={linkedProd?.imageUrl || post.productImage}
+                            alt={post.productName}
+                            className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-700/30"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="min-w-0">
+                            <span className={`text-[11px] font-bold block truncate group-hover:underline ${isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'}`}>
+                              {linkedProd ? (isAr && linkedProd.nameAr ? linkedProd.nameAr : linkedProd.name) : post.productName}
+                            </span>
+                            <span className={`text-[10px] block truncate ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                              {post.productBrand}
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCurrentTab('community')}
+                          aria-label={isAr ? 'فتح النقاش في المجتمع' : 'Open discussion'}
+                          className={`p-1.5 rounded-lg border shrink-0 cursor-pointer transition-colors ${
+                            isDark
+                              ? 'border-slate-700 text-slate-300 hover:border-[#D4AF37] hover:text-[#D4AF37]'
+                              : 'border-[#D8D0C2] text-slate-700 hover:border-[#8C6D1F]'
+                          }`}
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Secondary Catalog Highlights (Positioned quietly below primary discovery) */}
             <TrendingNowSection
               products={products}
               userRanks={userRanks}
               onOpenProductDetail={handleOpenProductDetail}
               onToggleWishlist={(p) => {
-                const nextStatus = userRanks[p.id] === 'wishlist' ? 'unranked' : 'wishlist';
+                const nextStatus = findRankByIdOrAlias(userRanks, p.id) === 'wishlist' ? 'unranked' : 'wishlist';
                 handleUpdateRank(p.id, nextStatus);
               }}
               language={language}
@@ -1602,13 +2318,25 @@ export default function App() {
             onCardClick={(p) => handleOpenProductDetail(p)}
             onExploreTrends={() => setCurrentTab('home')}
             onStartRanking={() => setCurrentTab('rank')}
-            onShareLibrary={() => setIsShareLibraryModalOpen(true)}
-            onOpenAddToShelf={(p) => setShelfProduct(p)}
-            onShelfUpdated={() => setShelves(zawqStore.getShelves())}
+            onShareLibrary={() => {
+              if (!requireAuthForAction('مشاركة مكتبتكِ الشخصية', 'share your personal library')) return;
+              setIsShareLibraryModalOpen(true);
+            }}
+            onOpenAddToShelf={(p) => {
+              if (!requireAuthForAction('تنظيم المنتجات في رفوف', 'add products to custom shelves')) return;
+              setShelfProduct(p);
+            }}
+            onShelfUpdated={() => {
+              libraryDirtyScopeRef.current = activeScope;
+              setShelvesState({ scope: activeScope, data: zawqStore.getShelves() });
+            }}
             onToggleCompare={handleToggleCompare}
             comparingProductIds={compareProductIds}
             onOpenCompare={() => setIsCompareModalOpen(true)}
             onUpdateRank={handleUpdateRank}
+            legacyMigrationReport={legacyMigrationReport}
+            onImportLegacyData={handleImportLegacyData}
+            onDismissLegacyReview={handleDismissLegacyReview}
             language={language}
             theme={theme}
           />
@@ -1661,7 +2389,10 @@ export default function App() {
             theme={theme}
             onToggleTheme={toggleTheme}
             onBack={() => setCurrentTab('home')}
-            onShareLibrary={() => setIsShareLibraryModalOpen(true)}
+            onShareLibrary={() => {
+              if (!requireAuthForAction('مشاركة مكتبتكِ الشخصية', 'share your personal library')) return;
+              setIsShareLibraryModalOpen(true);
+            }}
             onViewPublicLibrary={(u) => handleNavigateToPublicLibrary(u)}
             onOpenForBrands={() => setCurrentTab('for-brands')}
           />
@@ -1680,11 +2411,16 @@ export default function App() {
             tasteDna={tasteDna}
             ownedProductIds={ownedProductIds}
             onMarkProductOwned={(productId) => {
-              const updated = toggleAlreadyOwned(productId, true);
-              setLibraryMeta(updated);
-              const prod = products.find((item) => item.id === productId);
+              if (!requireAuthForAction('حفظ المنتجات المملوكة', 'mark owned products')) return;
+              const targetScope = activeScope;
+              const canonicalId = resolveCanonicalProductId(productId);
+              const updated = toggleAlreadyOwned(canonicalId, true, targetScope);
+              setLibraryMetaState({ scope: targetScope, data: updated });
+              const prod = findProductByIdOrAlias(products, canonicalId);
               if (prod) {
-                setTasteDna((prev) => recordInteractionSignal(prev, 'owned', prod));
+                applyTasteDnaUpdate(targetScope, (prev) =>
+                  recordInteractionSignal(prev, 'owned', prod, targetScope)
+                );
               }
             }}
           />
@@ -1700,28 +2436,13 @@ export default function App() {
               setEducationFocusProduct(null);
               setIsEducationOpen(true);
             }}
+            onOpenAuth={() => setIsAuthModalOpen(true)}
             onToggleWishlist={(pId) => {
-              const current = userRanks[pId];
+              const current = findRankByIdOrAlias(userRanks, pId);
               const newStatus = current === 'wishlist' ? 'unranked' : 'wishlist';
               handleUpdateRank(pId, newStatus);
-              setToast({
-                message:
-                  newStatus === 'wishlist'
-                    ? language === 'ar'
-                      ? 'تمت الإضافة لقائمة الرغبات! 🌟'
-                      : 'Added to Wishlist! 🌟'
-                    : language === 'ar'
-                    ? 'تمت الإزالة من قائمة الرغبات'
-                    : 'Removed from Wishlist',
-                submessage:
-                  newStatus === 'wishlist'
-                    ? language === 'ar'
-                      ? 'تم حفظ المنتج في مكتبتكِ الخاصة'
-                      : 'Saved in your personal library wishlist'
-                    : '',
-              });
             }}
-            onOpenProductDetail={(p) => setDetailProduct(p)}
+            onOpenProductDetail={(p) => handleOpenProductDetail(p)}
             onToggleCompare={handleToggleCompare}
             comparingProductIds={compareProductIds}
             language={language}
@@ -1736,8 +2457,8 @@ export default function App() {
       <QuickActionModal
         isOpen={Boolean(quickActionProduct)}
         product={quickActionProduct}
-        currentStatus={quickActionProduct ? userRanks[quickActionProduct.id] || 'unranked' : 'unranked'}
-        isOwned={quickActionProduct ? ownedProductIds.includes(quickActionProduct.id) : false}
+        currentStatus={quickActionProduct ? findRankByIdOrAlias(userRanks, quickActionProduct.id) || 'unranked' : 'unranked'}
+        isOwned={quickActionProduct ? isProductIdInListOrAlias(ownedProductIds, quickActionProduct.id) : false}
         onClose={() => setQuickActionProduct(null)}
         onSelectStatus={handleUpdateRank}
         onToggleOwned={handleToggleOwned}
@@ -1754,17 +2475,20 @@ export default function App() {
         shelves={shelves}
         language={language}
         theme={theme}
-        onShelfUpdated={() => setShelves(zawqStore.getShelves())}
+        onShelfUpdated={() => {
+          libraryDirtyScopeRef.current = activeScope;
+          setShelvesState({ scope: activeScope, data: zawqStore.getShelves() });
+        }}
       />
 
       {/* PRODUCT DETAIL MODAL */}
       <ProductDetailModal
         isOpen={Boolean(detailProduct)}
         product={detailProduct}
-        status={detailProduct ? userRanks[detailProduct.id] || 'unranked' : 'unranked'}
+        status={detailProduct ? findRankByIdOrAlias(userRanks, detailProduct.id) || 'unranked' : 'unranked'}
         onClose={() => setDetailProduct(null)}
         onToggleWishlist={(pId) => {
-          const newStatus = userRanks[pId] === 'wishlist' ? 'unranked' : 'wishlist';
+          const newStatus = findRankByIdOrAlias(userRanks, pId) === 'wishlist' ? 'unranked' : 'wishlist';
           handleUpdateRank(pId, newStatus);
         }}
         onUpdateRank={handleUpdateRank}
@@ -1772,7 +2496,7 @@ export default function App() {
         onSelectProduct={handleOpenProductDetail}
         tasteDna={tasteDna}
         ownedProductIds={ownedProductIds}
-        productMeta={detailProduct ? libraryMeta[detailProduct.id] : undefined}
+        productMeta={detailProduct ? getProductMeta(detailProduct.id, libraryMeta, activeScope) : undefined}
         onToggleOwned={handleToggleOwned}
         onSaveNote={handleSaveNote}
         onAddLog={handleAddLog}
@@ -1780,7 +2504,7 @@ export default function App() {
         onOpenEducation={(p) => {
           setEducationFocusProduct(p);
           setIsEducationOpen(true);
-          trackEvent('education_viewed', p.category);
+          trackEvent('education_viewed', p.category, activeScope);
         }}
         language={language}
         theme={theme}
@@ -1828,13 +2552,15 @@ export default function App() {
         tasteDna={tasteDna}
         onEditTasteDNA={() => setIsTasteOnboardingOpen(true)}
         onAutoSaveProfile={(updated) => {
-          const saved = saveTasteDNA(updated);
-          setTasteDna(saved);
+          const targetScope = activeScope;
+          const saved = saveTasteDNA(updated, targetScope);
+          setTasteDnaState({ scope: targetScope, data: saved });
         }}
         onSaveProfile={(updated) => {
-          const saved = saveTasteDNA(updated);
-          setTasteDna(saved);
-          trackEvent('taste_dna_completed');
+          const targetScope = activeScope;
+          const saved = saveTasteDNA(updated, targetScope);
+          setTasteDnaState({ scope: targetScope, data: saved });
+          trackEvent('taste_dna_completed', undefined, targetScope);
           setToast({
             message: language === 'ar' ? 'تم تحديث بصمة جمالكِ' : 'Beauty DNA updated',
             submessage: language === 'ar'
@@ -1852,8 +2578,9 @@ export default function App() {
           }, 100);
         }}
         onResetTasteDNA={() => {
-          setTasteDna(resetTasteDNA());
-          setDismissedDailyIds([]);
+          const targetScope = activeScope;
+          setTasteDnaState({ scope: targetScope, data: resetTasteDNA(targetScope) });
+          setDismissedDailyState({ scope: targetScope, data: [] });
           setToast({
             message: language === 'ar' ? 'تمت إعادة ضبط بصمة الذوق' : 'Taste DNA reset',
           });
@@ -1869,17 +2596,20 @@ export default function App() {
         initialProfile={tasteDna}
         userRanks={userRanks}
         onAutoSaveProfile={(updated) => {
-          const saved = saveTasteDNA(updated);
-          setTasteDna(saved);
+          const targetScope = activeScope;
+          const saved = saveTasteDNA(updated, targetScope);
+          setTasteDnaState({ scope: targetScope, data: saved });
         }}
         onSkipProfile={(updated) => {
-          const saved = saveTasteDNA(updated);
-          setTasteDna(saved);
+          const targetScope = activeScope;
+          const saved = saveTasteDNA(updated, targetScope);
+          setTasteDnaState({ scope: targetScope, data: saved });
         }}
         onSaveProfile={(updated) => {
-          const saved = saveTasteDNA(updated);
-          setTasteDna(saved);
-          trackEvent('taste_dna_completed');
+          const targetScope = activeScope;
+          const saved = saveTasteDNA(updated, targetScope);
+          setTasteDnaState({ scope: targetScope, data: saved });
+          trackEvent('taste_dna_completed', undefined, targetScope);
           setToast({
             message: language === 'ar' ? 'تم تحديث بصمة ذوقكِ' : 'Taste DNA updated',
             submessage: language === 'ar'
@@ -1888,8 +2618,9 @@ export default function App() {
           });
         }}
         onResetTasteDNA={() => {
-          setTasteDna(resetTasteDNA());
-          setDismissedDailyIds([]);
+          const targetScope = activeScope;
+          setTasteDnaState({ scope: targetScope, data: resetTasteDNA(targetScope) });
+          setDismissedDailyState({ scope: targetScope, data: [] });
           setToast({
             message: language === 'ar' ? 'تمت إعادة ضبط بصمة الذوق' : 'Taste DNA reset',
           });
@@ -1936,18 +2667,17 @@ export default function App() {
         theme={theme}
       />
 
-      {/* AUTH MODAL (Sign Up / Guest Mode matching 1__00290797.png right) */}
+      {/* AUTH MODAL */}
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
-        onSuccess={(newProfile) => {
-          setUserProfile((prev) => ({
-            ...prev,
-            ...newProfile,
-          }));
+        onSuccess={() => {
           setToast({
             message: language === 'ar' ? 'تم تسجيل الدخول بنجاح! ✨' : 'Welcome to Zawq! ✨',
-            submessage: newProfile.isGuest ? 'Exploring in Guest Mode' : `Signed in as ${newProfile.name}`,
+            submessage:
+              language === 'ar'
+                ? 'تم ربط حسابكِ ومكتبتكِ الشخصية.'
+                : 'Your account is active.',
           });
         }}
         language={language}
@@ -1984,6 +2714,7 @@ export default function App() {
         selectedProducts={selectedCompareProducts}
         allProducts={products}
         onSelectProductAt={(index, p) => {
+          const canonicalId = resolveCanonicalProductId(p.id);
           setCompareProductIds((prev) => {
             const base =
               prev.length >= 2
@@ -1992,11 +2723,20 @@ export default function App() {
                     selectedCompareProducts[0]?.id || products[0]?.id || '',
                     selectedCompareProducts[1]?.id || products[1]?.id || '',
                   ].filter(Boolean);
-            base[index] = p.id;
-            return Array.from(new Set(base)).slice(0, 3);
+            const filtered = base.map((id, i) => (i === index ? canonicalId : id));
+            const seen = new Set<string>();
+            return filtered
+              .filter((id) => {
+                const c = resolveCanonicalProductId(id);
+                if (seen.has(c)) return false;
+                seen.add(c);
+                return true;
+              })
+              .slice(0, 3);
           });
         }}
         onAddProduct={(p) => {
+          const canonicalId = resolveCanonicalProductId(p.id);
           setCompareProductIds((prev) => {
             const base =
               prev.length >= 2
@@ -2005,14 +2745,15 @@ export default function App() {
                     selectedCompareProducts[0]?.id || products[0]?.id || '',
                     selectedCompareProducts[1]?.id || products[1]?.id || '',
                   ].filter(Boolean);
-            return Array.from(new Set([...base, p.id])).slice(0, 3);
+            if (base.some((id) => areEquivalentProductIds(id, canonicalId))) return base.slice(0, 3);
+            return [...base, canonicalId].slice(0, 3);
           });
         }}
         onRemoveProductAt={(index) => {
           setCompareProductIds((prev) => prev.filter((_, idx) => idx !== index));
         }}
         onToggleWishlist={(pId) => {
-          const current = userRanks[pId];
+          const current = findRankByIdOrAlias(userRanks, pId);
           handleUpdateRank(pId, current === 'wishlist' ? 'unranked' : 'wishlist');
         }}
         userRanks={userRanks}
@@ -2045,7 +2786,7 @@ export default function App() {
                 isDark ? 'hover:text-[#D4AF37]' : 'hover:text-[#8C6D1F]'
               }`}
             >
-              {language === 'ar' ? 'مستشارة ذوق' : 'Beauty Advisor'}
+              {language === 'ar' ? 'مستشارة زوق' : 'ZAWQ Beauty Advisor'}
             </button>
             <button
               type="button"

@@ -1,4 +1,5 @@
 import { Product } from '../types';
+import { getEquivalentProductIds } from '../services/productIdentity';
 
 export interface ExpertTipData {
   routineSlot: 'AM' | 'PM' | 'AM & PM';
@@ -133,8 +134,10 @@ export const PRODUCT_EXPERT_TIPS: Record<string, ExpertTipData> = {
 
 // Smart fallback engine for any product based on ingredients & categories
 export function getProductExpertTip(product: Product): ExpertTipData {
-  if (PRODUCT_EXPERT_TIPS[product.id]) {
-    return PRODUCT_EXPERT_TIPS[product.id];
+  for (const eqId of getEquivalentProductIds(product.id)) {
+    if (PRODUCT_EXPERT_TIPS[eqId]) {
+      return PRODUCT_EXPERT_TIPS[eqId];
+    }
   }
 
   const ing = (product.ingredients || []).join(' ').toLowerCase();

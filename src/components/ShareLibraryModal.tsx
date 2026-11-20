@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Share2,
@@ -8,13 +8,12 @@ import {
   Lock,
   ExternalLink,
   ShieldCheck,
-  Sparkles,
-  Sliders,
   AlertCircle,
   Smartphone,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { getCanonicalLibraryUrl, getDisplayLibraryUrl, publishSharedLibrary } from '../services/sharedLibraryService';
+import { getCanonicalLibraryUrl, getDisplayLibraryUrl, normalizeUsername } from '../services/sharedLibraryService';
+import { useAuth } from '../contexts/AuthContext';
 import { UserProfile, ProductStatus } from '../types';
 import { CustomShelf } from '../services/store';
 
@@ -24,7 +23,10 @@ interface ShareLibraryModalProps {
   userProfile: UserProfile;
   userRanks: Record<string, ProductStatus>;
   shelves: CustomShelf[];
-  onUpdateProfilePrivacy: (isPublic: boolean, options: { shareWishlist: boolean; shareShelves: boolean }) => void;
+  onUpdateProfilePrivacy: (
+    isPublic: boolean,
+    options: { shareWishlist: boolean; shareShelves: boolean }
+  ) => Promise<{ ok: boolean; error?: string }> | void;
   onViewPublicLibrary: (username: string) => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
@@ -34,29 +36,65 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
   isOpen,
   onClose,
   userProfile,
-  userRanks,
-  shelves,
   onUpdateProfilePrivacy,
   onViewPublicLibrary,
   language,
   theme,
 }) => {
+  const { updateProfileSettings, isAuthenticated, isEmailVerified } = useAuth();
   const isDark = theme === 'dark';
-  const username = userProfile.username || 'dina';
-  const canonicalUrl = getCanonicalLibraryUrl(username);
-  const displayUrl = getDisplayLibraryUrl(username);
+  const [draftHandle, setDraftHandle] = useState(userProfile.username || '');
+  const username = normalizeUsername(userProfile.username || '');
+  const canonicalUrl = username ? getCanonicalLibraryUrl(username) : '';
+  const displayUrl = username ? getDisplayLibraryUrl(username) : '';
 
-  const isPublic = userProfile.isLibraryPublic !== false;
-  const shareWishlist = userProfile.shareWishlist !== false;
-  const shareShelves = userProfile.shareShelves !== false;
+  const isPublic = userProfile.isLibraryPublic === true;
+  const shareWishlist = userProfile.shareWishlist === true;
+  const shareShelves = userProfile.shareShelves === true;
 
   const [copied, setCopied] = useState(false);
   const [isConfirmingPrivacyToggle, setIsConfirmingPrivacyToggle] = useState(false);
   const [pendingPrivacyState, setPendingPrivacyState] = useState<boolean | null>(null);
+  const [isUpdating, setIsUpdating] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraftHandle(userProfile.username || '');
+    setPublishError(null);
+    setIsConfirmingPrivacyToggle(false);
+    setPendingPrivacyState(null);
+  }, [userProfile.uid, userProfile.username, isOpen]);
 
   if (!isOpen) return null;
 
+  const handleSaveHandle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPublishError(null);
+    const cleaned = normalizeUsername(draftHandle);
+    if (!cleaned || !isAuthenticated) {
+      setPublishError(
+        language === 'ar'
+          ? 'يرجى اختيار اسم مستخدم صالح (أحرف إنجليزية وأرقام فقط).'
+          : 'Please enter a valid handle (letters, numbers, _ or -).'
+      );
+      return;
+    }
+    setIsUpdating(true);
+    try {
+      const res = await updateProfileSettings({ username: cleaned });
+      if (!res.ok) {
+        setPublishError(
+          res.error ||
+            (language === 'ar' ? 'تعذر حفظ اسم المستخدم.' : 'Could not save handle.')
+        );
+      }
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
   const handleCopyLink = async () => {
+    if (!canonicalUrl) return;
     try {
       await navigator.clipboard.writeText(canonicalUrl);
       setCopied(true);
@@ -68,13 +106,13 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
       });
       setTimeout(() => setCopied(false), 3000);
     } catch {
-      // Fallback
       setCopied(true);
       setTimeout(() => setCopied(false), 3000);
     }
   };
 
   const handleNativeShare = async () => {
+    if (!canonicalUrl) return;
     if (navigator.share) {
       try {
         await navigator.share({
@@ -82,7 +120,7 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
           text: language === 'ar' ? 'تصفحي تقييماتي الحقيقية لمستحضرات العناية والبشرة على منصة ذوق:' : 'Explore my verified skincare rankings and holy-grails on Zawq:',
           url: canonicalUrl,
         });
-      } catch (err) {
+      } catch {
         // User cancelled or share failed
       }
     } else {
@@ -91,53 +129,81 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
   };
 
   const handleInitiatePrivacyToggle = () => {
-    setPendingPrivacyState(!isPublic);
+    setPublishError(null);
+    const nextPublic = !isPublic;
+    if (nextPublic && !isEmailVerified) {
+      setPublishError(
+        language === 'ar'
+          ? 'يجب تفعيل بريدكِ الإلكتروني أولاً قبل نشر مكتبتكِ بشكل عام.'
+          : 'Please verify your email address before making your shared library public.'
+      );
+      return;
+    }
+    if (nextPublic && !username) {
+      setPublishError(
+        language === 'ar'
+          ? 'يرجى تحديد اسم المستخدم للرابط أولاً قبل جعل المكتبة عامة.'
+          : 'Please set your library handle above before making your library public.'
+      );
+      return;
+    }
+    setPendingPrivacyState(nextPublic);
     setIsConfirmingPrivacyToggle(true);
   };
 
   const handleConfirmPrivacyChange = async () => {
-    if (pendingPrivacyState !== null) {
-      onUpdateProfilePrivacy(pendingPrivacyState, {
+    if (pendingPrivacyState === null) return;
+    setPublishError(null);
+    setIsUpdating(true);
+    try {
+      const result = await onUpdateProfilePrivacy(pendingPrivacyState, {
         shareWishlist,
         shareShelves,
       });
-
-      // Synchronize to Firestore
-      await publishSharedLibrary({
-        username,
-        displayName: userProfile.name,
-        bio: userProfile.bio || 'Skincare & fragrance enthusiast curating favorites on Zawq.',
-        isPublic: pendingPrivacyState,
-        shareWishlist,
-        shareShelves,
-        ranks: userRanks,
-        shelves,
-        updatedAt: new Date().toISOString(),
-        ecoPoints: userProfile.points,
-      });
+      if (result && !result.ok) {
+        setPublishError(
+          result.error ||
+            (language === 'ar'
+              ? 'تعذر تحديث إعدادات المشاركة حالياً.'
+              : 'Could not update shared library settings.')
+        );
+      } else {
+        setIsConfirmingPrivacyToggle(false);
+        setPendingPrivacyState(null);
+      }
+    } finally {
+      setIsUpdating(false);
     }
-    setIsConfirmingPrivacyToggle(false);
-    setPendingPrivacyState(null);
   };
 
   const handleToggleOption = async (option: 'wishlist' | 'shelves') => {
+    setPublishError(null);
+    if (!isEmailVerified) {
+      setPublishError(
+        language === 'ar'
+          ? 'يرجى تفعيل البريد الإلكتروني لتحديث إعدادات المكتبة العامة.'
+          : 'Please verify your email address to update public library options.'
+      );
+      return;
+    }
     const newOptions = {
       shareWishlist: option === 'wishlist' ? !shareWishlist : shareWishlist,
       shareShelves: option === 'shelves' ? !shareShelves : shareShelves,
     };
-    onUpdateProfilePrivacy(isPublic, newOptions);
-
-    await publishSharedLibrary({
-      username,
-      displayName: userProfile.name,
-      bio: userProfile.bio || 'Skincare & fragrance enthusiast curating favorites on Zawq.',
-      isPublic,
-      ...newOptions,
-      ranks: userRanks,
-      shelves,
-      updatedAt: new Date().toISOString(),
-      ecoPoints: userProfile.points,
-    });
+    setIsUpdating(true);
+    try {
+      const result = await onUpdateProfilePrivacy(isPublic, newOptions);
+      if (result && !result.ok) {
+        setPublishError(
+          result.error ||
+            (language === 'ar'
+              ? 'تعذر حفظ خيارات المشاركة.'
+              : 'Could not save sharing options.')
+        );
+      }
+    } finally {
+      setIsUpdating(false);
+    }
   };
 
   return (
@@ -183,73 +249,119 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
           </button>
         </div>
 
+        {/* Inline Error / Verification Notice Banner */}
+        {!isEmailVerified && (
+          <div className="mb-4 p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs font-arabic flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <span className={isDark ? 'text-amber-200' : 'text-amber-900'}>
+              {language === 'ar'
+                ? 'حسابكِ غير مفعّل بالبريد الإلكتروني بعد. فعّلي بريدكِ من الملف الشخصي لتفعيل النشر العام.'
+                : 'Your email is not verified yet. Please verify your email in Profile to publish a public library.'}
+            </span>
+          </div>
+        )}
+
+        {publishError && (
+          <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs font-arabic flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <span className={isDark ? 'text-rose-200' : 'text-rose-900'}>{publishError}</span>
+          </div>
+        )}
+
         {/* Short Branded URL Container */}
         <div className="mb-5 space-y-2">
           <label className={`text-xs font-bold font-arabic block ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
             {language === 'ar' ? 'الرابط المخصص لمكتبتكِ:' : 'Your Canonical Short Link:'}
           </label>
-          <div
-            className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2 transition-all ${
-              isDark ? 'bg-[#0E162E] border-slate-700/80' : 'bg-slate-50 border-slate-200 shadow-xs'
-            }`}
-          >
-            <div className="flex items-center gap-2 min-w-0 flex-1 px-1">
-              <span className={`text-xs font-mono font-bold select-all truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
-                {displayUrl}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
+          {!username ? (
+            <form onSubmit={handleSaveHandle} className="flex items-center gap-2">
+              <input
+                type="text"
+                required
+                minLength={3}
+                maxLength={32}
+                value={draftHandle}
+                onChange={(e) => setDraftHandle(e.target.value)}
+                placeholder={language === 'ar' ? 'اختاري اسماً (مثال: mona_glow)' : 'Choose handle (e.g. mona_glow)'}
+                dir="ltr"
+                className={`flex-1 text-xs px-3 py-2.5 rounded-xl border focus:outline-none focus:border-[#D4AF37] ${
+                  isDark ? 'bg-[#0E162E] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-[#0A1128]'
+                }`}
+              />
               <button
-                onClick={handleCopyLink}
-                className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs flex items-center gap-1.5 hover:brightness-105 active:scale-95 transition-all shadow-xs cursor-pointer font-arabic"
+                type="submit"
+                disabled={isUpdating}
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs cursor-pointer font-arabic shrink-0 disabled:opacity-60"
               >
-                {copied ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-slate-950 stroke-[3]" />
-                    <span>{language === 'ar' ? 'تم النسخ!' : 'Copied!'}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-slate-950" />
-                    <span>{language === 'ar' ? 'نسخ الرابط' : 'Copy'}</span>
-                  </>
-                )}
+                {language === 'ar' ? 'حفظ الاسم' : 'Set Handle'}
               </button>
+            </form>
+          ) : (
+            <>
+              <div
+                className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2 transition-all ${
+                  isDark ? 'bg-[#0E162E] border-slate-700/80' : 'bg-slate-50 border-slate-200 shadow-xs'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-1 px-1">
+                  <span className={`text-xs font-mono font-bold select-all truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                    {displayUrl}
+                  </span>
+                </div>
 
-              {typeof navigator !== 'undefined' && 'share' in navigator && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={handleCopyLink}
+                    className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs flex items-center gap-1.5 hover:brightness-105 active:scale-95 transition-all shadow-xs cursor-pointer font-arabic"
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-slate-950 stroke-[3]" />
+                        <span>{language === 'ar' ? 'تم النسخ!' : 'Copied!'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-slate-950" />
+                        <span>{language === 'ar' ? 'نسخ الرابط' : 'Copy'}</span>
+                      </>
+                    )}
+                  </button>
+
+                  {typeof navigator !== 'undefined' && 'share' in navigator && (
+                    <button
+                      onClick={handleNativeShare}
+                      className={`p-2 rounded-xl border transition-all cursor-pointer ${
+                        isDark
+                          ? 'border-slate-700 bg-slate-800/80 text-slate-300 hover:text-white hover:border-[#D4AF37]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:text-slate-950 hover:border-[#8C6D1F] shadow-xs'
+                      }`}
+                      title={language === 'ar' ? 'مشاركة عبر التطبيقات' : 'Share via App'}
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] pt-1">
+                <span className={`font-arabic ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  {language === 'ar' ? 'يبقى هذا الرابط ثابتاً تلقائياً عند تحديث تقييماتكِ' : 'Link stays permanent as you update your rankings'}
+                </span>
                 <button
-                  onClick={handleNativeShare}
-                  className={`p-2 rounded-xl border transition-all cursor-pointer ${
-                    isDark
-                      ? 'border-slate-700 bg-slate-800/80 text-slate-300 hover:text-white hover:border-[#D4AF37]'
-                      : 'border-slate-200 bg-white text-slate-700 hover:text-slate-950 hover:border-[#8C6D1F] shadow-xs'
+                  onClick={() => {
+                    onClose();
+                    onViewPublicLibrary(username);
+                  }}
+                  className={`inline-flex items-center gap-1 font-bold font-arabic hover:underline cursor-pointer ${
+                    isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
                   }`}
-                  title={language === 'ar' ? 'مشاركة عبر التطبيقات' : 'Share via App'}
                 >
-                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>{language === 'ar' ? 'معاينة الصفحة العامة' : 'Preview Public Page'}</span>
+                  <ExternalLink className="w-3 h-3" />
                 </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between text-[11px] pt-1">
-            <span className={`font-arabic ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              {language === 'ar' ? 'يبقى هذا الرابط ثابتاً تلقائياً عند تحديث تقييماتكِ' : 'Link stays permanent as you update your rankings'}
-            </span>
-            <button
-              onClick={() => {
-                onClose();
-                onViewPublicLibrary(username);
-              }}
-              className={`inline-flex items-center gap-1 font-bold font-arabic hover:underline cursor-pointer ${
-                isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
-              }`}
-            >
-              <span>{language === 'ar' ? 'معاينة الصفحة العامة' : 'Preview Public Page'}</span>
-              <ExternalLink className="w-3 h-3" />
-            </button>
-          </div>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Privacy Status & Controls */}
@@ -285,7 +397,8 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
 
             <button
               onClick={handleInitiatePrivacyToggle}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer font-arabic ${
+              disabled={isUpdating}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer font-arabic disabled:opacity-60 ${
                 isDark
                   ? 'border-slate-700 bg-slate-800 hover:border-[#D4AF37] text-slate-200'
                   : 'border-slate-300 bg-white hover:border-[#8C6D1F] text-slate-800 shadow-xs'
@@ -326,7 +439,8 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
                 </button>
                 <button
                   onClick={handleConfirmPrivacyChange}
-                  className="px-3.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] shadow-sm cursor-pointer"
+                  disabled={isUpdating}
+                  className="px-3.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] shadow-sm cursor-pointer disabled:opacity-60"
                 >
                   {language === 'ar' ? 'تأكيد التغيير' : 'Confirm Change'}
                 </button>
@@ -348,6 +462,7 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
                 <input
                   type="checkbox"
                   checked={shareWishlist}
+                  disabled={isUpdating}
                   onChange={() => handleToggleOption('wishlist')}
                   className="accent-[#D4AF37] w-4 h-4 cursor-pointer"
                 />
@@ -360,6 +475,7 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
                 <input
                   type="checkbox"
                   checked={shareShelves}
+                  disabled={isUpdating}
                   onChange={() => handleToggleOption('shelves')}
                   className="accent-[#D4AF37] w-4 h-4 cursor-pointer"
                 />

@@ -3,6 +3,7 @@ import { X, FlaskConical, CheckCircle2, Tag, Info } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, UserProfile } from '../types';
 import { trackEvent } from '../services/analyticsService';
+import { sanitizeImageUrl } from '../services/catalogSanitizer';
 
 interface OrderSampleModalProps {
   isOpen: boolean;
@@ -24,9 +25,11 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
   const isDark = theme === 'dark';
   const [selectedVoucher, setSelectedVoucher] = useState<string>('');
   const [governorate, setGovernorate] = useState('Cairo / New Cairo');
-  const [customerName, setCustomerName] = useState(userProfile.name || 'Sarah Ahmed');
-  const [phone, setPhone] = useState('01012345678');
-  const [address, setAddress] = useState('Building 14, Street 9, Maadi');
+  const [customerName, setCustomerName] = useState(
+    !userProfile.isGuest && userProfile.name ? userProfile.name : ''
+  );
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
   const [isOrdered, setIsOrdered] = useState(false);
 
   if (!isOpen || productsToSample.length === 0) return null;
@@ -81,12 +84,12 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
               </div>
               <div>
                 <h3 className="text-xl font-bold font-serif-brand font-arabic">
-                  {language === 'ar' ? 'طلب حجز عينات التجربة (2ml - 5ml)' : 'Request Discovery Sample Reservation'}
+                  {language === 'ar' ? 'طلب حجز عينات التجربة' : 'Request Discovery Sample Reservation'}
                 </h3>
                 <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                   {language === 'ar'
-                    ? 'احجزي عينات للتجربة قبل شراء العبوة الكاملة — تأكيد الموعد عبر الهاتف بدون دفع إلكتروني مسبق'
-                    : 'Reserve mini-doses to patch-test before buying full-size — coordinator confirms by phone, no online card charge'}
+                    ? 'طلب حجز مبدئي — توفر العينات وأحجامها غير مؤكد مسبقاً ويتم تأكيده هاتفياً بدون دفع إلكتروني'
+                    : 'Request only — sample stock and vial size are unverified until coordinator confirms by phone (no card charge)'}
                 </p>
               </div>
             </div>
@@ -94,9 +97,11 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
             {/* Selected Samples List */}
             <div className="space-y-2 mb-6">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                {language === 'ar' ? 'المنتجات في بوكس العينات' : 'Included Samples'}
+                {language === 'ar' ? 'المنتجات في طلب الحجز' : 'Requested Sample Items'}
               </span>
-              {productsToSample.map((p) => (
+              {productsToSample.map((p) => {
+                const cleanImg = sanitizeImageUrl(p.imageUrl);
+                return (
                 <div
                   key={p.id}
                   className={`flex items-center justify-between p-3 rounded-xl border ${
@@ -104,24 +109,42 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-3">
-                    <img
-                      src={p.imageUrl}
-                      alt={p.name}
-                      className="w-10 h-10 rounded-lg object-cover"
-                      referrerPolicy="no-referrer"
-                    />
+                    {cleanImg ? (
+                      <img
+                        src={cleanImg}
+                        alt={p.name}
+                        className="w-10 h-10 rounded-lg object-cover"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-lg bg-slate-900/40 flex items-center justify-center">
+                        <FlaskConical className="w-4 h-4 text-[#D4AF37]/60" />
+                      </div>
+                    )}
                     <div>
                       <p className="text-xs font-bold line-clamp-1">{p.name}</p>
                       <p className="text-[11px] text-slate-400">
-                        {p.brand} · <span className="text-[#D4AF37] font-semibold">{p.sampleSize || '2ml'}</span>
+                        {p.brand} ·{' '}
+                        <span className={p.sampleSize ? 'text-[#D4AF37] font-semibold' : 'text-slate-400'}>
+                          {p.sampleSize
+                            ? p.sampleSize
+                            : language === 'ar'
+                            ? 'حجم العينة غير محدد'
+                            : 'Sample size unverified'}
+                        </span>
                       </p>
                     </div>
                   </div>
-                  <span className="text-xs font-mono font-bold tabular-nums">
-                    {typeof p.samplePriceEgp === 'number' ? `${p.samplePriceEgp} EGP` : 'Unavailable'}
+                  <span className="text-xs font-mono font-bold tabular-nums text-right">
+                    {typeof p.samplePriceEgp === 'number' && p.samplePriceEgp > 0
+                      ? `${p.samplePriceEgp} EGP${p.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
+                      : language === 'ar'
+                      ? 'غير متوفر'
+                      : 'Unavailable'}
                   </span>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Form */}
@@ -222,8 +245,10 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
                 }`}
               >
                 <div className="flex justify-between text-slate-400">
-                  <span>Samples Subtotal:</span>
-                  <span className="font-mono">{basePrice} EGP</span>
+                  <span>{language === 'ar' ? 'المجموع الفرعي المقدر للعينات:' : 'Estimated Samples Subtotal:'}</span>
+                  <span className="font-mono">
+                    {basePrice} EGP{language === 'ar' ? ' (تقديري)' : ' (est.)'}
+                  </span>
                 </div>
                 <div className="flex justify-between text-slate-400">
                   <span>Fast Courier Delivery:</span>
@@ -258,7 +283,9 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
                 type="submit"
                 className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-sm shadow-md hover:brightness-105 active:scale-98 transition-all cursor-pointer font-arabic"
               >
-                {language === 'ar' ? `إرسال طلب حجز العينات (${finalTotal} ج.م عند الاستلام)` : `Submit Sample Reservation (${finalTotal} EGP COD)`}
+                {language === 'ar'
+                  ? `إرسال طلب حجز العينات (${finalTotal} ج.م تقديرياً عند الاستلام)`
+                  : `Submit Sample Reservation (Est. ${finalTotal} EGP COD)`}
               </button>
             </form>
           </div>

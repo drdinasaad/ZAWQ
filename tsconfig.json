@@ -24,5 +24,13 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist"]
+  "exclude": [
+    "dist",
+    "firestore.rules.test.ts",
+    "tests/phase17a.isolation.test.ts",
+    "tests/phase17a2.legacyAssistant.test.ts",
+    "tests/phase17b.catalogUpload.test.ts",
+    "tests/phase17d.productIntegrity.test.ts",
+    "tests/phase17e.productIdentity.test.ts"
+  ]
 }

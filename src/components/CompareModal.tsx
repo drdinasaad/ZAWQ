@@ -16,6 +16,12 @@ import {
 } from 'lucide-react';
 import { Product, ProductStatus } from '../types';
 import { getProductExpertTip } from '../data/expertTips';
+import { sanitizeImageUrl, hasVerifiedRating, hasVerifiedReviewsCount } from '../services/catalogSanitizer';
+import {
+  areEquivalentProductIds,
+  deduplicateCatalogProducts,
+  findRankByIdOrAlias,
+} from '../services/productIdentity';
 
 interface CompareModalProps {
   isOpen: boolean;
@@ -56,12 +62,19 @@ export const CompareModal: React.FC<CompareModalProps> = ({
   const [compareSummary, setCompareSummary] = useState<CompareSummaryPayload | null>(null);
   const [isLoadingSummary, setIsLoadingSummary] = useState(false);
 
+  const dedupedAllProducts = useMemo(
+    () => deduplicateCatalogProducts(allProducts),
+    [allProducts]
+  );
+
   const items: Product[] = useMemo(() => {
     if (selectedProducts.length >= 2) return selectedProducts.slice(0, 3);
-    const first = selectedProducts[0] || allProducts[0];
-    const second = allProducts.find((p) => p.id !== first?.id) || allProducts[1];
+    const first = selectedProducts[0] || dedupedAllProducts[0];
+    const second =
+      dedupedAllProducts.find((p) => !areEquivalentProductIds(p.id, first?.id)) ||
+      dedupedAllProducts[1];
     return [first, second].filter(Boolean) as Product[];
-  }, [selectedProducts, allProducts]);
+  }, [selectedProducts, dedupedAllProducts]);
 
   const itemIdsKey = items.map((i) => i.id).join(',');
 
@@ -142,8 +155,8 @@ export const CompareModal: React.FC<CompareModalProps> = ({
               </h2>
               <p className={`text-[11px] font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                 {language === 'ar'
-                  ? 'مقارنة تفاعلية تتكيف مع الفئة: المكونات الفعالة، الملامح العطرية، والأسعار الموثقة.'
-                  : 'Category-adaptive side-by-side comparison using verified catalog specifications.'}
+                  ? 'مقارنة تفاعلية تتكيف مع الفئة: المكونات الفعالة، الملامح العطرية، وبيانات الكتالوج المتوفرة.'
+                  : 'Category-adaptive side-by-side comparison using available catalog specifications.'}
               </p>
             </div>
           </div>
@@ -195,7 +208,9 @@ export const CompareModal: React.FC<CompareModalProps> = ({
             {compareSummary?.highlights && compareSummary.highlights.length > 0 && (
               <div className={`grid ${colsClass} gap-2.5 mt-3 pt-3 border-t ${isDark ? 'border-slate-800' : 'border-[#D4AF37]/25'}`}>
                 {items.map((prod) => {
-                  const h = compareSummary.highlights.find((x) => x.productId === prod.id);
+                  const h = compareSummary.highlights.find((x) =>
+                    areEquivalentProductIds(x.productId, prod.id)
+                  );
                   return (
                     <div key={prod.id} className="text-[11px] font-arabic">
                       <span className="font-bold text-[#D4AF37] block truncate">{prod.name}</span>
@@ -234,8 +249,8 @@ export const CompareModal: React.FC<CompareModalProps> = ({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto no-scrollbar">
-                {allProducts
-                  .filter((p) => !items.some((curr) => curr.id === p.id))
+                {dedupedAllProducts
+                  .filter((p) => !items.some((curr) => areEquivalentProductIds(curr.id, p.id)))
                   .map((prod) => (
                     <button
                       key={prod.id}
@@ -252,16 +267,22 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                         isDark ? 'bg-slate-950 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
                       }`}
                     >
-                      <img
-                        src={prod.imageUrl}
-                        alt={prod.name}
-                        className="w-8 h-8 rounded-lg object-contain shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
+                      {sanitizeImageUrl(prod.imageUrl) ? (
+                        <img
+                          src={sanitizeImageUrl(prod.imageUrl)}
+                          alt={prod.name}
+                          className="w-8 h-8 rounded-lg object-contain shrink-0"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <div className="w-8 h-8 rounded-lg bg-slate-200 dark:bg-slate-800 shrink-0" />
+                      )}
                       <div className="min-w-0">
                         <p className="text-[10px] font-bold truncate">{prod.name}</p>
                         <p className="text-[9px] text-[#D4AF37] font-mono">
-                          {typeof prod.priceEgp === 'number' && prod.priceEgp > 0 ? `${prod.priceEgp} EGP` : 'Unavailable'}
+                          {typeof prod.priceEgp === 'number' && prod.priceEgp > 0
+                            ? `${prod.priceEgp} EGP${prod.priceVerified ? '' : ' (est.)'}`
+                            : 'Unavailable'}
                         </p>
                       </div>
                     </button>
@@ -273,7 +294,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
           {/* Product Cards Row */}
           <div className={`grid ${colsClass} gap-3 sm:gap-5`}>
             {items.map((prod, idx) => {
-              const isWishlisted = userRanks[prod.id] === 'wishlist';
+              const isWishlisted = findRankByIdOrAlias(userRanks, prod.id) === 'wishlist';
               return (
                 <div key={prod.id} className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between shadow-sm ${cardBg}`}>
                   <div>
@@ -310,12 +331,16 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                         isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-[#E5E5DF]'
                       }`}
                     >
-                      <img
-                        src={prod.imageUrl}
-                        alt={prod.name}
-                        className="max-h-full max-w-full object-contain"
-                        referrerPolicy="no-referrer"
-                      />
+                      {sanitizeImageUrl(prod.imageUrl) ? (
+                        <img
+                          src={sanitizeImageUrl(prod.imageUrl)}
+                          alt={prod.name}
+                          className="max-h-full max-w-full object-contain"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <Sparkles className="w-8 h-8 text-[#D4AF37]/50" />
+                      )}
                     </div>
 
                     <span className={`text-[11px] font-bold uppercase tracking-wider block ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
@@ -330,7 +355,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                     <div>
                       <span className={`text-sm font-extrabold font-mono tabular-nums ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
                         {typeof prod.priceEgp === 'number' && prod.priceEgp > 0
-                          ? `${prod.priceEgp.toLocaleString()} EGP`
+                          ? `${prod.priceEgp.toLocaleString()} EGP${!prod.priceVerified ? (language === 'ar' ? ' (تقديري)' : ' (est.)') : ''}`
                           : language === 'ar'
                           ? 'غير متوفر'
                           : 'Unavailable'}
@@ -495,13 +520,21 @@ export const CompareModal: React.FC<CompareModalProps> = ({
             <div className={`grid ${colsClass} gap-3 text-xs`}>
               {items.map((prod) => (
                 <div key={prod.id} className={`p-3 rounded-xl border space-y-1.5 ${subBoxBg}`}>
-                  <div className="flex items-center gap-1.5 text-amber-500 font-mono font-bold">
-                    <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-                    <span>{typeof prod.rating === 'number' ? prod.rating.toFixed(1) : 'Unavailable'}</span>
-                    {typeof prod.reviewsCount === 'number' && (
-                      <span className="text-slate-400 text-[10px]">({prod.reviewsCount} reviews)</span>
-                    )}
-                  </div>
+                  {hasVerifiedRating(prod) && typeof prod.rating === 'number' ? (
+                    <div className="flex items-center gap-1.5 text-amber-500 font-mono font-bold">
+                      <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                      <span>{prod.rating.toFixed(1)}</span>
+                      {hasVerifiedReviewsCount(prod) && typeof prod.reviewsCount === 'number' && (
+                        <span className="text-slate-400 text-[10px]">
+                          ({prod.reviewsCount} {language === 'ar' ? 'مراجعة بالكتالوج' : 'catalog reviews'})
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-slate-400 text-[11px] font-arabic">
+                      {language === 'ar' ? 'التقييم غير متوفر' : 'Rating unavailable'}
+                    </div>
+                  )}
                   <div className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                     Volume:{' '}
                     <span className={`font-mono font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>
@@ -525,7 +558,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
           }`}
         >
           <span className={`text-xs font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-            {language === 'ar' ? 'ذوق - مقارنة موثوقة بدون ادعاءات مبالغ فيها' : 'Zawq Verified Catalog Comparison'}
+            {language === 'ar' ? 'ذوق - مقارنة بيانات الكتالوج المتوفرة' : 'Zawq Catalog Comparison'}
           </span>
           <button
             type="button"

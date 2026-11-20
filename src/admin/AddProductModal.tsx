@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { X, Upload, Check, DollarSign, Link as LinkIcon, Sparkles } from 'lucide-react';
+import { X, Package, AlertCircle } from 'lucide-react';
 import { zawqStore } from '../services/store';
 import { Product } from '../types';
+import { classifyMerchantUrl, sanitizeImageUrl, sanitizeMerchantUrl } from '../services/catalogSanitizer';
 
 interface AddProductModalProps {
   isOpen: boolean;
@@ -20,38 +21,60 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   const [fullPrice, setFullPrice] = useState('850');
   const [sample2ml, setSample2ml] = useState(true);
   const [sample2mlPrice, setSample2mlPrice] = useState('60');
-  const [sample5ml, setSample5ml] = useState(true);
-  const [sample5mlPrice, setSample5mlPrice] = useState('85');
-  const [sample10ml, setSample10ml] = useState(false);
-  const [sample10mlPrice, setSample10mlPrice] = useState('130');
-  const [maxStock, setMaxStock] = useState('150');
-  const [amazonUrl, setAmazonUrl] = useState('https://www.amazon.eg/dp/B08XYZ');
-  const [noonUrl, setNoonUrl] = useState('https://www.noon.com/egypt-en/serum');
-  const [drDaoudUrl, setDrDaoudUrl] = useState('https://www.drdaoud.com/product');
+  const [amazonUrl, setAmazonUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg');
+  const [formError, setFormError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
+  const previewImageUrl = sanitizeImageUrl(imageUrl);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!productName.trim()) return;
+    setFormError(null);
+    if (!productName.trim()) {
+      setFormError('Product name is required.');
+      return;
+    }
+
+    const trimmedAmazonUrl = amazonUrl.trim();
+    if (trimmedAmazonUrl) {
+      const classification = classifyMerchantUrl(trimmedAmazonUrl);
+      if (classification !== 'merchant_product' && classification !== 'verified_affiliate') {
+        const reasonMap: Record<string, string> = {
+          placeholder: 'Placeholder URLs cannot be saved as merchant links.',
+          dummy: 'Dummy or test merchant URLs (e.g. dp/B08XYZ, example.com) cannot be saved.',
+          search_url: 'Generic store search URLs (/s?k=, /search) cannot be saved as product links.',
+          invalid: 'Please enter a valid HTTPS merchant product URL.',
+        };
+        setFormError(reasonMap[classification] || 'Invalid merchant URL.');
+        return;
+      }
+    }
+
+    const trimmedImageUrl = imageUrl.trim();
+    const cleanImageUrl = sanitizeImageUrl(trimmedImageUrl);
+    if (trimmedImageUrl && !cleanImageUrl) {
+      setFormError('Please enter a valid HTTPS image URL or local /src/assets/ image path.');
+      return;
+    }
 
     const parsedFullPrice = parseFloat(fullPrice);
-    const parsedSamplePrice = parseFloat(sample2mlPrice);
+    const parsedSamplePrice = sample2ml ? parseFloat(sample2mlPrice) : NaN;
     const newProd = zawqStore.addProduct({
       name: productName.trim(),
       nameAr: productName.trim(),
       brand,
       category,
       priceEgp: Number.isFinite(parsedFullPrice) && parsedFullPrice > 0 ? parsedFullPrice : null,
-      samplePriceEgp: Number.isFinite(parsedSamplePrice) && parsedSamplePrice > 0 ? parsedSamplePrice : null,
-      sampleSize: sample2ml ? '2ml' : '5ml',
+      samplePriceEgp: sample2ml && Number.isFinite(parsedSamplePrice) && parsedSamplePrice > 0 ? parsedSamplePrice : null,
+      sampleSize: sample2ml ? '2ml' : null,
       size: '30ml',
-      imageUrl,
+      imageUrl: cleanImageUrl,
       inStock: null,
       availabilityStatus: 'unavailable',
       description: `Original ${brand} formula.`,
-      amazonUrl: amazonUrl.trim() || undefined,
+      amazonUrl: sanitizeMerchantUrl(trimmedAmazonUrl),
     });
 
     onProductAdded(newProd);
@@ -67,12 +90,13 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="relative w-full max-w-xl bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 sm:p-7 text-slate-800 max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-200"
       >
-        {/* Header matching Zawq_Product_Dashboard_Modal0_ad2c51ce.png */}
+        {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
           <h3 className="text-lg font-bold text-slate-900 font-serif-brand">
             Add Product
           </h3>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
           >
@@ -81,6 +105,13 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+          {formError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span className="font-medium">{formError}</span>
+            </div>
+          )}
+
           {/* Row 1: Name and Brand */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
@@ -139,7 +170,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               <label className="block font-semibold text-slate-700 mb-1">Category</label>
               <select
                 value={category}
-                onChange={(e) => setCategory(e.target.value as any)}
+                onChange={(e) => setCategory(e.target.value as 'Skincare' | 'Fragrance' | 'Makeup' | 'Haircare')}
                 className="w-full py-2.5 px-3 rounded-xl border border-slate-200 focus:outline-none focus:border-[#D4AF37] bg-white cursor-pointer"
               >
                 <option value="Skincare">Skincare</option>
@@ -154,14 +185,21 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
           <div>
             <label className="block font-semibold text-slate-700 mb-1">Product Image</label>
             <div className="flex items-center gap-3">
-              <div className="w-14 h-16 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
-                <img src={imageUrl} alt="preview" className="w-full h-full object-cover" />
+              <div className="w-14 h-16 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0 flex items-center justify-center">
+                {previewImageUrl ? (
+                  <img src={previewImageUrl} alt="preview" className="w-full h-full object-cover" />
+                ) : (
+                  <Package className="w-5 h-5 text-slate-400" />
+                )}
               </div>
               <div className="flex-1 space-y-1">
                 <input
                   type="text"
                   value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
+                  onChange={(e) => {
+                    setImageUrl(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
                   placeholder="/src/assets/images/... or https://"
                   className="w-full py-2 px-3 rounded-xl border border-slate-200 focus:outline-none focus:border-[#D4AF37] text-[11px]"
                 />
@@ -192,15 +230,15 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
             </div>
           </div>
 
-          {/* Section: Sample Sizes & Prices matching screenshot */}
+          {/* Section: Sample Sizes & Prices */}
           <div className="pt-2 border-t border-slate-100">
             <div className="flex items-center justify-between mb-2">
-              <span className="font-semibold text-slate-800">Sample Sizes & Prices</span>
-              <span className="font-semibold text-slate-500 text-[11px]">Max Stock Available</span>
+              <span className="font-semibold text-slate-800">Sample Price (2ml Catalog Reference)</span>
+              <span className="font-semibold text-slate-400 text-[10px]">Stock tracking: Phase 1.8</span>
             </div>
 
             <div className="space-y-2">
-              {/* 2ml */}
+              {/* 2ml (Supported) */}
               <div className="flex items-center justify-between gap-3">
                 <label className="flex items-center gap-2 cursor-pointer w-20">
                   <input
@@ -215,111 +253,93 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   <span className="text-slate-400">EGP</span>
                   <input
                     type="number"
+                    disabled={!sample2ml}
                     value={sample2mlPrice}
                     onChange={(e) => setSample2mlPrice(e.target.value)}
-                    className="w-24 py-1.5 px-2.5 rounded-lg border border-slate-200"
+                    className="w-24 py-1.5 px-2.5 rounded-lg border border-slate-200 disabled:bg-slate-50 disabled:text-slate-400"
                   />
                 </div>
                 <input
-                  type="number"
-                  value={maxStock}
-                  onChange={(e) => setMaxStock(e.target.value)}
-                  className="w-24 py-1.5 px-2.5 rounded-lg border border-slate-200 text-right"
+                  type="text"
+                  disabled
+                  value="Unverified"
+                  aria-label="Stock tracking unavailable until Phase 1.8"
+                  className="w-24 py-1.5 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-400 text-right cursor-not-allowed"
                 />
               </div>
 
-              {/* 5ml */}
-              <div className="flex items-center justify-between gap-3">
-                <label className="flex items-center gap-2 cursor-pointer w-20">
-                  <input
-                    type="checkbox"
-                    checked={sample5ml}
-                    onChange={(e) => setSample5ml(e.target.checked)}
-                    className="rounded text-[#D4AF37]"
-                  />
-                  <span className="font-semibold">5ml</span>
+              {/* 5ml & 10ml disabled cleanly — single samplePriceEgp model only */}
+              <div className="flex items-center justify-between gap-3 opacity-60">
+                <label className="flex items-center gap-2 w-20 cursor-not-allowed">
+                  <input type="checkbox" disabled checked={false} className="rounded" />
+                  <span className="font-semibold text-slate-500">5ml</span>
                 </label>
-                <div className="flex items-center gap-1.5 flex-1">
-                  <span className="text-slate-400">EGP</span>
-                  <input
-                    type="number"
-                    value={sample5mlPrice}
-                    onChange={(e) => setSample5mlPrice(e.target.value)}
-                    className="w-24 py-1.5 px-2.5 rounded-lg border border-slate-200"
-                  />
-                </div>
-                <input
-                  type="number"
-                  defaultValue="80"
-                  className="w-24 py-1.5 px-2.5 rounded-lg border border-slate-200 text-right"
-                />
+                <span className="text-[10px] text-slate-500 flex-1">
+                  Multi-tier sample pricing unavailable (single sample price field)
+                </span>
               </div>
 
-              {/* 10ml */}
-              <div className="flex items-center justify-between gap-3">
-                <label className="flex items-center gap-2 cursor-pointer w-20">
-                  <input
-                    type="checkbox"
-                    checked={sample10ml}
-                    onChange={(e) => setSample10ml(e.target.checked)}
-                    className="rounded text-[#D4AF37]"
-                  />
-                  <span className="font-semibold">10ml</span>
+              <div className="flex items-center justify-between gap-3 opacity-60">
+                <label className="flex items-center gap-2 w-20 cursor-not-allowed">
+                  <input type="checkbox" disabled checked={false} className="rounded" />
+                  <span className="font-semibold text-slate-500">10ml</span>
                 </label>
-                <div className="flex items-center gap-1.5 flex-1">
-                  <span className="text-slate-400">EGP</span>
-                  <input
-                    type="number"
-                    value={sample10mlPrice}
-                    onChange={(e) => setSample10mlPrice(e.target.value)}
-                    className="w-24 py-1.5 px-2.5 rounded-lg border border-slate-200"
-                  />
-                </div>
-                <input
-                  type="number"
-                  defaultValue="40"
-                  className="w-24 py-1.5 px-2.5 rounded-lg border border-slate-200 text-right"
-                />
+                <span className="text-[10px] text-slate-500 flex-1">
+                  Multi-tier sample pricing unavailable (Phase 1.8)
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Section: Affiliate Links matching screenshot */}
+          {/* Section: Verified Merchant Links */}
           <div className="pt-2 border-t border-slate-100 space-y-2">
-            <span className="font-semibold text-slate-800 block">Affiliate Links</span>
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-800 block">Merchant Product Link</span>
+              <span className="text-[10px] text-slate-400">Multi-merchant offers coming in Phase 1.8</span>
+            </div>
 
             <div>
-              <label className="text-[10px] text-slate-400 block mb-0.5">Amazon-URL:</label>
+              <label className="text-[10px] text-slate-500 block mb-0.5">
+                Amazon Product URL (Optional — direct product page only, no /s?k= search URLs):
+              </label>
               <input
-                type="text"
+                type="url"
                 value={amazonUrl}
-                onChange={(e) => setAmazonUrl(e.target.value)}
+                onChange={(e) => {
+                  setAmazonUrl(e.target.value);
+                  if (formError) setFormError(null);
+                }}
+                placeholder="https://www.amazon.eg/dp/..."
                 className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 text-[11px]"
               />
             </div>
 
-            <div>
-              <label className="text-[10px] text-slate-400 block mb-0.5">Noon-URL:</label>
-              <input
-                type="text"
-                value={noonUrl}
-                onChange={(e) => setNoonUrl(e.target.value)}
-                className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 text-[11px]"
-              />
-            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 opacity-60">
+              <div>
+                <label className="text-[10px] text-slate-400 block mb-0.5">Noon URL (Unsupported until Phase 1.8):</label>
+                <input
+                  type="text"
+                  disabled
+                  value=""
+                  placeholder="Unsupported in current catalog schema"
+                  className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[10px] text-slate-400 cursor-not-allowed"
+                />
+              </div>
 
-            <div>
-              <label className="text-[10px] text-slate-400 block mb-0.5">Dr-Daoud URL:</label>
-              <input
-                type="text"
-                value={drDaoudUrl}
-                onChange={(e) => setDrDaoudUrl(e.target.value)}
-                className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 text-[11px]"
-              />
+              <div>
+                <label className="text-[10px] text-slate-400 block mb-0.5">Dr. Daoud URL (Unsupported until Phase 1.8):</label>
+                <input
+                  type="text"
+                  disabled
+                  value=""
+                  placeholder="Unsupported in current catalog schema"
+                  className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[10px] text-slate-400 cursor-not-allowed"
+                />
+              </div>
             </div>
           </div>
 
-          {/* Buttons matching screenshot */}
+          {/* Buttons */}
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
             <button
               type="button"

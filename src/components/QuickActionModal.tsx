@@ -94,7 +94,7 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
                 </h4>
                 <p className={`text-xs font-mono tabular-nums font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                   {typeof product.priceEgp === 'number' && product.priceEgp > 0
-                    ? `${product.size ? `${product.size} · ` : ''}${product.priceEgp} EGP`
+                    ? `${product.size ? `${product.size} · ` : ''}${product.priceEgp} EGP${product.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
                     : product.size || (language === 'ar' ? 'السعر غير متوفر' : 'Price unavailable')}
                 </p>
               </div>

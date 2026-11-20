@@ -1098,7 +1098,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                         <div className="flex items-center gap-2 mt-1">
                           <span className={`text-[11px] font-bold font-mono ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                             {typeof prod.priceEgp === 'number' && prod.priceEgp > 0
-                              ? `${prod.priceEgp.toLocaleString()} EGP${prod.size ? ` (${prod.size})` : ''}`
+                              ? `${prod.priceEgp.toLocaleString()} EGP${prod.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}${prod.size ? ` · ${prod.size}` : ''}`
                               : language === 'ar'
                               ? 'السعر غير متوفر'
                               : 'Price unavailable'}

@@ -25,7 +25,14 @@ import {
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus, RankTier } from '../types';
 import { CustomShelf, zawqStore } from '../services/store';
-import { LibraryMetadataMap } from '../services/libraryMetadataService';
+import { LibraryMetadataMap, getProductMeta } from '../services/libraryMetadataService';
+import { LegacyMigrationReport } from '../services/legacyMigrationService';
+import {
+  areEquivalentProductIds,
+  deduplicateCatalogProducts,
+  findRankByIdOrAlias,
+  isProductIdInListOrAlias,
+} from '../services/productIdentity';
 import { ProductCard } from './ProductCard';
 
 interface LibraryViewProps {
@@ -44,6 +51,9 @@ interface LibraryViewProps {
   comparingProductIds?: string[];
   onOpenCompare?: () => void;
   onUpdateRank?: (productId: string, status: ProductStatus) => void;
+  legacyMigrationReport?: LegacyMigrationReport | null;
+  onImportLegacyData?: () => void;
+  onDismissLegacyReview?: () => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -67,6 +77,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   comparingProductIds = [],
   onOpenCompare,
   onUpdateRank,
+  legacyMigrationReport,
+  onImportLegacyData,
+  onDismissLegacyReview,
   language,
   theme,
 }) => {
@@ -102,14 +115,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }, 3200);
   };
 
+  const uniqueCatalogProducts = deduplicateCatalogProducts(products);
+
   // 1. "Tried" Products (Ranked as Favorite, Recommend, Maybe, or Skip)
-  const triedProducts = products.filter((p) => {
-    const status = userRanks[p.id];
+  const triedProducts = uniqueCatalogProducts.filter((p) => {
+    const status = findRankByIdOrAlias(userRanks, p.id);
     return status === 'favorite' || status === 'recommend' || status === 'maybe' || status === 'skip';
   });
 
   // 2. "Want to Try" Products (Wishlist)
-  const wantToTryProducts = products.filter((p) => userRanks[p.id] === 'wishlist');
+  const wantToTryProducts = uniqueCatalogProducts.filter((p) => findRankByIdOrAlias(userRanks, p.id) === 'wishlist');
 
   // Derive unique categories present in the active pool
   const currentPool = mainTab === 'tried' ? triedProducts : wantToTryProducts;
@@ -117,9 +132,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   // Filtered Tried Products
   const filteredTriedProducts = triedProducts.filter((p) => {
-    if (tierFilter !== 'all' && userRanks[p.id] !== tierFilter) return false;
+    if (tierFilter !== 'all' && findRankByIdOrAlias(userRanks, p.id) !== tierFilter) return false;
     if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
-    if (ownedOnly && !libraryMeta[p.id]?.alreadyOwned) return false;
+    if (ownedOnly && !getProductMeta(p.id, libraryMeta)?.alreadyOwned) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     const matchName = p.name.toLowerCase().includes(q) || (p.nameAr && p.nameAr.includes(q));
@@ -130,7 +145,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   // Filtered Want to Try Products
   const filteredWantToTryProducts = wantToTryProducts.filter((p) => {
     if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
-    if (ownedOnly && !libraryMeta[p.id]?.alreadyOwned) return false;
+    if (ownedOnly && !getProductMeta(p.id, libraryMeta)?.alreadyOwned) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     const matchName = p.name.toLowerCase().includes(q) || (p.nameAr && p.nameAr.includes(q));
@@ -140,7 +155,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   // 3. Products in Selected Custom Shelf
   const selectedShelfProducts = selectedShelf
-    ? products.filter((p) => selectedShelf.productIds.includes(p.id))
+    ? uniqueCatalogProducts.filter((p) => isProductIdInListOrAlias(selectedShelf.productIds, p.id))
     : [];
 
   const handleCreateNewShelf = (e: React.FormEvent) => {
@@ -214,7 +229,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       zawqStore.removeProductFromShelf(selectedShelf.id, productId);
       setSelectedShelf({
         ...selectedShelf,
-        productIds: selectedShelf.productIds.filter((id) => id !== productId),
+        productIds: selectedShelf.productIds.filter((id) => !areEquivalentProductIds(id, productId)),
       });
       onShelfUpdated();
       showToast(
@@ -364,6 +379,57 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Preserved Legacy Local Data Review Banner (explicit ownership confirmation only) */}
+      {legacyMigrationReport && legacyMigrationReport.requiresReviewCount > 0 && (
+        <div
+          className={`mt-4 p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            isDark
+              ? 'bg-[#10192d] border-[#D4AF37]/40 text-[#F5F5F0]'
+              : 'bg-amber-50/90 border-amber-300 text-[#0A1128]'
+          }`}
+        >
+          <div className="space-y-1 font-arabic">
+            <p className="text-xs sm:text-sm font-bold flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-[#D4AF37] shrink-0" />
+              <span>
+                {language === 'ar'
+                  ? `يوجد ${legacyMigrationReport.requiresReviewCount} سجل محفوظ مسبقاً على هذا المتصفح`
+                  : `Found ${legacyMigrationReport.requiresReviewCount} previously saved local record(s) on this browser`}
+              </span>
+            </p>
+            <p className={`text-[11px] leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+              {language === 'ar'
+                ? 'تم حفظ البيانات السابقة بأمان دون دمجها تلقائياً. يمكنكِ استيرادها إلى حسابكِ الحالي إذا كانت تخصكِ، أو تجاهلها دون حذف أي بيانات.'
+                : 'Legacy data is safely preserved separately and not auto-claimed. Import it only if these records belong to your account.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 font-arabic">
+            {onDismissLegacyReview && (
+              <button
+                type="button"
+                onClick={onDismissLegacyReview}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  isDark
+                    ? 'border-slate-700 text-slate-300 hover:text-white'
+                    : 'border-slate-300 bg-white text-slate-700'
+                }`}
+              >
+                {language === 'ar' ? 'تجاهل لحسابي' : 'Not Mine'}
+              </button>
+            )}
+            {onImportLegacyData && (
+              <button
+                type="button"
+                onClick={onImportLegacyData}
+                className="px-3.5 py-1.5 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-xs cursor-pointer hover:brightness-105"
+              >
+                {language === 'ar' ? 'استيراد إلى مكتبتي' : 'Import to My Account'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 3 Main Information Architecture Tabs (Separating Status from Organization) */}
       <div className="flex flex-wrap items-center justify-between gap-4 mt-6 mb-4">
@@ -590,16 +656,20 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
               {filteredTriedProducts.map((p) => {
-                const meta = libraryMeta[p.id];
-                const hasNote = Boolean(meta?.personalNote?.trim() || (meta?.experienceLogs && meta.experienceLogs.length > 0));
+                const meta = getProductMeta(p.id, libraryMeta);
+                const hasNote = Boolean(
+                  meta?.personalNote?.trim() ||
+                    (meta?.experienceLogs && meta.experienceLogs.length > 0) ||
+                    (meta?.conflictingNotes && meta.conflictingNotes.length > 0)
+                );
                 return (
                 <div key={p.id} className="relative group flex flex-col">
                   <ProductCard
                     product={p}
-                    status={userRanks[p.id] || 'unranked'}
+                    status={findRankByIdOrAlias(userRanks, p.id) || 'unranked'}
                     onOpenQuickAction={onOpenQuickAction}
                     onCardClick={onCardClick}
-                    isComparing={comparingProductIds.includes(p.id)}
+                    isComparing={isProductIdInListOrAlias(comparingProductIds, p.id)}
                     onToggleCompare={onToggleCompare}
                     language={language}
                     theme={theme}
@@ -680,16 +750,20 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
               {filteredWantToTryProducts.map((p) => {
-                const meta = libraryMeta[p.id];
-                const hasNote = Boolean(meta?.personalNote?.trim() || (meta?.experienceLogs && meta.experienceLogs.length > 0));
+                const meta = getProductMeta(p.id, libraryMeta);
+                const hasNote = Boolean(
+                  meta?.personalNote?.trim() ||
+                    (meta?.experienceLogs && meta.experienceLogs.length > 0) ||
+                    (meta?.conflictingNotes && meta.conflictingNotes.length > 0)
+                );
                 return (
                 <div key={p.id} className="relative group flex flex-col">
                   <ProductCard
                     product={p}
-                    status={userRanks[p.id] || 'unranked'}
+                    status={findRankByIdOrAlias(userRanks, p.id) || 'unranked'}
                     onOpenQuickAction={onOpenQuickAction}
                     onCardClick={onCardClick}
-                    isComparing={comparingProductIds.includes(p.id)}
+                    isComparing={isProductIdInListOrAlias(comparingProductIds, p.id)}
                     onToggleCompare={onToggleCompare}
                     language={language}
                     theme={theme}
@@ -1072,10 +1146,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     <div key={p.id} className="relative group flex flex-col">
                       <ProductCard
                         product={p}
-                        status={userRanks[p.id] || 'unranked'}
+                        status={findRankByIdOrAlias(userRanks, p.id) || 'unranked'}
                         onOpenQuickAction={onOpenQuickAction}
                         onCardClick={onCardClick}
-                        isComparing={comparingProductIds.includes(p.id)}
+                        isComparing={isProductIdInListOrAlias(comparingProductIds, p.id)}
                         onToggleCompare={onToggleCompare}
                         language={language}
                         theme={theme}

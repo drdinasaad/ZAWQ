@@ -6,6 +6,13 @@ import {
   hasMedicalRedFlags,
 } from './ingredientRules';
 import { TasteDNAProfile } from './tasteDnaService';
+import {
+  areEquivalentProductIds,
+  deduplicateCatalogProducts,
+  findProductByIdOrAlias,
+  isProductIdInListOrAlias,
+  resolveCanonicalProductId,
+} from './productIdentity';
 
 export type FallbackReason = 'quota_exhausted' | 'timeout' | 'unavailable' | null;
 export type AdvisorSource = 'gemini' | 'openrouter' | 'groq' | 'advisor_engine';
@@ -400,7 +407,7 @@ export function resolveProductMentions(text: string, catalog: Product[]): Produc
   // 2. Bilingual exact & fuzzy phonetic alias matching (handles typos like "سيكالافات")
   const words = norm.split(/\s+/).filter((w) => w.length >= 4);
   for (const alias of PRODUCT_ALIAS_ENTRIES) {
-    const product = catalog.find((p) => p.id === alias.productId);
+    const product = findProductByIdOrAlias(catalog, alias.productId);
     if (!product) continue;
 
     const brandMatches = detectedBrands.includes(alias.brand);
@@ -520,16 +527,21 @@ export function resolveProductMentions(text: string, catalog: Product[]): Produc
     }
   }
 
-  const exactProducts = Array.from(exactScores.entries())
-    .sort((a, b) => b[1] - a[1])
-    .map(([id]) => catalog.find((p) => p.id === id))
-    .filter((p): p is Product => Boolean(p));
+  const exactProducts = deduplicateCatalogProducts(
+    Array.from(exactScores.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([id]) => findProductByIdOrAlias(catalog, id))
+      .filter((p): p is Product => Boolean(p))
+  );
 
-  const candidateProducts = Array.from(candidateScores.entries())
-    .filter(([id]) => !exactScores.has(id))
-    .sort((a, b) => b[1].score - a[1].score)
-    .map(([id]) => catalog.find((p) => p.id === id))
-    .filter((p): p is Product => Boolean(p));
+  const exactCanonicalIds = new Set(exactProducts.map((p) => resolveCanonicalProductId(p.id)));
+  const candidateProducts = deduplicateCatalogProducts(
+    Array.from(candidateScores.entries())
+      .filter(([id]) => !exactScores.has(id) && !exactCanonicalIds.has(resolveCanonicalProductId(id)))
+      .sort((a, b) => b[1].score - a[1].score)
+      .map(([id]) => findProductByIdOrAlias(catalog, id))
+      .filter((p): p is Product => Boolean(p))
+  );
 
   // Detect Cicalfate specifically if phonetically close to "cicalfate" or "سيكالافات"
   let outsideProductHint: string | undefined;
@@ -987,9 +999,9 @@ function selectCatalogMatches(params: {
   whyAr: (p: Product) => string;
 }): AdvisorRecommendation[] {
   const avoid = (params.avoidIngredients || []).map((a) => a.toLowerCase());
-  const owned = new Set(params.ownedProductIds || []);
+  const dedupedCatalog = deduplicateCatalogProducts(params.catalog);
 
-  const scored = params.catalog
+  const scored = dedupedCatalog
     .filter((p) => !params.category || p.category === params.category)
     .filter((p) => {
       if (avoid.length === 0) return true;
@@ -1014,7 +1026,7 @@ function selectCatalogMatches(params: {
         else score -= 3;
       }
       if (typeof p.rating === 'number') score += p.rating * 0.5;
-      if (owned.has(p.id)) score -= 5;
+      if (isProductIdInListOrAlias(params.ownedProductIds, p.id)) score -= 5;
       return { product: p, score };
     })
     .filter((x) => x.score > 2)
@@ -1039,7 +1051,7 @@ function evaluateProductForProfile(params: {
 }): { reply: string; conflictNotices: ActiveConflictNotice[] } {
   const { product, lang, skinType, avoidIngredients, ownedProductIds, budgetMaxEgp, catalog, specificIntent } = params;
 
-  const ownedProducts = catalog.filter((p) => ownedProductIds.includes(p.id));
+  const ownedProducts = catalog.filter((p) => isProductIdInListOrAlias(ownedProductIds, p.id));
   const conflictNotices = analyzeActiveConflicts({
     items: [
       { name: `${product.brand} ${product.name}`, ingredients: product.ingredients },
@@ -1063,7 +1075,7 @@ function evaluateProductForProfile(params: {
   const hasIngredients = Array.isArray(product.ingredients) && product.ingredients.length > 0;
   const priceText =
     typeof product.priceEgp === 'number' && product.priceEgp > 0
-      ? `${product.priceEgp.toLocaleString()} EGP`
+      ? `${product.priceEgp.toLocaleString()} EGP${product.priceVerified ? '' : lang === 'ar' ? ' (تقديري)' : ' (est.)'}`
       : lang === 'ar'
       ? 'غير متوفر حالياً في الكتالوج'
       : 'Currently unavailable in catalog';
@@ -1131,7 +1143,7 @@ function evaluateProductForProfile(params: {
   }
 
   if (specificIntent === 'usage') {
-    if (product.id === 'lrp-cicaplast-baume') {
+    if (areEquivalentProductIds(product.id, 'lrp-cicaplast-baume')) {
       return {
         reply:
           lang === 'ar'
@@ -1179,10 +1191,10 @@ function evaluateProductForProfile(params: {
     return {
       reply:
         lang === 'ar'
-          ? `سعر **${product.brand} — ${product.nameAr || product.name}** المسجل في كتالوج زوق: **${priceText}**${
+          ? `السعر التقديري لـ **${product.brand} — ${product.nameAr || product.name}** في كتالوج زوق: **${priceText}**${
               product.size ? ` (الحجم: ${product.size})` : ''
             }.`
-          : `Verified catalog price for **${product.brand} — ${product.name}**: **${priceText}**${
+          : `Estimated catalog price for **${product.brand} — ${product.name}**: **${priceText}**${
               product.size ? ` (${product.size})` : ''
             }.`,
       conflictNotices,
@@ -1191,9 +1203,9 @@ function evaluateProductForProfile(params: {
 
   if (lang === 'ar') {
     const parts: string[] = [];
-    parts.push(`راجعت **${product.brand} — ${product.nameAr || product.name}** بناءً على بيانات الكتالوج الموثقة:`);
+    parts.push(`راجعت **${product.brand} — ${product.nameAr || product.name}** بناءً على بيانات الكتالوج المتاحة:`);
     if (skinType !== 'All') {
-      if (skinType === 'Oily' && hasRichOcclusives && product.id === 'lrp-cicaplast-baume') {
+      if (skinType === 'Oily' && hasRichOcclusives && areEquivalentProductIds(product.id, 'lrp-cicaplast-baume')) {
         parts.push(
           `• **ملاءمة نوع البشرة:** بشرتكِ **${skinTypeLabelAr(skinType)}**؛ هذا البلسم غني بزبدة الشيا وقوامه ثقيل نسبياً، لذا يناسب البشرة الدهنية كاستخدام موضعي أو ليلي خفيف لتهدئة التهيج فقط وليس كمرطب يومي ثقيل على كامل الوجه.`
         );
@@ -1219,14 +1231,14 @@ function evaluateProductForProfile(params: {
     if (typeof budgetMaxEgp === 'number' && typeof product.priceEgp === 'number') {
       parts.push(
         product.priceEgp <= budgetMaxEgp
-          ? `• **السعر المسجل:** ${priceText} (ضمن ميزانيتكِ).`
-          : `• **السعر المسجل:** ${priceText} (يتجاوز سقف ميزانيتكِ ${budgetMaxEgp} ج.م).`
+          ? `• **السعر التقديري بالكتالوج:** ${priceText} (ضمن ميزانيتكِ مبدئياً).`
+          : `• **السعر التقديري بالكتالوج:** ${priceText} (يتجاوز مبدئياً سقف ميزانيتكِ ${budgetMaxEgp} ج.م).`
       );
     } else {
-      parts.push(`• **السعر المسجل:** ${priceText}.`);
+      parts.push(`• **السعر التقديري بالكتالوج:** ${priceText}.`);
     }
 
-    if (ownedProductIds.includes(product.id)) {
+    if (isProductIdInListOrAlias(ownedProductIds, product.id)) {
       parts.push(`• **ملاحظة مكتبتكِ:** هذا المنتج مسجل بالفعل ضمن مقتنياتكِ الحالية.`);
     }
 
@@ -1234,9 +1246,9 @@ function evaluateProductForProfile(params: {
   }
 
   const parts: string[] = [];
-  parts.push(`I checked **${product.brand} — ${product.name}** against verified catalog specs:`);
+  parts.push(`I checked **${product.brand} — ${product.name}** against catalog specs:`);
   if (skinType !== 'All') {
-    if (skinType === 'Oily' && hasRichOcclusives && product.id === 'lrp-cicaplast-baume') {
+    if (skinType === 'Oily' && hasRichOcclusives && areEquivalentProductIds(product.id, 'lrp-cicaplast-baume')) {
       parts.push(
         `• **Skin type note:** Since you have **${skinType}** skin and this balm contains rich Shea Butter, it works best as a light spot treatment or targeted night barrier layer rather than a heavy daily all-over cream.`
       );
@@ -1257,8 +1269,8 @@ function evaluateProductForProfile(params: {
   } else {
     parts.push(`• **Ingredients:** Full ingredient list is currently unavailable in the catalog; double-check the label if sensitive.`);
   }
-  parts.push(`• **Verified catalog price:** ${priceText}.`);
-  if (ownedProductIds.includes(product.id)) {
+  parts.push(`• **Estimated catalog price:** ${priceText}.`);
+  if (isProductIdInListOrAlias(ownedProductIds, product.id)) {
     parts.push(`• **Library note:** You already have this marked as owned.`);
   }
 
@@ -1295,7 +1307,7 @@ function buildFacialShineRecommendationReply(params: {
     : ['niacinamide', 'zinc', 'effaclar', 'gel', 'sebum', 'salicylic'];
 
   const filteredCatalog = state.afterWashing
-    ? catalog.filter((p) => p.id !== 'lrp-effaclar')
+    ? catalog.filter((p) => !areEquivalentProductIds(p.id, 'lrp-effaclar'))
     : catalog;
 
   const recs = selectCatalogMatches({
@@ -1458,7 +1470,14 @@ export function generateAdvisorReply(params: {
         reply:
           lang === 'ar'
             ? `عشان أؤكد لكِ الاختيار بدقة بدون تخمين، أي منتج تحديداً تقصديه من منتجات **${cand.brand}** التالية:\n• ${candidates
-                .map((c) => `**${c.nameAr || c.name}**${typeof c.priceEgp === 'number' ? ` (${c.priceEgp} EGP)` : ''}`)
+                .map(
+                  (c) =>
+                    `**${c.nameAr || c.name}**${
+                      typeof c.priceEgp === 'number'
+                        ? ` (${c.priceEgp.toLocaleString()} EGP${c.priceVerified ? '' : ' (تقديري)'})`
+                        : ''
+                    }`
+                )
                 .join('\n• ')}\n\nاكتبي اسم المنتج الأقرب وقوليلي حابة تعرفي إيه عنه (هل يناسب بشرتكِ أم طريقة استخدامه)؟`
             : `To make sure we're looking at the exact bottle, which **${cand.brand}** product did you mean: ${listLabel}? Share which one and what you'd like to check about it.`,
         detectedLanguage: lang,
@@ -1569,15 +1588,25 @@ export function generateAdvisorReply(params: {
 
     if (pairToCompare) {
       const [p1, p2] = pairToCompare;
-      const p1Price = typeof p1.priceEgp === 'number' ? `${p1.priceEgp} EGP` : lang === 'ar' ? 'السعر غير متوفر' : 'Price unavailable';
-      const p2Price = typeof p2.priceEgp === 'number' ? `${p2.priceEgp} EGP` : lang === 'ar' ? 'السعر غير متوفر' : 'Price unavailable';
+      const p1Price =
+        typeof p1.priceEgp === 'number'
+          ? `${p1.priceEgp.toLocaleString()} EGP${p1.priceVerified ? '' : lang === 'ar' ? ' (تقديري)' : ' (est.)'}`
+          : lang === 'ar'
+          ? 'السعر غير متوفر'
+          : 'Price unavailable';
+      const p2Price =
+        typeof p2.priceEgp === 'number'
+          ? `${p2.priceEgp.toLocaleString()} EGP${p2.priceVerified ? '' : lang === 'ar' ? ' (تقديري)' : ' (est.)'}`
+          : lang === 'ar'
+          ? 'السعر غير متوفر'
+          : 'Price unavailable';
       const p1Ings = p1.ingredients && p1.ingredients.length > 0 ? p1.ingredients.slice(0, 3).join('، ') : lang === 'ar' ? 'المكونات غير مسجلة بالتفصيل' : 'Ingredients unlisted';
       const p2Ings = p2.ingredients && p2.ingredients.length > 0 ? p2.ingredients.slice(0, 3).join('، ') : lang === 'ar' ? 'المكونات غير مسجلة بالتفصيل' : 'Ingredients unlisted';
       return {
         reply:
           lang === 'ar'
-            ? `مقارنة من بيانات الكتالوج الموثقة بين المنتجين:\n• **${p1.brand} — ${p1.nameAr || p1.name}**: الفئة (${p1.category}) · لأنواع البشرة (${p1.skinTypes.join('، ')}) · ${p1Ings} · السعر: ${p1Price}.\n• **${p2.brand} — ${p2.nameAr || p2.name}**: الفئة (${p2.category}) · لأنواع البشرة (${p2.skinTypes.join('، ')}) · ${p2Ings} · السعر: ${p2Price}.\n\n**الخلاصة:** التبديل بينهما يعتمد على هدفكِ؛ كل واحد يخدم وظيفة ومكونات مختلفة (الترطيب/الترميم مقابل تنظيم الدهون/المسام) حسب حاجة بشرتكِ الحالية.`
-            : `Verified catalog comparison between the two products:\n• **${p1.brand} — ${p1.name}**: ${p1.category} · Skin types: ${p1.skinTypes.join('/')} · ${p1Ings} · Price: ${p1Price}.\n• **${p2.brand} — ${p2.name}**: ${p2.category} · Skin types: ${p2.skinTypes.join('/')} · ${p2Ings} · Price: ${p2Price}.\n\nSwapping them depends on whether you want to prioritize hydration/soothing vs oil/pore targeting—they serve different roles rather than being identical substitutes.`,
+            ? `مقارنة من بيانات الكتالوج بين المنتجين:\n• **${p1.brand} — ${p1.nameAr || p1.name}**: الفئة (${p1.category}) · لأنواع البشرة (${p1.skinTypes.join('، ')}) · ${p1Ings} · السعر التقديري: ${p1Price}.\n• **${p2.brand} — ${p2.nameAr || p2.name}**: الفئة (${p2.category}) · لأنواع البشرة (${p2.skinTypes.join('، ')}) · ${p2Ings} · السعر التقديري: ${p2Price}.\n\n**الخلاصة:** التبديل بينهما يعتمد على هدفكِ؛ كل واحد يخدم وظيفة ومكونات مختلفة (الترطيب/الترميم مقابل تنظيم الدهون/المسام) حسب حاجة بشرتكِ الحالية.`
+            : `Catalog comparison between the two products:\n• **${p1.brand} — ${p1.name}**: ${p1.category} · Skin types: ${p1.skinTypes.join('/')} · ${p1Ings} · Estimated price: ${p1Price}.\n• **${p2.brand} — ${p2.name}**: ${p2.category} · Skin types: ${p2.skinTypes.join('/')} · ${p2Ings} · Estimated price: ${p2Price}.\n\nSwapping them depends on whether you want to prioritize hydration/soothing vs oil/pore targeting—they serve different roles rather than being identical substitutes.`,
         detectedLanguage: lang,
         recommendedProducts: [
           { productId: p1.id, rationale: lang === 'ar' ? 'المنتج السابق في المقارنة.' : 'First product compared.' },
@@ -1596,9 +1625,11 @@ export function generateAdvisorReply(params: {
     const mentionsAcids = /(احماض|تقشير|ساليسيليك|جليكوليك|لاكتيك|aha|bha|salicylic|glycolic|acid|exfoli)/.test(norm);
     if ((mentionsRetinol || mentionsAcids) && /(ينفع|مع|تعارض|نفس|اخلط|layer|with|together|combine)/.test(norm)) {
       // Let section 3 handle active-layering questions if both actives are present or Effaclar + Retinol
-      if (target.id === 'lrp-effaclar' && mentionsRetinol) {
-        const alsoMentionsCicaplast = latestProdRes.exactProducts.some((p) => p.id === 'lrp-cicaplast-baume');
-        const cicaProduct = catalog.find((p) => p.id === 'lrp-cicaplast-baume');
+      if (areEquivalentProductIds(target.id, 'lrp-effaclar') && mentionsRetinol) {
+        const alsoMentionsCicaplast = latestProdRes.exactProducts.some((p) =>
+          areEquivalentProductIds(p.id, 'lrp-cicaplast-baume')
+        );
+        const cicaProduct = findProductByIdOrAlias(catalog, 'lrp-cicaplast-baume');
         return {
           reply:
             lang === 'ar'
@@ -1626,7 +1657,7 @@ export function generateAdvisorReply(params: {
           source: 'advisor_engine',
         };
       }
-      if (target.id === 'lrp-cicaplast-baume' && (mentionsRetinol || mentionsAcids)) {
+      if (areEquivalentProductIds(target.id, 'lrp-cicaplast-baume') && (mentionsRetinol || mentionsAcids)) {
         return {
           reply:
             lang === 'ar'
@@ -1685,8 +1716,8 @@ export function generateAdvisorReply(params: {
           verifiedDetailsEn.push(`key actives: ${target.ingredients.slice(0, 3).join(', ')}`);
         }
         if (typeof target.priceEgp === 'number' && target.priceEgp > 0) {
-          verifiedDetailsAr.push(`السعر المسجل ${target.priceEgp} EGP`);
-          verifiedDetailsEn.push(`listed at ${target.priceEgp} EGP`);
+          verifiedDetailsAr.push(`السعر التقديري ${target.priceEgp} EGP`);
+          verifiedDetailsEn.push(`est. ${target.priceEgp} EGP`);
         }
 
         const specParenAr = verifiedDetailsAr.length > 0 ? ` (${verifiedDetailsAr.join(' · ')})` : '';

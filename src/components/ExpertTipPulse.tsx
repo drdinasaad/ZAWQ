@@ -241,17 +241,14 @@ export const ExpertTipPulse: React.FC<ExpertTipPulseProps> = ({
         aria-label="Expert Tip (ⓘ)"
         aria-expanded={isOpen}
       >
-        {/* Pulsing indicator dot */}
-        <span className="relative flex h-2 w-2 shrink-0">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#D4AF37] opacity-75" />
-          <span className="relative inline-flex rounded-full h-2 w-2 bg-[#D4AF37]" />
-        </span>
+        {/* Calm gold indicator dot */}
+        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#D4AF37] shrink-0" />
 
         {/* Info Icon (ⓘ) */}
-        <Info className={`${size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-[#D4AF37] group-hover:rotate-12 transition-transform shrink-0 ${isOpen ? 'text-slate-950' : ''}`} />
+        <Info className={`${size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-[#D4AF37] transition-transform shrink-0 ${isOpen ? 'text-slate-950' : ''}`} />
 
         <span className={`font-bold tracking-tight font-arabic ${isOpen ? 'text-slate-950' : 'text-[#D4AF37]'}`}>
-          {language === 'ar' ? 'نصيحة الخبيرة ⓘ' : 'Tip ⓘ'}
+          {language === 'ar' ? 'نصيحة الخبيرة' : 'Tip'}
         </span>
       </button>
 

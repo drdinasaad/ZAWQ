@@ -1,5 +1,11 @@
 import { initializeApp, getApps, FirebaseApp } from 'firebase/app';
-import { getAuth, Auth } from 'firebase/auth';
+import {
+  getAuth,
+  Auth,
+  GoogleAuthProvider,
+  browserLocalPersistence,
+  setPersistence,
+} from 'firebase/auth';
 import {
   getFirestore,
   Firestore,
@@ -9,28 +15,48 @@ import {
   doc,
   setDoc,
   getDocFromServer,
+  serverTimestamp,
   QuerySnapshot,
   DocumentData,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { Product } from '../types';
-import { inferSkinTypes } from './firebaseUploader';
+import {
+  classifyCatalogProductPrice,
+  inferSkinTypes,
+  sanitizeImageUrl,
+  sanitizeMerchantUrl,
+} from './catalogSanitizer';
 
-// Initialize Firebase App
-const app: FirebaseApp = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 
-// CRITICAL: Must pass firebaseConfig.firestoreDatabaseId
-export const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth: Auth = getAuth(app);
+// Centralized Firebase App initialization (singleton)
+export const firebaseApp: FirebaseApp = getApps().length
+  ? getApps()[0]
+  : initializeApp(firebaseConfig);
 
-// Connection test helper per skill guidelines
+// CRITICAL: Always bind to the named Firestore database ID, never (default)
+export const db: Firestore = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+export const auth: Auth = getAuth(firebaseApp);
+
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+if (typeof window !== 'undefined') {
+  setPersistence(auth, browserLocalPersistence).catch((err) => {
+    console.warn('Auth persistence setup note:', err);
+  });
+}
+
+// Connection test helper per Firebase skill guidelines
 export async function testFirestoreConnection(): Promise<boolean> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firestore connection: Client is offline.');
+      console.warn('Firestore connection: Client is offline. Check Firebase configuration.');
     }
     return false;
   }
@@ -47,22 +73,41 @@ export const OperationType = {
 
 export type OperationType = typeof OperationType[keyof typeof OperationType];
 
-interface FirestoreErrorInfo {
+export interface FirestoreErrorInfo {
   error: string;
   operationType: OperationType;
   path: string | null;
   authInfo: {
     userId?: string | null;
     email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
   };
 }
 
-export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
+      userId: auth.currentUser?.uid ?? null,
+      email: auth.currentUser?.email ?? null,
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+      isAnonymous: auth.currentUser?.isAnonymous ?? null,
+      tenantId: auth.currentUser?.tenantId ?? null,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
     },
     operationType,
     path,
@@ -86,15 +131,16 @@ export function mapDocToProduct(id: string, data: DocumentData): Product {
     typeof rawSamplePrice === 'number' && Number.isFinite(rawSamplePrice) && rawSamplePrice > 0 ? rawSamplePrice : null;
 
   const rawRating = data.rating;
-  const rating = typeof rawRating === 'number' && Number.isFinite(rawRating) && rawRating > 0 ? rawRating : null;
+  const rating =
+    typeof rawRating === 'number' && Number.isFinite(rawRating) && rawRating > 0 && rawRating <= 5 ? rawRating : null;
 
   const rawReviews = data.reviewsCount ?? data.reviews_count;
   const reviewsCount =
-    typeof rawReviews === 'number' && Number.isFinite(rawReviews) && rawReviews >= 0 ? rawReviews : null;
+    typeof rawReviews === 'number' && Number.isFinite(rawReviews) && rawReviews > 0 ? rawReviews : null;
 
   const rawStores = data.storesCount ?? data.stores_count;
   const storesCount =
-    typeof rawStores === 'number' && Number.isFinite(rawStores) && rawStores >= 0 ? rawStores : null;
+    typeof rawStores === 'number' && Number.isFinite(rawStores) && rawStores > 0 ? rawStores : null;
 
   const rawInStock = data.inStock ?? data.in_stock;
   const inStock = typeof rawInStock === 'boolean' ? rawInStock : null;
@@ -111,8 +157,19 @@ export function mapDocToProduct(id: string, data: DocumentData): Product {
   }
 
   const category = data.category || 'Skincare';
-  const imageUrl =
-    data.imageUrl || data.image_url || 'https://placehold.co/400x400/0A1128/D4AF37?text=Zawq';
+  const imageUrl = sanitizeImageUrl(data.imageUrl || data.image_url);
+  const rawGallery = Array.isArray(data.galleryUrls || data.gallery_urls) ? data.galleryUrls || data.gallery_urls : [];
+  const sanitizedGallery = rawGallery
+    .map((u: unknown) => sanitizeImageUrl(u))
+    .filter((u: string): u is string => Boolean(u));
+
+  const rawSampleSize = data.sampleSize ?? data.sample_size;
+  const sampleSize = typeof rawSampleSize === 'string' && rawSampleSize.trim() ? rawSampleSize.trim() : null;
+  const priceClassification = classifyCatalogProductPrice({
+    priceVerified: data.priceVerified === true,
+    priceSource: typeof data.priceSource === 'string' ? data.priceSource : null,
+    lastVerifiedAt: typeof data.lastVerifiedAt === 'string' ? data.lastVerifiedAt : null,
+  });
 
   return {
     id: id || data.id,
@@ -121,16 +178,15 @@ export function mapDocToProduct(id: string, data: DocumentData): Product {
     brand,
     category,
     skinTypes: Array.isArray(data.skinTypes) ? data.skinTypes : inferSkinTypes(category, name),
-    size: data.size || '',
-    sampleSize: data.sampleSize || data.sample_size || null,
+    size: typeof data.size === 'string' ? data.size.trim() : '',
+    sampleSize,
     priceEgp: fullPrice,
     samplePriceEgp: samplePrice,
+    ...priceClassification,
     rating,
     reviewsCount,
     imageUrl,
-    galleryUrls: Array.isArray(data.galleryUrls || data.gallery_urls)
-      ? data.galleryUrls || data.gallery_urls
-      : [imageUrl],
+    galleryUrls: sanitizedGallery.length > 0 ? sanitizedGallery : imageUrl ? [imageUrl] : [],
     isVegan: Boolean(data.isVegan ?? data.is_vegan ?? false),
     isCrueltyFree: Boolean(data.isCrueltyFree ?? data.is_cruelty_free ?? false),
     inStock,
@@ -142,12 +198,11 @@ export function mapDocToProduct(id: string, data: DocumentData): Product {
         : undefined,
     benefits: Array.isArray(data.benefits) ? data.benefits : [],
     ingredients: Array.isArray(data.ingredients) ? data.ingredients : [],
-    amazonUrl: data.amazonUrl || data.affiliate_amazon || undefined,
+    amazonUrl: sanitizeMerchantUrl(data.amazonUrl ?? data.affiliate_amazon),
     sourceType: data.sourceType || undefined,
     barcode: typeof data.barcode === 'string' ? data.barcode : undefined,
     texture: typeof data.texture === 'string' ? data.texture : undefined,
     fragranceProfile: typeof data.fragranceProfile === 'string' ? data.fragranceProfile : undefined,
-    priceSource: typeof data.priceSource === 'string' ? data.priceSource : undefined,
     lastUpdatedAt:
       typeof (data.lastUpdatedAt ?? data.updatedAt) === 'string' ? data.lastUpdatedAt ?? data.updatedAt : undefined,
     availabilityStatus,
@@ -168,8 +223,6 @@ export async function fetchProductsFromFirestore(): Promise<Product[]> {
     querySnapshot.forEach((docSnap) => {
       products.push(mapDocToProduct(docSnap.id, docSnap.data()));
     });
-    // Debug log to confirm data arrival from Firestore as requested
-    console.log('Fetched products from Firestore:', products);
     return products;
   } catch (error) {
     console.error('Error in fetchProductsFromFirestore:', error);
@@ -192,8 +245,6 @@ export function subscribeToProductsFromFirestore(
       snapshot.forEach((docSnap) => {
         prods.push(mapDocToProduct(docSnap.id, docSnap.data()));
       });
-      // Debug log to confirm data arrival in real-time
-      console.log('Real-time products snapshot from Firestore:', prods);
       onUpdate(prods);
     },
     (error) => {
@@ -204,39 +255,68 @@ export function subscribeToProductsFromFirestore(
   return unsub;
 }
 
+export const VALID_LIBRARY_TIERS = new Set([
+  'favorite',
+  'recommend',
+  'maybe',
+  'skip',
+  'wishlist',
+  'unranked',
+]);
+
 /**
- * Save user rank item to Firestore 'user_library' collection
+ * Normalizes any product ID to satisfy Firestore Security Rules `isValidId()`:
+ * `^[a-zA-Z0-9_-]{1,128}$`. Existing catalog IDs already match this pattern verbatim.
+ */
+export function normalizeFirestoreProductId(rawProductId: string): string {
+  const cleaned = String(rawProductId || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 128);
+  return cleaned;
+}
+
+/**
+ * Save authenticated user's rank item to UID-scoped personal library.
+ * Never writes unauthenticated 'guest-user' documents or touches legacy shared records.
  */
 export async function saveUserLibraryItemToFirestore(
   productId: string,
   tier: string
 ): Promise<void> {
-  const collectionPath = 'user_library';
-  const cleanId = `lib_${productId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    return;
+  }
+  const cleanProductId = normalizeFirestoreProductId(productId);
+  if (!cleanProductId || !VALID_LIBRARY_TIERS.has(tier)) {
+    return;
+  }
+  const docPath = `users/${currentUser.uid}/library/${cleanProductId}`;
   try {
     await setDoc(
-      doc(db, collectionPath, cleanId),
+      doc(db, 'users', currentUser.uid, 'library', cleanProductId),
       {
-        id: cleanId,
-        productId,
-        status: 'tried',
-        tier,
-        updatedAt: new Date().toISOString(),
-        userId: auth.currentUser?.uid || 'guest-user',
+        productId: cleanProductId,
+        category: tier,
+        updatedAt: serverTimestamp(),
       },
       { merge: true }
     );
   } catch (error) {
-    console.warn(`Could not sync item ${productId} to Firestore user_library:`, error);
+    console.warn(`Could not sync item ${cleanProductId} to ${docPath}:`, error);
   }
 }
 
 /**
- * Save multiple user ranks to Firestore 'user_library'
+ * Save multiple authenticated user ranks to UID-scoped Firestore personal library
  */
 export async function saveBatchUserLibraryToFirestore(
   ranks: Record<string, string>
 ): Promise<void> {
+  if (!auth.currentUser) {
+    return;
+  }
   const promises = Object.entries(ranks).map(([productId, tier]) => {
     if (tier && tier !== 'unranked') {
       return saveUserLibraryItemToFirestore(productId, tier);
@@ -245,3 +325,5 @@ export async function saveBatchUserLibraryToFirestore(
   });
   await Promise.allSettled(promises);
 }
+
+

@@ -32,6 +32,23 @@ import {
   ShelfScanContext,
 } from '../services/beautyAdvisorEngine';
 import { BathroomShelfScanner, ShelfScanResult } from './BathroomShelfScanner';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  StorageScope,
+  USER_SCOPED_KEYS,
+  StorageLike,
+  getActiveStorageScope,
+  getDefaultStorage,
+  readScopedJson,
+  removeScopedKey,
+  resolveUserScope,
+  writeScopedJson,
+} from '../services/userStorage';
+import {
+  findProductByIdOrAlias,
+  isProductIdInListOrAlias,
+  resolveCanonicalProductId,
+} from '../services/productIdentity';
 
 export type SkinConcernType = 'acne' | 'pigmentation' | 'hairloss' | 'dryness';
 
@@ -48,7 +65,7 @@ interface AIAgentScreenProps {
   onMarkProductOwned?: (productId: string) => void;
 }
 
-interface AdvisorMessage {
+export interface AdvisorMessage {
   id: string;
   role: 'assistant' | 'user';
   text: string;
@@ -69,14 +86,14 @@ interface AdvisorMessage {
   };
 }
 
-interface SavedConsultationSession {
+export interface SavedConsultationSession {
   id: string;
   title: string;
   createdAt: string;
   messages: AdvisorMessage[];
 }
 
-interface LegacySkinPlan {
+export interface LegacySkinPlan {
   id: string;
   createdAt: string;
   concern: string;
@@ -86,8 +103,12 @@ interface LegacySkinPlan {
   recommendedProducts?: Product[];
 }
 
-const ADVISOR_SESSIONS_KEY = 'zawq_advisor_sessions_v1';
-const LEGACY_ASSISTANT_HISTORY_KEY = 'zawq_skin_assistant_history_v1';
+export interface ScopedState<T> {
+  scope: StorageScope;
+  data: T;
+}
+
+const ADVISOR_SESSIONS_KEY = USER_SCOPED_KEYS.ADVISOR_SESSIONS;
 
 const WELCOME_MESSAGE_AR = `أهلاً بيكي! 🌸
 أنا خبيرة زوق، مساعدتك في فهم احتياجات بشرتك وشعرك واختيار المكونات والمنتجات المناسبة.
@@ -99,13 +120,76 @@ I am your Zawq Beauty Advisor—here to help you understand your skin and hair n
 
 Tell me what's on your mind in your own words, even if you don't know the exact name of the issue. We'll figure it out together step by step.`;
 
-function createWelcomeMessage(language: 'en' | 'ar'): AdvisorMessage {
+export function createWelcomeMessage(language: 'en' | 'ar'): AdvisorMessage {
   return {
     id: 'msg-welcome',
     role: 'assistant',
     text: language === 'ar' ? WELCOME_MESSAGE_AR : WELCOME_MESSAGE_EN,
     timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
   };
+}
+
+export function loadLegacyPlansForScope(_scope: StorageScope): LegacySkinPlan[] {
+  // Unscoped legacy Skin Assistant records are never auto-loaded in Guest or UID scopes.
+  // Authenticated owners recover them strictly via review-gated migration into scoped sessions.
+  return [];
+}
+
+export function resolveScopedValue<T>(
+  state: ScopedState<T>,
+  activeScope: StorageScope,
+  fallback: () => T
+): T {
+  return state.scope === activeScope ? state.data : fallback();
+}
+
+export function buildSavedSessionFromMessages(
+  msgsToSave: AdvisorMessage[],
+  nowIso: string = new Date().toISOString()
+): SavedConsultationSession | null {
+  const userMsgs = msgsToSave.filter((m) => m.role === 'user');
+  if (userMsgs.length === 0) return null;
+
+  const firstUserText = userMsgs[0].text;
+  const sessionId = `session-${userMsgs[0].id}`;
+  return {
+    id: sessionId,
+    title: firstUserText.slice(0, 64),
+    createdAt: nowIso,
+    messages: msgsToSave,
+  };
+}
+
+export function saveConversationForScope(params: {
+  msgsToSave: AdvisorMessage[];
+  targetScope: StorageScope;
+  currentActiveScope: StorageScope;
+  existingSessions?: SavedConsultationSession[];
+  storage?: StorageLike | null;
+}): { saved: boolean; nextSessions?: SavedConsultationSession[] } {
+  if (params.currentActiveScope !== params.targetScope) {
+    return { saved: false };
+  }
+  const updatedSession = buildSavedSessionFromMessages(params.msgsToSave);
+  if (!updatedSession) {
+    return { saved: false };
+  }
+  const storage = params.storage !== undefined ? params.storage : getDefaultStorage();
+  const baseSessions =
+    params.existingSessions ??
+    (() => {
+      const parsed = readScopedJson<SavedConsultationSession[] | null>(
+        params.targetScope,
+        ADVISOR_SESSIONS_KEY,
+        null,
+        storage
+      );
+      return Array.isArray(parsed) ? parsed : [];
+    })();
+  const filtered = baseSessions.filter((s) => s.id !== updatedSession.id);
+  const nextSessions = [updatedSession, ...filtered].slice(0, 15);
+  writeScopedJson(params.targetScope, ADVISOR_SESSIONS_KEY, nextSessions, storage);
+  return { saved: true, nextSessions };
 }
 
 const CONVERSATION_STARTERS = [
@@ -150,49 +234,143 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
   ownedProductIds = [],
   onMarkProductOwned,
 }) => {
+  const { firebaseUser } = useAuth();
+  const activeScope: StorageScope = resolveUserScope(firebaseUser?.uid);
+  const activeScopeRef = useRef<StorageScope>(activeScope);
+  activeScopeRef.current = activeScope;
+
   const isDark = theme === 'dark';
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const [messages, setMessages] = useState<AdvisorMessage[]>(() => [createWelcomeMessage(language)]);
-  const [inputText, setInputText] = useState('');
+  const loadSessionsForScope = (scope: StorageScope): SavedConsultationSession[] => {
+    const parsed = readScopedJson<SavedConsultationSession[] | null>(
+      scope,
+      ADVISOR_SESSIONS_KEY,
+      null
+    );
+    return Array.isArray(parsed) ? parsed : [];
+  };
+
+  const [messagesState, setMessagesState] = useState<ScopedState<AdvisorMessage[]>>(() => ({
+    scope: activeScope,
+    data: [createWelcomeMessage(language)],
+  }));
+  const messages = resolveScopedValue(messagesState, activeScope, () => [
+    createWelcomeMessage(language),
+  ]);
+
+  const setScopedMessages = (
+    next: AdvisorMessage[] | ((prev: AdvisorMessage[]) => AdvisorMessage[]),
+    targetScope: StorageScope = activeScopeRef.current
+  ) => {
+    if (activeScopeRef.current !== targetScope) return;
+    setMessagesState((prev) => {
+      const base =
+        prev.scope === targetScope ? prev.data : [createWelcomeMessage(language)];
+      const resolved = typeof next === 'function' ? next(base) : next;
+      return { scope: targetScope, data: resolved };
+    });
+  };
+
+  const [inputTextState, setInputTextState] = useState<ScopedState<string>>(() => ({
+    scope: activeScope,
+    data: '',
+  }));
+  const inputText = resolveScopedValue(inputTextState, activeScope, () => '');
+  const setInputText = (val: string) => {
+    setInputTextState({ scope: activeScopeRef.current, data: val });
+  };
+
   const [isLoading, setIsLoading] = useState(false);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [fallbackReason, setFallbackReason] = useState<FallbackReason>(null);
 
   const [showScannerModal, setShowScannerModal] = useState(false);
-  const [lastShelfScan, setLastShelfScan] = useState<ShelfScanContext | null>(null);
-  const [savedProductIds, setSavedProductIds] = useState<string[]>([]);
+  const [lastShelfScanState, setLastShelfScanState] = useState<
+    ScopedState<ShelfScanContext | null>
+  >(() => ({
+    scope: activeScope,
+    data: null,
+  }));
+  const lastShelfScan = resolveScopedValue(lastShelfScanState, activeScope, () => null);
+  const setLastShelfScan = (scan: ShelfScanContext | null, targetScope = activeScopeRef.current) => {
+    if (activeScopeRef.current !== targetScope) return;
+    setLastShelfScanState({ scope: targetScope, data: scan });
+  };
 
-  const [showHistory, setShowHistory] = useState(false);
-  const [sessions, setSessions] = useState<SavedConsultationSession[]>(() => {
-    try {
-      const raw = localStorage.getItem(ADVISOR_SESSIONS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {}
-    return [];
-  });
-  const [legacyPlans, setLegacyPlans] = useState<LegacySkinPlan[]>(() => {
-    try {
-      const raw = localStorage.getItem(LEGACY_ASSISTANT_HISTORY_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {}
-    return [];
-  });
+  const [savedProductIdsState, setSavedProductIdsState] = useState<ScopedState<string[]>>(() => ({
+    scope: activeScope,
+    data: [],
+  }));
+  const savedProductIds = resolveScopedValue(savedProductIdsState, activeScope, () => []);
+  const setSavedProductIds = (
+    updater: string[] | ((prev: string[]) => string[]),
+    targetScope: StorageScope = activeScopeRef.current
+  ) => {
+    if (activeScopeRef.current !== targetScope) return;
+    setSavedProductIdsState((prev) => {
+      const base = prev.scope === targetScope ? prev.data : [];
+      return {
+        scope: targetScope,
+        data: typeof updater === 'function' ? updater(base) : updater,
+      };
+    });
+  };
+
+  const [showHistoryState, setShowHistoryState] = useState<ScopedState<boolean>>(() => ({
+    scope: activeScope,
+    data: false,
+  }));
+  const showHistory = resolveScopedValue(showHistoryState, activeScope, () => false);
+  const setShowHistory = (val: boolean | ((prev: boolean) => boolean)) => {
+    const scope = activeScopeRef.current;
+    setShowHistoryState((prev) => {
+      const base = prev.scope === scope ? prev.data : false;
+      return { scope, data: typeof val === 'function' ? val(base) : val };
+    });
+  };
+
+  const [sessionsState, setSessionsState] = useState<ScopedState<SavedConsultationSession[]>>(
+    () => ({
+      scope: activeScope,
+      data: loadSessionsForScope(activeScope),
+    })
+  );
+  const sessions = resolveScopedValue(sessionsState, activeScope, () =>
+    loadSessionsForScope(activeScope)
+  );
+
+  const [legacyPlansState, setLegacyPlansState] = useState<ScopedState<LegacySkinPlan[]>>(() => ({
+    scope: activeScope,
+    data: loadLegacyPlansForScope(activeScope),
+  }));
+  const legacyPlans = resolveScopedValue(legacyPlansState, activeScope, () =>
+    loadLegacyPlansForScope(activeScope)
+  );
+
+  // Synchronize effect-driven resets alongside synchronous scope guards whenever user logs out or switches accounts
+  useEffect(() => {
+    setSessionsState({ scope: activeScope, data: loadSessionsForScope(activeScope) });
+    setLegacyPlansState({ scope: activeScope, data: loadLegacyPlansForScope(activeScope) });
+    setMessagesState({ scope: activeScope, data: [createWelcomeMessage(language)] });
+    setLastShelfScanState({ scope: activeScope, data: null });
+    setSavedProductIdsState({ scope: activeScope, data: [] });
+    setShowHistoryState({ scope: activeScope, data: false });
+    setInputTextState({ scope: activeScope, data: '' });
+    setIsLoading(false);
+  }, [activeScope]);
 
   // Update welcome bubble only if conversation has not started yet and UI language toggles
   useEffect(() => {
-    setMessages((prev) => {
-      if (prev.length === 1 && prev[0].id === 'msg-welcome') {
-        return [createWelcomeMessage(language)];
+    const currentScope = activeScopeRef.current;
+    setMessagesState((prev) => {
+      const base =
+        prev.scope === currentScope ? prev.data : [createWelcomeMessage(language)];
+      if (base.length === 1 && base[0].id === 'msg-welcome') {
+        return { scope: currentScope, data: [createWelcomeMessage(language)] };
       }
-      return prev;
+      return prev.scope === currentScope ? prev : { scope: currentScope, data: base };
     });
   }, [language]);
 
@@ -237,43 +415,46 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
 
-  const persistSessions = (next: SavedConsultationSession[]) => {
-    setSessions(next);
-    try {
-      localStorage.setItem(ADVISOR_SESSIONS_KEY, JSON.stringify(next));
-    } catch {}
+  const persistSessions = (
+    next: SavedConsultationSession[],
+    targetScope: StorageScope = activeScopeRef.current
+  ) => {
+    if (activeScopeRef.current !== targetScope) return;
+    setSessionsState({ scope: targetScope, data: next });
+    writeScopedJson(targetScope, ADVISOR_SESSIONS_KEY, next);
   };
 
-  const saveCurrentConversation = (msgsToSave: AdvisorMessage[]) => {
-    const userMsgs = msgsToSave.filter((m) => m.role === 'user');
-    if (userMsgs.length === 0) return;
-
-    const firstUserText = userMsgs[0].text;
-    const sessionId = `session-${userMsgs[0].id}`;
-    const updatedSession: SavedConsultationSession = {
-      id: sessionId,
-      title: firstUserText.slice(0, 64),
-      createdAt: new Date().toISOString(),
-      messages: msgsToSave,
-    };
-
-    const filtered = sessions.filter((s) => s.id !== sessionId);
-    persistSessions([updatedSession, ...filtered].slice(0, 15));
+  const saveCurrentConversation = (
+    msgsToSave: AdvisorMessage[],
+    targetScope: StorageScope = activeScopeRef.current
+  ) => {
+    if (activeScopeRef.current !== targetScope) return;
+    const existing =
+      sessionsState.scope === targetScope ? sessionsState.data : loadSessionsForScope(targetScope);
+    const result = saveConversationForScope({
+      msgsToSave,
+      targetScope,
+      currentActiveScope: activeScopeRef.current,
+      existingSessions: existing,
+    });
+    if (result.saved && result.nextSessions) {
+      setSessionsState({ scope: targetScope, data: result.nextSessions });
+    }
   };
 
   const handleClearHistory = () => {
-    persistSessions([]);
-    setLegacyPlans([]);
-    try {
-      localStorage.removeItem(ADVISOR_SESSIONS_KEY);
-      localStorage.removeItem(LEGACY_ASSISTANT_HISTORY_KEY);
-    } catch {}
+    const targetScope = activeScopeRef.current;
+    persistSessions([], targetScope);
+    removeScopedKey(targetScope, ADVISOR_SESSIONS_KEY);
   };
 
   const handleStartNewChat = () => {
-    saveCurrentConversation(messages);
-    setMessages([createWelcomeMessage(language)]);
-    setLastShelfScan(null);
+    const targetScope = activeScopeRef.current;
+    if (messagesState.scope === targetScope) {
+      saveCurrentConversation(messagesState.data, targetScope);
+    }
+    setScopedMessages([createWelcomeMessage(language)], targetScope);
+    setLastShelfScan(null, targetScope);
     setShowHistory(false);
     setInputText('');
     setTimeout(() => inputRef.current?.focus(), 50);
@@ -282,6 +463,11 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
     if (!text || isLoading) return;
+    const callScope = activeScopeRef.current;
+    const baseMessages =
+      messagesState.scope === callScope
+        ? messagesState.data
+        : [createWelcomeMessage(language)];
 
     const userMsg: AdvisorMessage = {
       id: `user-${Date.now()}`,
@@ -290,8 +476,8 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    const nextMessages = [...messages, userMsg];
-    setMessages(nextMessages);
+    const nextMessages = [...baseMessages, userMsg];
+    setScopedMessages(nextMessages, callScope);
     setInputText('');
     setShowHistory(false);
     setIsLoading(true);
@@ -310,8 +496,8 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       const updated = [...nextMessages, redFlagMsg];
-      setMessages(updated);
-      saveCurrentConversation(updated);
+      setScopedMessages(updated, callScope);
+      saveCurrentConversation(updated, callScope);
       setIsLoading(false);
       return;
     }
@@ -349,6 +535,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
       });
 
       const data = await response.json().catch(() => null);
+      if (activeScopeRef.current !== callScope) return;
 
       if (response.ok && data && typeof data.reply === 'string') {
         const respSource: AdvisorSource =
@@ -386,8 +573,8 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
         const updated = [...nextMessages, assistantMsg];
-        setMessages(updated);
-        saveCurrentConversation(updated);
+        setScopedMessages(updated, callScope);
+        saveCurrentConversation(updated, callScope);
       } else {
         setAiConfigured(false);
         setFallbackReason('unavailable');
@@ -416,10 +603,11 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
         const updated = [...nextMessages, assistantMsg];
-        setMessages(updated);
-        saveCurrentConversation(updated);
+        setScopedMessages(updated, callScope);
+        saveCurrentConversation(updated, callScope);
       }
     } catch {
+      if (activeScopeRef.current !== callScope) return;
       setAiConfigured(false);
       setFallbackReason('unavailable');
       const payloadMessages = nextMessages
@@ -457,10 +645,12 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       const updated = [...nextMessages, assistantMsg];
-      setMessages(updated);
-      saveCurrentConversation(updated);
+      setScopedMessages(updated, callScope);
+      saveCurrentConversation(updated, callScope);
     } finally {
-      setIsLoading(false);
+      if (activeScopeRef.current === callScope) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -470,12 +660,13 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
   };
 
   const handleShelfScanIntoConversation = (result: ShelfScanResult, closeModal: boolean) => {
+    const targetScope = activeScopeRef.current;
     const scanContext: ShelfScanContext = {
       detectedItems: result.detectedItems || [],
       routineGaps: result.routineGaps || [],
       diagnosisSummary: result.diagnosisSummary || '',
     };
-    setLastShelfScan(scanContext);
+    setLastShelfScan(scanContext, targetScope);
 
     const conflicts = analyzeActiveConflicts({
       items: (result.detectedItems || []).map((it) => ({
@@ -525,9 +716,13 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    const updated = [...messages, scanMsg];
-    setMessages(updated);
-    saveCurrentConversation(updated);
+    const currentMsgs =
+      messagesState.scope === targetScope
+        ? messagesState.data
+        : [createWelcomeMessage(language)];
+    const updated = [...currentMsgs, scanMsg];
+    setScopedMessages(updated, targetScope);
+    saveCurrentConversation(updated, targetScope);
 
     if (closeModal) {
       setShowScannerModal(false);
@@ -767,7 +962,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                   <div
                     key={session.id}
                     onClick={() => {
-                      setMessages(session.messages);
+                      setScopedMessages(session.messages, activeScopeRef.current);
                       setShowHistory(false);
                     }}
                     className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
@@ -805,25 +1000,28 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                       ]
                         .filter(Boolean)
                         .join('');
-                      setMessages([
-                        createWelcomeMessage(language),
-                        {
-                          id: `user-${plan.id}`,
-                          role: 'user',
-                          text: plan.concern,
-                          timestamp: plan.createdAt.slice(0, 10),
-                        },
-                        {
-                          id: `assistant-${plan.id}`,
-                          role: 'assistant',
-                          text: stepsText,
-                          recommendations: (plan.recommendedProducts || []).map((p) => ({
-                            productId: p.id,
-                            rationale: language === 'ar' ? 'ترشيح محفوظ من خطتكِ السابقة.' : 'Saved recommendation from your previous routine plan.',
-                          })),
-                          timestamp: plan.createdAt.slice(0, 10),
-                        },
-                      ]);
+                      setScopedMessages(
+                        [
+                          createWelcomeMessage(language),
+                          {
+                            id: `user-${plan.id}`,
+                            role: 'user',
+                            text: plan.concern,
+                            timestamp: plan.createdAt.slice(0, 10),
+                          },
+                          {
+                            id: `assistant-${plan.id}`,
+                            role: 'assistant',
+                            text: stepsText,
+                            recommendations: (plan.recommendedProducts || []).map((p) => ({
+                              productId: p.id,
+                              rationale: '',
+                            })),
+                            timestamp: plan.createdAt.slice(0, 10),
+                          },
+                        ],
+                        activeScopeRef.current
+                      );
                       setShowHistory(false);
                     }}
                     className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
@@ -945,60 +1143,73 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                           }`}
                         >
                           {language === 'ar'
-                            ? 'خيارات مطابقة من كتالوج زوق الموثق:'
-                            : 'Relevant Verified Catalog Matches:'}
+                            ? 'خيارات مطابقة من كتالوج ذوق:'
+                            : 'Matching Catalog Products:'}
                         </p>
 
                         <div className="space-y-2">
-                          {msg.recommendations.map((rec) => {
-                            const prod = products.find((p) => p.id === rec.productId);
-                            if (!prod) return null;
-                            const isSaved = savedProductIds.includes(prod.id);
-                            const isOwned = ownedProductIds.includes(prod.id);
-                            const verifiedPrice =
-                              typeof prod.priceEgp === 'number' && prod.priceEgp > 0
-                                ? `${prod.priceEgp.toLocaleString()} EGP`
-                                : language === 'ar'
-                                ? 'السعر غير متوفر'
-                                : 'Price unavailable';
+                          {(() => {
+                            const seenRecIds = new Set<string>();
+                            return msg.recommendations
+                              .map((rec) => {
+                                const prod = findProductByIdOrAlias(products, rec.productId);
+                                if (!prod) return null;
+                                const canonicalRecId = resolveCanonicalProductId(prod.id);
+                                if (seenRecIds.has(canonicalRecId)) return null;
+                                seenRecIds.add(canonicalRecId);
+                                return { rec, prod };
+                              })
+                              .filter(
+                                (item): item is { rec: AdvisorRecommendation; prod: Product } =>
+                                  Boolean(item)
+                              )
+                              .map(({ rec, prod }) => {
+                                const isSaved = isProductIdInListOrAlias(savedProductIds, prod.id);
+                                const isOwned = isProductIdInListOrAlias(ownedProductIds, prod.id);
+                                const estimatedPriceLabel =
+                                  typeof prod.priceEgp === 'number' && prod.priceEgp > 0
+                                    ? `${prod.priceEgp.toLocaleString()} EGP${prod.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
+                                    : language === 'ar'
+                                    ? 'السعر غير متوفر'
+                                    : 'Price unavailable';
 
-                            return (
-                              <div
-                                key={prod.id}
-                                onClick={() => onOpenProductDetail?.(prod)}
-                                className={`p-3 rounded-xl border transition-colors cursor-pointer ${
-                                  isDark
-                                    ? 'bg-[#091024] border-slate-700/80 hover:border-[#D4AF37]'
-                                    : 'bg-white border-[#E5E5DF] hover:border-[#D4AF37]'
-                                }`}
-                              >
-                                <div className="flex items-start gap-3">
-                                  <img
-                                    src={prod.imageUrl}
-                                    alt={prod.name}
-                                    className="w-12 h-12 rounded-lg object-cover border border-slate-700/20 shrink-0"
-                                    referrerPolicy="no-referrer"
-                                  />
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-center justify-between gap-2">
-                                      <span
-                                        className={`text-[10px] font-bold uppercase tracking-wide truncate ${
-                                          isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
-                                        }`}
-                                      >
-                                        {prod.brand}
-                                        {isOwned
-                                          ? ` · ${language === 'ar' ? 'لديكِ بالفعل' : 'Owned'}`
-                                          : ''}
-                                      </span>
-                                      <span
-                                        className={`text-[11px] font-mono font-bold tabular-nums shrink-0 ${
-                                          isDark ? 'text-slate-200' : 'text-[#0A1128]'
-                                        }`}
-                                      >
-                                        {verifiedPrice}
-                                      </span>
-                                    </div>
+                                return (
+                                  <div
+                                    key={prod.id}
+                                    onClick={() => onOpenProductDetail?.(prod)}
+                                    className={`p-3 rounded-xl border transition-colors cursor-pointer ${
+                                      isDark
+                                        ? 'bg-[#091024] border-slate-700/80 hover:border-[#D4AF37]'
+                                        : 'bg-white border-[#E5E5DF] hover:border-[#D4AF37]'
+                                    }`}
+                                  >
+                                    <div className="flex items-start gap-3">
+                                      <img
+                                        src={prod.imageUrl}
+                                        alt={prod.name}
+                                        className="w-12 h-12 rounded-lg object-cover border border-slate-700/20 shrink-0"
+                                        referrerPolicy="no-referrer"
+                                      />
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span
+                                            className={`text-[10px] font-bold uppercase tracking-wide truncate ${
+                                              isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
+                                            }`}
+                                          >
+                                            {prod.brand}
+                                            {isOwned
+                                              ? ` · ${language === 'ar' ? 'لديكِ بالفعل' : 'Owned'}`
+                                              : ''}
+                                          </span>
+                                          <span
+                                            className={`text-[11px] font-mono font-bold tabular-nums shrink-0 ${
+                                              isDark ? 'text-slate-200' : 'text-[#0A1128]'
+                                            }`}
+                                          >
+                                            {estimatedPriceLabel}
+                                          </span>
+                                        </div>
 
                                     <h4
                                       className={`text-xs font-bold truncate mt-0.5 ${
@@ -1053,7 +1264,8 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                                 </div>
                               </div>
                             );
-                          })}
+                          });
+                        })()}
                         </div>
                       </div>
                     )}

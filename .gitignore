@@ -1,8 +1,28 @@
+# Dependencies
 node_modules/
+
+# Build & cache outputs
 build/
 dist/
 coverage/
+.vite/
+*.tsbuildinfo
+
+# OS & logs
 .DS_Store
 *.log
+firebase-debug.log*
+firestore-debug.log*
+
+# Local environment files & secrets
 .env*
 !.env.example
+firebase-applet-config.json
+*serviceAccount*
+*.pem
+*.key
+*.p12
+
+# Generated local directories
+.firebase/
+.aistudio/

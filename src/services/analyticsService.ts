@@ -1,3 +1,16 @@
+import {
+  StorageLike,
+  StorageScope,
+  USER_SCOPED_KEYS,
+  getActiveStorageScope,
+  getDefaultStorage,
+  readScopedJson,
+  readScopedString,
+  removeScopedKey,
+  writeScopedJson,
+  writeScopedString,
+} from './userStorage';
+
 export type AnalyticsEventType =
   | 'session_visit'
   | 'discovery_view'
@@ -30,30 +43,35 @@ export interface ReminderPreferences {
   discoveryDigest: boolean;
 }
 
-const EVENTS_KEY = 'zawq_analytics_events_v1';
-const OPT_OUT_KEY = 'zawq_analytics_opt_out_v1';
-const REMINDER_PREFS_KEY = 'zawq_reminder_prefs_v1';
-const LAST_VIEWED_KEY = 'zawq_last_viewed_product_v1';
+const EVENTS_KEY = USER_SCOPED_KEYS.ANALYTICS_EVENTS;
+const OPT_OUT_KEY = USER_SCOPED_KEYS.ANALYTICS_OPT_OUT;
+const REMINDER_PREFS_KEY = USER_SCOPED_KEYS.REMINDER_PREFS;
+const LAST_VIEWED_KEY = USER_SCOPED_KEYS.LAST_VIEWED_PRODUCT;
 
-export function isAnalyticsOptedOut(): boolean {
-  try {
-    return localStorage.getItem(OPT_OUT_KEY) === 'true';
-  } catch {
-    return false;
-  }
+export function isAnalyticsOptedOut(
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): boolean {
+  return readScopedString(scope, OPT_OUT_KEY, storage) === 'true';
 }
 
-export function setAnalyticsOptedOut(optedOut: boolean): void {
-  try {
-    localStorage.setItem(OPT_OUT_KEY, optedOut ? 'true' : 'false');
-  } catch {}
+export function setAnalyticsOptedOut(
+  optedOut: boolean,
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): void {
+  writeScopedString(scope, OPT_OUT_KEY, optedOut ? 'true' : 'false', storage);
 }
 
-export function trackEvent(type: AnalyticsEventType, category?: string): void {
-  if (isAnalyticsOptedOut()) return;
+export function trackEvent(
+  type: AnalyticsEventType,
+  category?: string,
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): void {
+  if (isAnalyticsOptedOut(scope, storage)) return;
   try {
-    const raw = localStorage.getItem(EVENTS_KEY);
-    const existing: AnalyticsEventRecord[] = raw ? JSON.parse(raw) : [];
+    const existing = readScopedJson<AnalyticsEventRecord[]>(scope, EVENTS_KEY, [], storage);
     const safeList = Array.isArray(existing) ? existing : [];
     const next: AnalyticsEventRecord[] = [
       {
@@ -63,14 +81,16 @@ export function trackEvent(type: AnalyticsEventType, category?: string): void {
       },
       ...safeList,
     ].slice(0, 200);
-    localStorage.setItem(EVENTS_KEY, JSON.stringify(next));
+    writeScopedJson(scope, EVENTS_KEY, next, storage);
   } catch {}
 }
 
-export function getAnalyticsSummary(): AnalyticsSummary {
+export function getAnalyticsSummary(
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): AnalyticsSummary {
   try {
-    const raw = localStorage.getItem(EVENTS_KEY);
-    const events: AnalyticsEventRecord[] = raw ? JSON.parse(raw) : [];
+    const events = readScopedJson<AnalyticsEventRecord[]>(scope, EVENTS_KEY, [], storage);
     const list = Array.isArray(events) ? events : [];
     const countsByType: Record<string, number> = {};
     for (const ev of list) {
@@ -96,17 +116,25 @@ export function getAnalyticsSummary(): AnalyticsSummary {
   }
 }
 
-export function clearAnalyticsEvents(): void {
-  try {
-    localStorage.removeItem(EVENTS_KEY);
-  } catch {}
+export function clearAnalyticsEvents(
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): void {
+  removeScopedKey(scope, EVENTS_KEY, storage);
 }
 
-export function loadReminderPrefs(): ReminderPreferences {
+export function loadReminderPrefs(
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): ReminderPreferences {
   try {
-    const raw = localStorage.getItem(REMINDER_PREFS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
+    const parsed = readScopedJson<Partial<ReminderPreferences> | null>(
+      scope,
+      REMINDER_PREFS_KEY,
+      null,
+      storage
+    );
+    if (parsed && typeof parsed === 'object') {
       return {
         weeklyRoutineCheckIn: Boolean(parsed.weeklyRoutineCheckIn),
         discoveryDigest: Boolean(parsed.discoveryDigest),
@@ -119,23 +147,26 @@ export function loadReminderPrefs(): ReminderPreferences {
   };
 }
 
-export function saveReminderPrefs(prefs: ReminderPreferences): ReminderPreferences {
-  try {
-    localStorage.setItem(REMINDER_PREFS_KEY, JSON.stringify(prefs));
-  } catch {}
+export function saveReminderPrefs(
+  prefs: ReminderPreferences,
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): ReminderPreferences {
+  writeScopedJson(scope, REMINDER_PREFS_KEY, prefs, storage);
   return prefs;
 }
 
-export function saveLastViewedProductId(productId: string): void {
-  try {
-    localStorage.setItem(LAST_VIEWED_KEY, productId);
-  } catch {}
+export function saveLastViewedProductId(
+  productId: string,
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): void {
+  writeScopedString(scope, LAST_VIEWED_KEY, productId, storage);
 }
 
-export function loadLastViewedProductId(): string | null {
-  try {
-    return localStorage.getItem(LAST_VIEWED_KEY);
-  } catch {
-    return null;
-  }
+export function loadLastViewedProductId(
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): string | null {
+  return readScopedString(scope, LAST_VIEWED_KEY, storage);
 }

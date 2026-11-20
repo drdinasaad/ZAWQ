@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Plus, Bookmark, ThumbsUp, Heart, X, Sparkles, Sprout, ArrowRightLeft } from 'lucide-react';
 import { Product, ProductStatus } from '../types';
 import { ExpertTipPulse } from './ExpertTipPulse';
+import { sanitizeImageUrl } from '../services/catalogSanitizer';
 
 interface ProductCardProps {
   product: Product;
@@ -31,6 +32,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   theme,
 }) => {
   const isDark = theme === 'dark';
+  const cleanImageUrl = sanitizeImageUrl(product.imageUrl);
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [product.imageUrl]);
 
   const renderStatusBadge = () => {
     switch (status) {
@@ -118,7 +125,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       }`}
     >
       {/* Top action button container */}
-      <div className="absolute top-3.5 right-3.5 z-10">
+      <div className="absolute top-3.5 end-3.5 z-10">
         {renderStatusBadge()}
       </div>
 
@@ -130,13 +137,21 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             : 'bg-[#F5F5F0] border-[#E5E5DF]'
         }`}
       >
-        <img
-          src={product.imageUrl}
-          alt={product.name}
-          className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500 filter brightness-95"
-          referrerPolicy="no-referrer"
-          loading="lazy"
-        />
+        {cleanImageUrl && !imgError ? (
+          <img
+            src={cleanImageUrl}
+            alt={product.name}
+            className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500 filter brightness-95"
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            onError={() => setImgError(true)}
+          />
+        ) : (
+          <div className="flex flex-col items-center justify-center p-4 text-center text-slate-400">
+            <Sparkles className="w-8 h-8 text-[#D4AF37]/60 mb-1.5" />
+            <span className="text-[10px] font-bold uppercase tracking-wider line-clamp-1">{product.brand}</span>
+          </div>
+        )}
         {/* Soft vignette */}
         <div
           className={`absolute inset-0 bg-gradient-to-t via-transparent to-transparent opacity-30 ${
@@ -144,8 +159,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           }`}
         />
 
-        {/* Dermatologist Expert Tip with Pulsing Icon positioned on image */}
-        <div className="absolute bottom-2.5 left-2.5 z-20">
+        {/* Dermatologist Expert Tip positioned on image */}
+        <div className="absolute bottom-2.5 start-2.5 z-20">
           <ExpertTipPulse product={product} language={language} theme={theme} size="sm" />
         </div>
       </div>
@@ -179,8 +194,24 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             </>
           )}
           {typeof product.priceEgp === 'number' && product.priceEgp > 0 ? (
-            <span className={`font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
-              {product.priceEgp.toLocaleString()} {language === 'ar' ? 'ج.م' : 'EGP'}
+            <span
+              className={`font-bold flex items-center gap-1 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}
+              title={
+                product.priceVerified && product.priceSource
+                  ? product.priceSource
+                  : language === 'ar'
+                  ? 'سعر تقديري بالكتالوج'
+                  : 'Estimated catalog price'
+              }
+            >
+              <span>
+                {product.priceEgp.toLocaleString()} {language === 'ar' ? 'ج.م' : 'EGP'}
+              </span>
+              {!product.priceVerified && (
+                <span className="text-[10px] font-normal text-slate-400">
+                  {language === 'ar' ? '(تقديري)' : '(est.)'}
+                </span>
+              )}
             </span>
           ) : (
             <span className="text-[11px] font-sans opacity-75">
