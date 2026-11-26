@@ -954,6 +954,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                           {productMeta.conflictingNotes.map((entry, idx) => (
                             <div key={`${entry.sourceId}-${idx}`} className="text-slate-300 font-arabic">
                               <span className="font-mono text-[10px] text-amber-400 mr-1.5">[{entry.sourceId}]</span>
+                              {entry.recordedAt && (
+                                <span className="font-mono text-[10px] text-slate-400 mr-1.5">
+                                  ({entry.recordedAt.slice(0, 10)})
+                                </span>
+                              )}
                               <span>{entry.note}</span>
                             </div>
                           ))}

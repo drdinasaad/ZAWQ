@@ -233,7 +233,13 @@ class ZawqStore {
       null
     );
     if (Array.isArray(stored)) {
-      return normalizeCustomShelves(stored);
+      return normalizeCustomShelves(stored).map((shelf) => ({
+        ...shelf,
+        name: typeof shelf.name === 'string' && shelf.name.trim() ? shelf.name : 'Shelf',
+        description: typeof shelf.description === 'string' ? shelf.description : '',
+        coverImage: typeof shelf.coverImage === 'string' ? shelf.coverImage : '',
+        createdAt: typeof shelf.createdAt === 'string' ? shelf.createdAt : '',
+      }));
     }
     return scope === 'guest' ? normalizeCustomShelves(INITIAL_SHELVES) : [];
   }

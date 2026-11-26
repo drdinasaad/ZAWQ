@@ -5,6 +5,7 @@ import {
   findProductByIdOrAlias,
   isProductIdInListOrAlias,
 } from './productIdentity';
+import { normalizeBudgetMaxEgp } from '../shared/budgetValidation';
 
 export interface BeforeYouBuyEvaluation {
   verdict: 'worth_considering' | 'consider_carefully' | 'probably_not_best_match';
@@ -31,12 +32,7 @@ export function buildDeterministicBeforeYouBuy(params: {
 }): BeforeYouBuyEvaluation {
   const { product, catalog, language, tasteDna, ownedProductIds = [] } = params;
   const skinType = tasteDna?.skinType || 'All';
-  const budgetMaxEgp =
-    typeof tasteDna?.budgetMaxEgp === 'number' &&
-    Number.isFinite(tasteDna.budgetMaxEgp) &&
-    tasteDna.budgetMaxEgp > 0
-      ? tasteDna.budgetMaxEgp
-      : null;
+  const budgetMaxEgp = normalizeBudgetMaxEgp(tasteDna?.budgetMaxEgp);
   const avoidIngredients = Array.isArray(tasteDna?.avoidIngredients)
     ? tasteDna.avoidIngredients.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 12)
     : [];

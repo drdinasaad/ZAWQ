@@ -1,13 +1,14 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { Product } from '../src/types';
+import { inferPendingClarificationFromAssistant } from '../src/services/beautyAdvisorEngine';
 import {
   AdvisorConversationState,
   FallbackReason,
-  inferPendingClarificationFromAssistant,
   normalizeForMatch,
   PendingClarificationType,
-  STANDARD_ADVISOR_TOPICS,
-} from '../src/services/beautyAdvisorEngine';
+  STANDARD_ADVISOR_TOPIC_SET,
+  VALID_PENDING_CLARIFICATION_SET,
+} from '../src/shared/advisorConstants';
 
 export type LlmProviderId = 'gemini' | 'openrouter' | 'groq';
 
@@ -17,20 +18,8 @@ export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
 export const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 export const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 
-const STANDARD_TOPIC_SET = new Set<string>(STANDARD_ADVISOR_TOPICS);
-const VALID_PENDING_CLARIFICATIONS = new Set<string>([
-  'general_subject',
-  'product_disambiguation',
-  'product_name',
-  'product_goal',
-  'shine_subject',
-  'facial_shine_detail',
-  'gaps_area',
-  'acne_type',
-  'routine_skintype',
-  'hair_area',
-  'shelf_item',
-]);
+const STANDARD_TOPIC_SET = STANDARD_ADVISOR_TOPIC_SET;
+const VALID_PENDING_CLARIFICATIONS = VALID_PENDING_CLARIFICATION_SET;
 
 export interface GeminiStructuredTurn {
   role: 'user' | 'model';
@@ -309,7 +298,7 @@ function hasInventedEgpPrice(
   budgetMaxEgp: number | null
 ): boolean {
   const validPrices = new Set<number>();
-  if (typeof budgetMaxEgp === 'number' && budgetMaxEgp > 0) {
+  if (typeof budgetMaxEgp === 'number' && Number.isFinite(budgetMaxEgp) && budgetMaxEgp >= 0) {
     validPrices.add(Math.round(budgetMaxEgp));
   }
   for (const p of trustedCatalogMap.values()) {

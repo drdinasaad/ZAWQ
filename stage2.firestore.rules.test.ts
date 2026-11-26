@@ -16,9 +16,12 @@ import {
   collection,
   serverTimestamp,
   writeBatch,
-  query,
-  limit,
 } from 'firebase/firestore';
+import {
+  deleteAdvisorSessionSafely,
+  deleteShelfSafely,
+  deleteUserAccountDataSafely,
+} from './src/services/firestoreDeletionService';
 
 /**
  * ZAWQ P0 Stage 2 Security Rules Emulator Test Suite
@@ -692,9 +695,12 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
     );
 
     // 4c. preferences/taste_dna/* & preferences/daily_discovery/dismissals/* require their preference parent
-    // Delete taste_dna and daily_discovery parents temporarily to verify child creation fails
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna')));
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'daily_discovery')));
+    // Remove parents out-of-band to verify missing-parent rejection on child writes
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      await deleteDoc(doc(adminDb, 'users', 'owner_uid', 'preferences', 'taste_dna'));
+      await deleteDoc(doc(adminDb, 'users', 'owner_uid', 'preferences', 'daily_discovery'));
+    });
 
     await assertFails(
       setDoc(
@@ -870,45 +876,24 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
       })
     );
 
-    // Bottom-up deletion lifecycle on advisor_sessions/sess_1 (depth 4 -> depth 3 -> parent)
-    await assertSucceeds(
-      deleteDoc(
-        doc(
-          ownerDb,
-          'users',
-          'owner_uid',
-          'advisor_sessions',
-          'sess_1',
-          'messages',
-          'msg_1',
-          'recommendations',
-          'p1'
-        )
-      )
-    );
-    await assertSucceeds(
-      deleteDoc(
-        doc(
-          ownerDb,
-          'users',
-          'owner_uid',
-          'advisor_sessions',
-          'sess_1',
-          'messages',
-          'msg_1',
-          'conflict_notices',
-          'notice_1'
-        )
-      )
-    );
-    await assertSucceeds(
-      deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'advisor_sessions', 'sess_1', 'messages', 'msg_1'))
-    );
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'advisor_sessions', 'sess_1')));
+    // Depth-4 two-phase locked bottom-up cleanup via real production deleteAdvisorSessionSafely
+    const sessCleanup = await deleteAdvisorSessionSafely(ownerDb as any, 'owner_uid', 'sess_1');
+    if (!sessCleanup.ok || !sessCleanup.parentDeleted) {
+      throw new Error(`Expected deleteAdvisorSessionSafely to succeed: ${JSON.stringify(sessCleanup)}`);
+    }
 
-    // Owner can also clean up existing children even if parent was already removed earlier
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am')));
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', 'p1')));
+    // Two-phase locked shelf cleanup via real production deleteShelfSafely
+    const shelfCleanup = await deleteShelfSafely(ownerDb as any, 'owner_uid', 'shelf_am');
+    if (!shelfCleanup.ok || !shelfCleanup.parentDeleted || shelfCleanup.deletedChildren !== 1) {
+      throw new Error(`Expected deleteShelfSafely to clean item and shelf: ${JSON.stringify(shelfCleanup)}`);
+    }
+
+    // Orphan recovery: even if a parent was prematurely removed out-of-band, owner can still delete surviving orphans
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      await deleteDoc(doc(adminDb, 'users', 'owner_uid', 'shelves', 'shelf_batch'));
+    });
+    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_batch', 'items', 'p1')));
   });
 
   // =========================================================================
@@ -1237,65 +1222,8 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
   });
 
   // =========================================================================
-  // Paginated Bottom-Up Cleanup Helper (Client Batch Limit <= 500 Ops Guard)
+  // Seed large shelf helper for paginated production service emulator tests
   // =========================================================================
-  interface BottomUpCleanupResult {
-    ok: boolean;
-    deletedChildren: number;
-    pagesCommitted: number;
-    parentDeleted: boolean;
-    error?: string;
-  }
-
-  async function deleteShelfBottomUp(
-    db: ReturnType<ReturnType<RulesTestEnvironment['authenticatedContext']>['firestore']>,
-    uid: string,
-    shelfId: string,
-    options: {
-      pageSize?: number;
-      commitPage?: (batch: ReturnType<typeof writeBatch>, pageNumber: number) => Promise<void>;
-    } = {}
-  ): Promise<BottomUpCleanupResult> {
-    const pageSize = Math.min(Math.max(options.pageSize ?? 250, 1), 450);
-    const commitPage = options.commitPage ?? ((batch) => batch.commit());
-    let deletedChildren = 0;
-    let pagesCommitted = 0;
-
-    try {
-      const itemsCol = collection(db, 'users', uid, 'shelves', shelfId, 'items');
-      let pageNumber = 0;
-      while (true) {
-        const snap = await getDocs(query(itemsCol, limit(pageSize)));
-        if (snap.empty) {
-          break;
-        }
-        pageNumber += 1;
-        const batch = writeBatch(db);
-        for (const childDoc of snap.docs) {
-          batch.delete(childDoc.ref);
-        }
-        await commitPage(batch, pageNumber);
-        pagesCommitted += 1;
-        deletedChildren += snap.size;
-      }
-
-      await deleteDoc(doc(db, 'users', uid, 'shelves', shelfId));
-      return {
-        ok: true,
-        deletedChildren,
-        pagesCommitted,
-        parentDeleted: true,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        deletedChildren,
-        pagesCommitted,
-        parentDeleted: false,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
-  }
 
   async function seedManyShelfItems(uid: string, shelfId: string, count: number): Promise<void> {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
@@ -1327,9 +1255,9 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
   }
 
   // =========================================================================
-  // 10. Direct Parent Deletion With Existing Descendants (Orphan Risk Audit)
+  // 10. Two-Phase deletingAt Lock Enforcement (Blocks Un-Locked Parent Deletes)
   // =========================================================================
-  it('10. Documents current rule gap: owner (and admin on /users/{uid}) can directly delete parents while descendants remain orphaned', async () => {
+  it('10. Denies un-locked direct parent deletion across all Stage 2 parents and denies admin deletion of /users/{uid}', async () => {
     const ownerDb = testEnv
       .authenticatedContext('owner_uid', { email: 'owner@example.com', email_verified: true })
       .firestore();
@@ -1337,150 +1265,62 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
       .authenticatedContext('secondary_admin_uid', { email: 'curator@example.com', email_verified: true })
       .firestore();
 
-    // 10a. Shelf deleted directly while items/p1 still exists
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am')));
-
-    // 10b. library_meta/p1 deleted directly while experience_logs/log_1 & conflicting_notes/conf_1 still exist
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1')));
-
-    // 10c. preferences/taste_dna & preferences/daily_discovery deleted directly while nested children still exist
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna')));
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'daily_discovery')));
-
-    // 10d. messages/msg_1 deleted directly while recommendations/p1 & conflict_notices/notice_1 still exist,
-    //      then advisor_sessions/sess_1 deleted directly
-    await assertSucceeds(
+    // All direct un-locked parent deletes MUST be rejected
+    await assertFails(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am')));
+    await assertFails(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1')));
+    await assertFails(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna')));
+    await assertFails(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'daily_discovery')));
+    await assertFails(
       deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'advisor_sessions', 'sess_1', 'messages', 'msg_1'))
     );
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'advisor_sessions', 'sess_1')));
+    await assertFails(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'advisor_sessions', 'sess_1')));
+    await assertFails(deleteDoc(doc(ownerDb, 'users', 'owner_uid')));
 
-    // Verify all descendants were indeed left behind as orphaned documents
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      const adminDb = ctx.firestore();
-      const checks = [
-        getDoc(doc(adminDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', 'p1')),
-        getDoc(doc(adminDb, 'users', 'owner_uid', 'library_meta', 'p1', 'experience_logs', 'log_1')),
-        getDoc(doc(adminDb, 'users', 'owner_uid', 'library_meta', 'p1', 'conflicting_notes', 'conf_1')),
-        getDoc(doc(adminDb, 'users', 'owner_uid', 'preferences', 'taste_dna', 'favorite_brands', 'lrp')),
-        getDoc(doc(adminDb, 'users', 'owner_uid', 'preferences', 'taste_dna', 'disliked_traits', 'sticky')),
-        getDoc(doc(adminDb, 'users', 'owner_uid', 'preferences', 'taste_dna', 'interaction_weights', 'w_skincare')),
-        getDoc(doc(adminDb, 'users', 'owner_uid', 'preferences', 'taste_dna', 'interaction_history', 'evt_1')),
-        getDoc(doc(adminDb, 'users', 'owner_uid', 'preferences', 'daily_discovery', 'dismissals', 'p1')),
-        getDoc(
-          doc(
-            adminDb,
-            'users',
-            'owner_uid',
-            'advisor_sessions',
-            'sess_1',
-            'messages',
-            'msg_1',
-            'recommendations',
-            'p1'
-          )
-        ),
-        getDoc(
-          doc(
-            adminDb,
-            'users',
-            'owner_uid',
-            'advisor_sessions',
-            'sess_1',
-            'messages',
-            'msg_1',
-            'conflict_notices',
-            'notice_1'
-          )
-        ),
-      ];
-      const snaps = await Promise.all(checks);
-      for (const snap of snaps) {
-        if (!snap.exists()) {
-          throw new Error(`Expected orphaned descendant to remain at ${snap.ref.path}`);
-        }
-      }
-    });
-
-    // 10e. Admin (or owner) can delete /users/owner_uid while Stage 2 descendants remain,
-    //      yet admin still cannot read or delete those Stage 2 descendants
-    await assertSucceeds(deleteDoc(doc(secondaryAdminDb, 'users', 'owner_uid')));
+    // Secondary admin CANNOT delete /users/owner_uid or read/delete any Stage 2 docs
+    await assertFails(deleteDoc(doc(secondaryAdminDb, 'users', 'owner_uid')));
     await assertFails(getDoc(doc(secondaryAdminDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', 'p1')));
     await assertFails(deleteDoc(doc(secondaryAdminDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', 'p1')));
   });
 
   // =========================================================================
-  // 11. Parent Deletion After Partial Cleanup & Retryable Child Cleanup
+  // 11. Two-Phase Write Freeze & Orphan Retry Cleanup
   // =========================================================================
-  it('11. Supports owner retry cleanup of remaining orphaned child pages after partial cleanup or premature parent deletion', async () => {
+  it('11. Freezes descendant writes once deletingAt lock is set while allowing leaf cleanup & locked parent deletion', async () => {
     const ownerDb = testEnv
       .authenticatedContext('owner_uid', { email: 'owner@example.com', email_verified: true })
       .firestore();
 
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      const adminDb = ctx.firestore();
-      const now = new Date();
-      for (const pid of ['p2', 'p3']) {
-        await setDoc(doc(adminDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', pid), {
-          shelfId: 'shelf_am',
-          productId: pid,
-          addedAt: now,
-        });
-      }
-    });
+    // Lock shelf_am via deletingAt -> blocks new item creation under shelf_am
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am'), {
+        deletingAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', 'p_new_locked'), {
+        shelfId: 'shelf_am',
+        productId: 'p_new_locked',
+        addedAt: serverTimestamp(),
+      })
+    );
 
-    // Partial cleanup removes p1 & p2, then parent shelf_am is deleted prematurely leaving p3 orphaned
+    // Owner can clean up leaf child even if parent was locked or removed earlier, then delete locked parent
     await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', 'p1')));
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', 'p2')));
     await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am')));
-
-    // Also delete library_meta/p1 & taste_dna & advisor_sessions/sess_1 parents prematurely
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1')));
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna')));
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'advisor_sessions', 'sess_1')));
-
-    // Retry cleanup by owner must still succeed on all orphaned children because child allow delete uses isOwner(uid) only
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', 'p3')));
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1', 'experience_logs', 'log_1')));
-    await assertSucceeds(
-      deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1', 'conflicting_notes', 'conf_1'))
-    );
-    await assertSucceeds(
-      deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna', 'favorite_brands', 'lrp'))
-    );
-    await assertSucceeds(
-      deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna', 'interaction_history', 'evt_1'))
-    );
-    await assertSucceeds(
-      deleteDoc(
-        doc(
-          ownerDb,
-          'users',
-          'owner_uid',
-          'advisor_sessions',
-          'sess_1',
-          'messages',
-          'msg_1',
-          'conflict_notices',
-          'notice_1'
-        )
-      )
-    );
-    await assertSucceeds(
-      deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'advisor_sessions', 'sess_1', 'messages', 'msg_1'))
-    );
   });
 
   // =========================================================================
-  // 12. >500 Descendants Across Multiple Pages (Paginated Bottom-Up Cleanup)
+  // 12. >500 Descendants Across Multiple Pages (Real Production Service)
   // =========================================================================
-  it('12. Deletes >500 descendants (525 items) across multiple bounded pages before deleting the parent shelf', async () => {
+  it('12. Production deleteShelfSafely deletes 525 descendants across bounded pages before deleting the locked parent shelf', async () => {
     const ownerDb = testEnv
       .authenticatedContext('owner_uid', { email: 'owner@example.com', email_verified: true })
       .firestore();
 
     await seedManyShelfItems('owner_uid', 'shelf_big', 525);
 
-    const res = await deleteShelfBottomUp(ownerDb, 'owner_uid', 'shelf_big', { pageSize: 250 });
+    const res = await deleteShelfSafely(ownerDb as any, 'owner_uid', 'shelf_big', { pageSize: 250 });
     if (!res.ok || res.deletedChildren !== 525 || res.pagesCommitted !== 3 || !res.parentDeleted) {
       throw new Error(`Unexpected paginated cleanup result: ${JSON.stringify(res)}`);
     }
@@ -1495,28 +1335,29 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
   });
 
   // =========================================================================
-  // 13. Mid-Pagination Batch Commit Failure & Safe Idempotent Retry
+  // 13. Mid-Pagination Batch Commit Failure & Safe Idempotent Retry (Real Service)
   // =========================================================================
-  it('13. Never reports success or deletes parent when a later page batch commit fails, and resumes cleanly on retry', async () => {
+  it('13. deleteShelfSafely preserves deletingAt lock and parent on page 2 failure, then resumes cleanly on retry', async () => {
     const ownerDb = testEnv
       .authenticatedContext('owner_uid', { email: 'owner@example.com', email_verified: true })
       .firestore();
 
     await seedManyShelfItems('owner_uid', 'shelf_retry', 525);
 
-    const failedAttempt = await deleteShelfBottomUp(ownerDb, 'owner_uid', 'shelf_retry', {
+    const failedAttempt = await deleteShelfSafely(ownerDb as any, 'owner_uid', 'shelf_retry', {
       pageSize: 250,
-      commitPage: async (batch, pageNumber) => {
+      commitBatch: async (_refs, pageNumber, defaultCommit) => {
         if (pageNumber === 2) {
           throw new Error('Simulated batch commit failure on page 2');
         }
-        await batch.commit();
+        await defaultCommit();
       },
     });
 
     if (
       failedAttempt.ok !== false ||
       failedAttempt.parentDeleted !== false ||
+      !failedAttempt.parentMarkedDeleting ||
       failedAttempt.deletedChildren !== 250 ||
       failedAttempt.pagesCommitted !== 1 ||
       !failedAttempt.error?.includes('Simulated batch commit failure on page 2')
@@ -1524,15 +1365,22 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
       throw new Error(`Failed attempt did not preserve strict failure invariants: ${JSON.stringify(failedAttempt)}`);
     }
 
-    // Parent must still exist and 275 descendants must remain after page 2 failure
+    // Parent remains locked with deletingAt and 275 items remain; concurrent child writes are frozen
     const midItems = await getDocs(collection(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_retry', 'items'));
     const midParent = await getDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_retry'));
-    if (midItems.size !== 275 || !midParent.exists()) {
+    if (midItems.size !== 275 || !midParent.exists() || !midParent.data()?.deletingAt) {
       throw new Error(`Unexpected mid-failure state: remaining=${midItems.size}, parentExists=${midParent.exists()}`);
     }
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_retry', 'items', 'race_item'), {
+        shelfId: 'shelf_retry',
+        productId: 'race_item',
+        addedAt: serverTimestamp(),
+      })
+    );
 
-    // Idempotent retry cleans the remaining 2 pages (250 + 25) and then deletes the parent
-    const retryAttempt = await deleteShelfBottomUp(ownerDb, 'owner_uid', 'shelf_retry', { pageSize: 250 });
+    // Idempotent retry cleans the remaining 2 pages (250 + 25) and then deletes the locked parent
+    const retryAttempt = await deleteShelfSafely(ownerDb as any, 'owner_uid', 'shelf_retry', { pageSize: 250 });
     if (
       !retryAttempt.ok ||
       retryAttempt.deletedChildren !== 275 ||
@@ -1553,9 +1401,6 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
   // 14. Cross-User & Admin Deletion Denial During Partial Cleanup & Retry
   // =========================================================================
   it('14. Denies cross-user and admin deletions on Stage 2 parents/orphans and ensures retries never touch another user data', async () => {
-    const ownerDb = testEnv
-      .authenticatedContext('owner_uid', { email: 'owner@example.com', email_verified: true })
-      .firestore();
     const attackerDb = testEnv
       .authenticatedContext('attacker_uid', { email: 'attacker@example.com', email_verified: true })
       .firestore();
@@ -1594,34 +1439,21 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
       });
     });
 
-    // Partially orphan owner_uid shelf_am/items/p1
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am')));
-
-    // Attacker cannot delete owner_uid orphaned child or victim_uid docs/parents
-    await assertFails(deleteDoc(doc(attackerDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', 'p1')));
+    // Attacker & secondary admin cannot touch victim_uid Stage 2 docs
     await assertFails(deleteDoc(doc(attackerDb, 'users', 'victim_uid')));
     await assertFails(deleteDoc(doc(attackerDb, 'users', 'victim_uid', 'shelves', 'shelf_v')));
     await assertFails(deleteDoc(doc(attackerDb, 'users', 'victim_uid', 'shelves', 'shelf_v', 'items', 'vp1')));
-    await assertFails(deleteDoc(doc(attackerDb, 'users', 'victim_uid', 'library_meta', 'vp1')));
-    await assertFails(
-      deleteDoc(doc(attackerDb, 'users', 'victim_uid', 'library_meta', 'vp1', 'experience_logs', 'vlog_1'))
-    );
-
-    // Secondary admin cannot delete victim_uid's private Stage 2 parents or children either
+    await assertFails(deleteDoc(doc(secondaryAdminDb, 'users', 'victim_uid')));
     await assertFails(deleteDoc(doc(secondaryAdminDb, 'users', 'victim_uid', 'shelves', 'shelf_v')));
-    await assertFails(deleteDoc(doc(secondaryAdminDb, 'users', 'victim_uid', 'library_meta', 'vp1')));
     await assertFails(
       deleteDoc(doc(secondaryAdminDb, 'users', 'victim_uid', 'library_meta', 'vp1', 'experience_logs', 'vlog_1'))
     );
 
-    // Attacker attempting paginated cleanup against victim_uid fails immediately and deletes 0 docs
-    const attackCleanup = await deleteShelfBottomUp(attackerDb, 'victim_uid', 'shelf_v', { pageSize: 250 });
+    const attackCleanup = await deleteShelfSafely(attackerDb as any, 'victim_uid', 'shelf_v', { pageSize: 250 });
     if (attackCleanup.ok || attackCleanup.deletedChildren !== 0 || attackCleanup.parentDeleted) {
       throw new Error(`Attacker cleanup should have been completely rejected: ${JSON.stringify(attackCleanup)}`);
     }
 
-    // Owner retrying cleanup on owner_uid leaves all victim_uid docs untouched
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', 'p1')));
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const adminDb = ctx.firestore();
       const victimDocs = await Promise.all([
@@ -1639,178 +1471,21 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
   });
 
   // =========================================================================
-  // 15. Creating Descendants & Updating Surviving Children After Parent Deletion
+  // 15. Full Account Data Cleanup & Post-Deletion Blocking (Real Service)
   // =========================================================================
-  it('15. Blocks creating new descendants and updating surviving mutable children once their parent or /users/{uid} is deleted', async () => {
+  it('15. deleteUserAccountDataSafely locks /users/{uid}, cleans all Stage 1+2 descendants bottom-up, and blocks subsequent writes', async () => {
     const ownerDb = testEnv
       .authenticatedContext('owner_uid', { email: 'owner@example.com', email_verified: true })
       .firestore();
 
-    // Delete parents while leaving their existing children untouched
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am')));
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1')));
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna')));
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'daily_discovery')));
-    await assertSucceeds(
-      deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'advisor_sessions', 'sess_1', 'messages', 'msg_1'))
-    );
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid', 'advisor_sessions', 'sess_1')));
+    const accountCleanup = await deleteUserAccountDataSafely(ownerDb as any, 'owner_uid', {
+      includeStage2: true,
+      clearLocalScope: false,
+    });
+    if (!accountCleanup.ok || !accountCleanup.userDocDeleted) {
+      throw new Error(`Expected full account cleanup to succeed: ${JSON.stringify(accountCleanup)}`);
+    }
 
-    // Creating new children under every deleted parent must fail
-    await assertFails(
-      setDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_am', 'items', 'p_new'), {
-        shelfId: 'shelf_am',
-        productId: 'p_new',
-        addedAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      setDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1', 'experience_logs', 'log_new'), {
-        id: 'log_new',
-        productId: 'p1',
-        date: '2026-11-26',
-        text: 'Should fail under deleted parent',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      setDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1', 'conflicting_notes', 'conf_new'), {
-        id: 'conf_new',
-        productId: 'p1',
-        sourceId: 'src_x',
-        note: 'Should fail under deleted parent',
-        recordedAt: '2026-11-26T00:00:00.000Z',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      setDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna', 'favorite_brands', 'brand_new'), {
-        brandId: 'brand_new',
-        brandName: 'Vichy',
-        createdAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      setDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna', 'disliked_traits', 'trait_new'), {
-        id: 'trait_new',
-        label: 'Pilling',
-        createdAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      setDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna', 'interaction_weights', 'w_new'), {
-        id: 'w_new',
-        dimension: 'brand',
-        key: 'Vichy',
-        weight: 2,
-        updatedAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      setDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna', 'interaction_history', 'evt_new'), {
-        id: 'evt_new',
-        productId: 'p1',
-        action: 'view',
-        recordedAt: '2026-11-26T00:00:00.000Z',
-        createdAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      setDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'daily_discovery', 'dismissals', 'p_new'), {
-        productId: 'p_new',
-        dateKey: '2026-11-26',
-        dismissedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      setDoc(doc(ownerDb, 'users', 'owner_uid', 'advisor_sessions', 'sess_1', 'messages', 'msg_new'), {
-        id: 'msg_new',
-        sessionId: 'sess_1',
-        seq: 1,
-        role: 'user',
-        text: 'Should fail under deleted session',
-        timestamp: '2026-11-26T00:00:00.000Z',
-        createdAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      setDoc(
-        doc(
-          ownerDb,
-          'users',
-          'owner_uid',
-          'advisor_sessions',
-          'sess_1',
-          'messages',
-          'msg_1',
-          'recommendations',
-          'p_new'
-        ),
-        {
-          messageId: 'msg_1',
-          productId: 'p_new',
-          rationale: 'Should fail under deleted message',
-          createdAt: serverTimestamp(),
-        }
-      )
-    );
-    await assertFails(
-      setDoc(
-        doc(
-          ownerDb,
-          'users',
-          'owner_uid',
-          'advisor_sessions',
-          'sess_1',
-          'messages',
-          'msg_1',
-          'conflict_notices',
-          'notice_new'
-        ),
-        {
-          id: 'notice_new',
-          messageId: 'msg_1',
-          severity: 'info',
-          titleEn: 'Blocked',
-          titleAr: 'محظور',
-          detailEn: 'Deleted parent message',
-          detailAr: 'رسالة أب محذوفة',
-          createdAt: serverTimestamp(),
-        }
-      )
-    );
-
-    // Updating surviving orphaned mutable children must fail because update rules enforce exists(parent)
-    await assertFails(
-      updateDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1', 'experience_logs', 'log_1'), {
-        text: 'Cannot update after library_meta deleted',
-        updatedAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      updateDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1', 'conflicting_notes', 'conf_1'), {
-        note: 'Cannot update after library_meta deleted',
-        updatedAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      updateDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna', 'interaction_weights', 'w_skincare'), {
-        weight: 9,
-        updatedAt: serverTimestamp(),
-      })
-    );
-    await assertFails(
-      updateDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'daily_discovery', 'dismissals', 'p1'), {
-        dateKey: '2026-11-27',
-        updatedAt: serverTimestamp(),
-      })
-    );
-
-    // Deleting /users/owner_uid blocks creating/updating top-level Stage 2 parents too
-    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', 'owner_uid')));
     await assertFails(
       setDoc(doc(ownerDb, 'users', 'owner_uid', 'shelves', 'shelf_after_user_del'), {
         id: 'shelf_after_user_del',
@@ -1822,6 +1497,85 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
     await assertFails(
       updateDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'reminder_prefs'), {
         discoveryDigest: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  // =========================================================================
+  // 16. Conflicting Notes `recordedAt` Validation (string | null)
+  // =========================================================================
+  it('16. Accepts recordedAt as ISO string or null on conflicting_notes and rejects empty strings', async () => {
+    const ownerDb = testEnv
+      .authenticatedContext('owner_uid', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1', 'conflicting_notes', 'conf_null'), {
+        id: 'conf_null',
+        productId: 'p1',
+        sourceId: 'legacy-unknown-ts',
+        note: 'Legacy note without known capture timestamp.',
+        recordedAt: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1', 'conflicting_notes', 'conf_iso'), {
+        id: 'conf_iso',
+        productId: 'p1',
+        sourceId: 'legacy-known-ts',
+        note: 'Legacy note with known capture timestamp.',
+        recordedAt: '2026-09-01T10:00:00.000Z',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', 'owner_uid', 'library_meta', 'p1', 'conflicting_notes', 'conf_empty'), {
+        id: 'conf_empty',
+        productId: 'p1',
+        sourceId: 'legacy-empty-ts',
+        note: 'Should reject empty string timestamp.',
+        recordedAt: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  // =========================================================================
+  // 17. Taste DNA `budgetMaxEgp` Semantics (0, null, positive vs <0 / >100000)
+  // =========================================================================
+  it('17. Enforces budgetMaxEgp domain [0, 100000] | null on preferences/taste_dna', async () => {
+    const ownerDb = testEnv
+      .authenticatedContext('owner_uid', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna'), {
+        budgetMaxEgp: 0,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna'), {
+        budgetMaxEgp: null,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna'), {
+        budgetMaxEgp: -1,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(ownerDb, 'users', 'owner_uid', 'preferences', 'taste_dna'), {
+        budgetMaxEgp: 100001,
         updatedAt: serverTimestamp(),
       })
     );

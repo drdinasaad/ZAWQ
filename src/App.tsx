@@ -1404,7 +1404,7 @@ export default function App() {
                 : `${tasteDna.skinConcerns.length} care priorities`
             );
           }
-          if (tasteDna.budgetMaxEgp) {
+          if (tasteDna.budgetMaxEgp !== null) {
             dnaSummaryParts.push(
               isAr ? `حتّى ${tasteDna.budgetMaxEgp.toLocaleString()} ج.م` : `Up to ${tasteDna.budgetMaxEgp.toLocaleString()} EGP`
             );

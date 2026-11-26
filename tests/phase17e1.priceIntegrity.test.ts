@@ -11,7 +11,11 @@ import { generateAdvisorReply } from '../src/services/beautyAdvisorEngine';
 import {
   DEFAULT_TASTE_DNA,
   computeTasteMatch,
+  loadTasteDNA,
+  saveTasteDNA,
 } from '../src/services/tasteDnaService';
+import { buildDeterministicBeforeYouBuy } from '../src/services/beforeYouBuyLocal';
+import { createMemoryStorage, resolveUserScope } from '../src/services/userStorage';
 import { INITIAL_PRODUCTS } from '../src/data/products';
 import { Product } from '../src/types';
 
@@ -233,4 +237,33 @@ test('Phase 1.7E.1 Test 5: tasteDnaService budget check treats estimated catalog
       false
     );
   }
+});
+
+test('Phase 1.7E.1 Test 6: budgetMaxEgp === 0 is preserved strictly across Taste DNA storage, matching, and Before You Buy', () => {
+  const storage = createMemoryStorage();
+  const scope = resolveUserScope('uid-zero-budget');
+  const saved = saveTasteDNA({ ...DEFAULT_TASTE_DNA, budgetMaxEgp: 0 }, scope, storage);
+  assert.equal(saved.budgetMaxEgp, 0);
+
+  const loaded = loadTasteDNA(scope, storage);
+  assert.equal(loaded.budgetMaxEgp, 0);
+
+  const freeSample = makeProduct({ id: 'free-item', priceEgp: 0 });
+  const paidItem = makeProduct({ id: 'paid-item', priceEgp: 50 });
+
+  const freeMatch = computeTasteMatch(freeSample, loaded, {});
+  assert.equal(freeMatch.passesBudget, true);
+  assert.ok(freeMatch.reasonsEn.some((r) => r.includes('0 EGP')));
+
+  const paidMatch = computeTasteMatch(paidItem, loaded, {});
+  assert.equal(paidMatch.passesBudget, false);
+  assert.ok(paidMatch.cautionsEn.some((c) => c.includes('0 EGP')));
+
+  const evalRes = buildDeterministicBeforeYouBuy({
+    product: paidItem,
+    catalog: [paidItem],
+    language: 'en',
+    tasteDna: loaded,
+  });
+  assert.ok(evalRes.limitations.some((l) => l.includes('0 EGP budget')));
 });

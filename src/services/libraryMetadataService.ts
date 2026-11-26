@@ -51,26 +51,50 @@ export function loadAllLibraryMeta(
       if (val && typeof val === 'object') {
         const v = val as Partial<ProductLibraryMeta>;
         const conflictingNotes = Array.isArray(v.conflictingNotes)
-          ? v.conflictingNotes.filter(
-              (c): c is ConflictingNoteEntry =>
-                Boolean(
-                  c &&
-                    typeof c.sourceId === 'string' &&
-                    typeof c.note === 'string' &&
-                    c.note.trim().length > 0 &&
-                    typeof c.updatedAt === 'string'
-                )
-            )
+          ? v.conflictingNotes
+              .map((raw): ConflictingNoteEntry | null => {
+                if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+                const c = raw as Partial<ConflictingNoteEntry> & { updatedAt?: unknown };
+                if (typeof c.sourceId !== 'string' || !c.sourceId.trim()) return null;
+                if (typeof c.note !== 'string' || !c.note.trim()) return null;
+                let recordedAt: string | null = null;
+                if (c.recordedAt !== undefined) {
+                  if (c.recordedAt === null) {
+                    recordedAt = null;
+                  } else if (typeof c.recordedAt === 'string' && c.recordedAt.trim().length > 0) {
+                    recordedAt = c.recordedAt.trim().slice(0, 64);
+                  } else {
+                    return null;
+                  }
+                } else if (typeof c.updatedAt === 'string' && c.updatedAt.trim().length > 0) {
+                  recordedAt = c.updatedAt.trim().slice(0, 64);
+                } else if (c.updatedAt !== undefined && c.updatedAt !== null && typeof c.updatedAt !== 'string') {
+                  return null;
+                }
+                return {
+                  sourceId: c.sourceId.trim().slice(0, 128),
+                  note: c.note.slice(0, 600),
+                  recordedAt,
+                };
+              })
+              .filter((entry): entry is ConflictingNoteEntry => entry !== null)
           : undefined;
         sanitized[id] = {
           personalNote: typeof v.personalNote === 'string' ? v.personalNote : '',
           experienceLogs: Array.isArray(v.experienceLogs)
             ? v.experienceLogs.filter(
                 (entry) =>
-                  entry &&
-                  typeof entry.id === 'string' &&
-                  typeof entry.text === 'string' &&
-                  typeof entry.date === 'string'
+                  Boolean(
+                    entry &&
+                      typeof entry === 'object' &&
+                      !Array.isArray(entry) &&
+                      typeof entry.id === 'string' &&
+                      entry.id.trim().length > 0 &&
+                      typeof entry.text === 'string' &&
+                      entry.text.trim().length > 0 &&
+                      typeof entry.date === 'string' &&
+                      entry.date.trim().length > 0
+                  )
               )
             : [],
           alreadyOwned: Boolean(v.alreadyOwned),

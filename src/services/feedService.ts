@@ -23,6 +23,7 @@ import {
 } from './userStorage';
 import { findProductByIdOrAlias, findRankByIdOrAlias } from './productIdentity';
 import { verifyFirebaseAdminAccess } from './adminAuthService';
+import { sanitizeImageUrl } from './catalogSanitizer';
 import type { Product, ProductStatus } from '../types';
 import type { TasteDNAProfile } from './tasteDnaService';
 
@@ -318,44 +319,111 @@ export function formatRelativeTimestamp(value: unknown, fallback = 'Recent'): st
   return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+const VALID_FEED_TIERS = new Set<FeedPost['tier']>(['favorite', 'recommend', 'maybe', 'skip']);
+
+function sanitizeLegacyCommentsList(raw: unknown): FeedComment[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: FeedComment[] = [];
+  for (const item of raw.slice(0, 50)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const c = item as Partial<FeedComment>;
+    if (typeof c.id !== 'string' || !c.id.trim() || typeof c.text !== 'string' || !c.text.trim()) {
+      continue;
+    }
+    cleaned.push({
+      id: c.id.trim().slice(0, 128),
+      ...(typeof c.postId === 'string' ? { postId: c.postId.slice(0, 128) } : {}),
+      ...(typeof c.authorUid === 'string' ? { authorUid: c.authorUid.slice(0, 128) } : {}),
+      userName: typeof c.userName === 'string' && c.userName.trim() ? c.userName.slice(0, 80) : 'Beauty Lover',
+      userAvatar: sanitizeImageUrl(typeof c.userAvatar === 'string' ? c.userAvatar : ''),
+      text: c.text.slice(0, 1000),
+      timestamp: typeof c.timestamp === 'string' && c.timestamp.trim() ? c.timestamp.slice(0, 64) : 'Recent',
+      ...(typeof c.createdAtMs === 'number' && Number.isFinite(c.createdAtMs) ? { createdAtMs: c.createdAtMs } : {}),
+      isEdited: Boolean(c.isEdited),
+      isAuthor: Boolean(c.isAuthor),
+      likesCount: typeof c.likesCount === 'number' && Number.isFinite(c.likesCount) && c.likesCount >= 0 ? c.likesCount : 0,
+      isLiked: Boolean(c.isLiked),
+    });
+  }
+  return cleaned;
+}
+
 /**
  * Maps a Firestore doc to FeedPost
  */
 export function mapDocToFeedPost(id: string, data: DocumentData): FeedPost {
-  const baseLikesCount = typeof data.likesCount === 'number' && data.likesCount >= 0 ? data.likesCount : 0;
-  const legacyComments = Array.isArray(data.comments) ? (data.comments as FeedComment[]) : [];
-  const createdAtLabel = data.timestamp || formatRelativeTimestamp(data.createdAt, 'Recent');
+  const baseLikesCount =
+    typeof data.likesCount === 'number' && Number.isFinite(data.likesCount) && data.likesCount >= 0
+      ? data.likesCount
+      : 0;
+  const legacyComments = sanitizeLegacyCommentsList(data.comments);
+  const createdAtLabel =
+    typeof data.timestamp === 'string' && data.timestamp.trim()
+      ? data.timestamp
+      : formatRelativeTimestamp(data.createdAt, 'Recent');
+
+  const safeAvatar =
+    sanitizeImageUrl(typeof data.userAvatar === 'string' ? data.userAvatar : '') ||
+    'https://placehold.co/120x120/0A1128/D4AF37?text=Z';
+  const safeProductImage =
+    sanitizeImageUrl(typeof data.productImage === 'string' ? data.productImage : '') ||
+    'https://placehold.co/400x400/0A1128/D4AF37?text=Product';
+  const safeBeforeImage =
+    typeof data.beforeImage === 'string' ? sanitizeImageUrl(data.beforeImage) || undefined : undefined;
+  const safeAfterImage =
+    typeof data.afterImage === 'string' ? sanitizeImageUrl(data.afterImage) || undefined : undefined;
+  const safeTags = Array.isArray(data.reviewerTasteTags)
+    ? data.reviewerTasteTags
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        .map((t) => t.trim().slice(0, 40))
+        .slice(0, 8)
+    : undefined;
 
   return {
-    id: id || data.id,
+    id: id || (typeof data.id === 'string' ? data.id : ''),
     authorUid: typeof data.authorUid === 'string' ? data.authorUid : undefined,
-    userName: data.userName || 'Beauty Lover',
-    userAvatar: data.userAvatar || 'https://placehold.co/120x120/0A1128/D4AF37?text=Z',
-    userCity: data.userCity || 'Cairo, Egypt',
-    userTag: data.userTag || 'Community Tester',
-    isVerified: Boolean(data.isVerified ?? true),
+    userName: typeof data.userName === 'string' && data.userName.trim() ? data.userName : 'Beauty Lover',
+    userAvatar: safeAvatar,
+    userCity: typeof data.userCity === 'string' && data.userCity.trim() ? data.userCity : 'Cairo, Egypt',
+    userTag: typeof data.userTag === 'string' && data.userTag.trim() ? data.userTag : 'Community Tester',
+    isVerified: data.isVerified === true,
     timestamp: createdAtLabel,
-    productId: data.productId || '',
-    productName: data.productName || 'Featured Product',
-    productBrand: data.productBrand || 'Zawq Brand',
-    productImage: data.productImage || 'https://placehold.co/400x400/0A1128/D4AF37?text=Product',
-    beforeImage: data.beforeImage,
-    afterImage: data.afterImage,
-    benefitTag: data.benefitTag,
-    rating: typeof data.rating === 'number' ? data.rating : 4.8,
-    samplePriceEgp: typeof data.samplePriceEgp === 'number' ? data.samplePriceEgp : 45,
-    tier: data.tier || 'favorite',
-    reviewTextEn: data.reviewTextEn || '',
-    reviewTextAr: data.reviewTextAr || '',
+    productId: typeof data.productId === 'string' ? data.productId : '',
+    productName: typeof data.productName === 'string' && data.productName.trim() ? data.productName : 'Featured Product',
+    productBrand: typeof data.productBrand === 'string' && data.productBrand.trim() ? data.productBrand : 'Zawq Brand',
+    productImage: safeProductImage,
+    beforeImage: safeBeforeImage,
+    afterImage: safeAfterImage,
+    benefitTag: typeof data.benefitTag === 'string' ? data.benefitTag : undefined,
+    rating:
+      typeof data.rating === 'number' && Number.isFinite(data.rating) && data.rating >= 0 && data.rating <= 5
+        ? data.rating
+        : 4.8,
+    samplePriceEgp:
+      typeof data.samplePriceEgp === 'number' && Number.isFinite(data.samplePriceEgp) && data.samplePriceEgp >= 0
+        ? data.samplePriceEgp
+        : 45,
+    tier:
+      typeof data.tier === 'string' && VALID_FEED_TIERS.has(data.tier as FeedPost['tier'])
+        ? (data.tier as FeedPost['tier'])
+        : 'favorite',
+    reviewTextEn: typeof data.reviewTextEn === 'string' ? data.reviewTextEn : '',
+    reviewTextAr: typeof data.reviewTextAr === 'string' ? data.reviewTextAr : '',
     likesCount: baseLikesCount,
     baseLikesCount,
     isLiked: false,
     isFollowed: Boolean(data.isFollowed),
     showTranslation: Boolean(data.showTranslation),
-    usageDuration: data.usageDuration,
-    reviewerSkinType: data.reviewerSkinType,
-    reviewerTasteTags: Array.isArray(data.reviewerTasteTags) ? data.reviewerTasteTags : undefined,
-    acquisitionType: data.acquisitionType,
+    usageDuration: typeof data.usageDuration === 'string' ? (data.usageDuration as FeedPost['usageDuration']) : undefined,
+    reviewerSkinType:
+      typeof data.reviewerSkinType === 'string'
+        ? (data.reviewerSkinType as FeedPost['reviewerSkinType'])
+        : undefined,
+    reviewerTasteTags: safeTags,
+    acquisitionType:
+      typeof data.acquisitionType === 'string'
+        ? (data.acquisitionType as FeedPost['acquisitionType'])
+        : undefined,
     isSponsored: Boolean(data.isSponsored),
     likedAspects: typeof data.likedAspects === 'string' ? data.likedAspects : undefined,
     dislikedAspects: typeof data.dislikedAspects === 'string' ? data.dislikedAspects : undefined,
@@ -880,7 +948,8 @@ export async function syncNewPostToFirestore(post: FeedPost): Promise<{ ok: bool
         v !== undefined &&
         k !== 'baseLikesCount' &&
         k !== 'legacyComments' &&
-        k !== 'isFirestoreBacked'
+        k !== 'isFirestoreBacked' &&
+        k !== 'isVerified'
       ) {
         cleanPayload[k] = v;
       }
@@ -888,6 +957,7 @@ export async function syncNewPostToFirestore(post: FeedPost): Promise<{ ok: bool
     await setDoc(doc(db, COLLECTION_NAME, post.id), {
       ...cleanPayload,
       authorUid: currentUser.uid,
+      isVerified: false,
       likesCount: 0,
       isLiked: false,
       comments: [],

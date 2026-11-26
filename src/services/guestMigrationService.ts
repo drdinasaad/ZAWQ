@@ -20,6 +20,7 @@ import { DEFAULT_TASTE_DNA, TasteDNAProfile } from './tasteDnaService';
 import { LibraryMetadataMap } from './libraryMetadataService';
 import { CustomShelf } from './store';
 import { loadRankTimestamps, saveRankTimestamps } from './librarySyncService';
+import { normalizeBudgetMaxEgp } from '../shared/budgetValidation';
 
 export const GUEST_MIGRATION_LEDGER_KEY = 'zawq_guest_migration_ledger_v1';
 
@@ -95,7 +96,7 @@ function hasCustomTasteDna(dna: Partial<TasteDNAProfile> | null): boolean {
       (Array.isArray(dna.texturePrefs) && dna.texturePrefs.length > 0) ||
       (Array.isArray(dna.favoriteBrands) && dna.favoriteBrands.length > 0) ||
       (Array.isArray(dna.avoidIngredients) && dna.avoidIngredients.length > 0) ||
-      typeof dna.budgetMaxEgp === 'number' ||
+      normalizeBudgetMaxEgp(dna.budgetMaxEgp) !== null ||
       (Array.isArray(dna.interactionSignals?.history) && dna.interactionSignals.history.length > 0)
   );
 }
@@ -417,7 +418,16 @@ export async function migrateGuestDataToAccount(params: {
     const targetTs = targetDna?.updatedAt ? Date.parse(targetDna.updatedAt) : 0;
     const guestTs = guestDna.updatedAt ? Date.parse(guestDna.updatedAt) : 0;
     if (targetBlank || (!Number.isNaN(guestTs) && guestTs > (Number.isNaN(targetTs) ? 0 : targetTs))) {
-      writeScopedJson(targetScope, USER_SCOPED_KEYS.TASTE_DNA, { ...DEFAULT_TASTE_DNA, ...guestDna }, storage);
+      writeScopedJson(
+        targetScope,
+        USER_SCOPED_KEYS.TASTE_DNA,
+        {
+          ...DEFAULT_TASTE_DNA,
+          ...guestDna,
+          budgetMaxEgp: normalizeBudgetMaxEgp(guestDna.budgetMaxEgp),
+        },
+        storage
+      );
       migratedTasteDna = true;
     } else {
       skippedCount += 1;

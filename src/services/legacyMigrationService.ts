@@ -786,13 +786,31 @@ export function migrateLegacyDataWithReview(options: {
         const cur = existingKey ? nextMeta[existingKey] : undefined;
 
         if (!cur) {
+          const normalizedInitialConflicts = Array.isArray(leg.conflictingNotes)
+            ? leg.conflictingNotes
+                .map((item): ConflictingNoteEntry | null => {
+                  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+                  const c = item as Partial<ConflictingNoteEntry> & { updatedAt?: unknown };
+                  if (typeof c.sourceId !== 'string' || !c.sourceId.trim()) return null;
+                  if (typeof c.note !== 'string' || !c.note.trim()) return null;
+                  const rawTs = c.recordedAt !== undefined ? c.recordedAt : c.updatedAt;
+                  const recordedAt =
+                    typeof rawTs === 'string' && rawTs.trim().length > 0 ? rawTs.trim().slice(0, 64) : null;
+                  return {
+                    sourceId: c.sourceId.trim().slice(0, 128),
+                    note: c.note.slice(0, 600),
+                    recordedAt,
+                  };
+                })
+                .filter((entry): entry is ConflictingNoteEntry => entry !== null)
+            : [];
           nextMeta[canonicalId] = {
             personalNote: typeof leg.personalNote === 'string' ? leg.personalNote : '',
             experienceLogs: Array.isArray(leg.experienceLogs) ? leg.experienceLogs : [],
             alreadyOwned: Boolean(leg.alreadyOwned),
             updatedAt: typeof leg.updatedAt === 'string' ? leg.updatedAt : nowIso,
-            ...(Array.isArray(leg.conflictingNotes) && leg.conflictingNotes.length > 0
-              ? { conflictingNotes: leg.conflictingNotes }
+            ...(normalizedInitialConflicts.length > 0
+              ? { conflictingNotes: normalizedInitialConflicts }
               : {}),
           };
           markImported(USER_SCOPED_KEYS.LIBRARY_META, productId);
@@ -827,22 +845,44 @@ export function migrateLegacyDataWithReview(options: {
 
         const curNote = typeof cur.personalNote === 'string' ? cur.personalNote.trim() : '';
         const legNote = typeof leg.personalNote === 'string' ? leg.personalNote.trim() : '';
-        const noteConflictCandidates: ConflictingNoteEntry[] = [
-          ...(Array.isArray(cur.conflictingNotes) ? cur.conflictingNotes : []),
-          ...(Array.isArray(leg.conflictingNotes) ? leg.conflictingNotes : []),
-        ];
+        const noteConflictCandidates: ConflictingNoteEntry[] = [];
+        const pushExistingConflicts = (list: unknown) => {
+          if (!Array.isArray(list)) return;
+          for (const item of list) {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+            const c = item as Partial<ConflictingNoteEntry> & { updatedAt?: unknown };
+            if (typeof c.sourceId !== 'string' || !c.sourceId.trim()) continue;
+            if (typeof c.note !== 'string' || !c.note.trim()) continue;
+            const rawTs = c.recordedAt !== undefined ? c.recordedAt : c.updatedAt;
+            const recordedAt =
+              typeof rawTs === 'string' && rawTs.trim().length > 0 ? rawTs.trim().slice(0, 64) : null;
+            noteConflictCandidates.push({
+              sourceId: c.sourceId.trim().slice(0, 128),
+              note: c.note.slice(0, 600),
+              recordedAt,
+            });
+          }
+        };
+        pushExistingConflicts(cur.conflictingNotes);
+        pushExistingConflicts(leg.conflictingNotes);
         if (curNote) {
           noteConflictCandidates.push({
             sourceId: existingKey || canonicalId,
-            note: cur.personalNote || curNote,
-            updatedAt: cur.updatedAt || '',
+            note: (cur.personalNote || curNote).slice(0, 600),
+            recordedAt:
+              typeof cur.updatedAt === 'string' && cur.updatedAt.trim().length > 0
+                ? cur.updatedAt.trim().slice(0, 64)
+                : null,
           });
         }
         if (legNote) {
           noteConflictCandidates.push({
             sourceId: productId,
-            note: leg.personalNote || legNote,
-            updatedAt: leg.updatedAt || '',
+            note: (leg.personalNote || legNote).slice(0, 600),
+            recordedAt:
+              typeof leg.updatedAt === 'string' && leg.updatedAt.trim().length > 0
+                ? leg.updatedAt.trim().slice(0, 64)
+                : null,
           });
         }
 

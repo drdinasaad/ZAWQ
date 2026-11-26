@@ -16,14 +16,16 @@ import {
   AdvisorConversationState,
   AdvisorTurn,
   detectTextLanguage,
-  extractConversationState,
   FallbackReason,
-  generateAdvisorReply,
-  inferPendingClarificationFromAssistant,
   PendingClarificationType,
-  resolveProductMentions,
   ShelfScanContext,
   STANDARD_ADVISOR_TOPICS,
+} from './src/shared/advisorConstants';
+import {
+  extractConversationState,
+  generateAdvisorReply,
+  inferPendingClarificationFromAssistant,
+  resolveProductMentions,
 } from './src/services/beautyAdvisorEngine';
 import {
   analyzeActiveConflicts,
@@ -1124,14 +1126,14 @@ ${catalogSummary}${focusContext}`;
           .map((p) => `${p.brand} ${p.name} (id: ${p.id})`)
           .join(', ');
 
+        const budgetPromptLabel =
+          budgetMaxEgp !== null && budgetMaxEgp !== undefined ? `${budgetMaxEgp} EGP` : 'flexible';
         const catalogSummary = buildCatalogSummary(35);
         const systemInstruction = `You are the Zawq (ذوق) Cosmetic Skin Routine Assistant in Egypt.
 Rules:
 - Respond in ${language === 'ar' ? 'Arabic' : 'English'}.
 - Build a gentle cosmetic AM/PM guidance plan strictly referencing ONLY verified catalog product IDs below.
-- Respect user sensitivities/ingredients to avoid (${sensitivities.join(', ') || 'none listed'}) and budget ceiling (${
-          budgetMaxEgp ? `${budgetMaxEgp} EGP` : 'flexible'
-        }).
+- Respect user sensitivities/ingredients to avoid (${sensitivities.join(', ') || 'none listed'}) and budget ceiling (${budgetPromptLabel}).
 - Factor in already owned products (${ownedNames || 'none reported'}) so the user avoids redundant purchases.
 - NEVER diagnose diseases, prescribe medication, or recommend exceeding safe exfoliant usage.
 Trusted Catalog:
@@ -1140,7 +1142,7 @@ ${catalogSummary}`;
         const userPrompt = `Primary cosmetic focus: ${concern || 'General skincare balance'}
 Skin type: ${skinType}
 Sensitivities/avoid: ${sensitivities.join(', ') || 'None specified'}
-Budget ceiling: ${budgetMaxEgp ? `${budgetMaxEgp} EGP` : 'No cap specified'}
+Budget ceiling: ${budgetMaxEgp !== null && budgetMaxEgp !== undefined ? `${budgetMaxEgp} EGP` : 'No cap specified'}
 Owned items: ${ownedNames || 'None'}
 Additional note: ${freeQuestion || 'None'}`;
 
@@ -1352,7 +1354,7 @@ SAVED USER CONTEXT:
 - Known skin type: ${advisorState.skinType === 'All' ? 'Not specified yet' : advisorState.skinType}
 - Concerns: ${skinConcerns.join(', ') || 'None specified'}
 - Ingredients/traits to avoid: ${avoidIngredients.join(', ') || 'None specified'}
-- Budget ceiling: ${budgetMaxEgp ? `${budgetMaxEgp} EGP` : 'Flexible'}
+- Budget ceiling: ${budgetMaxEgp !== null && budgetMaxEgp !== undefined ? `${budgetMaxEgp} EGP` : 'Flexible'}
 - Already owned products: ${ownedNames || 'None reported'}${scanContextStr}
 
 VERIFIED FOCUSED CATALOG (${focusedCatalog.itemCount} relevant entries):

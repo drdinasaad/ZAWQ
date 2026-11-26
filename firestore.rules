@@ -42,6 +42,121 @@ service cloud.firestore {
       );
     }
 
+    function isStringListUpTo10(arr, maxItemLen) {
+      return arr is list
+        && arr.size() <= 10
+        && (arr.size() <= 0 || (arr[0] is string && arr[0].size() <= maxItemLen))
+        && (arr.size() <= 1 || (arr[1] is string && arr[1].size() <= maxItemLen))
+        && (arr.size() <= 2 || (arr[2] is string && arr[2].size() <= maxItemLen))
+        && (arr.size() <= 3 || (arr[3] is string && arr[3].size() <= maxItemLen))
+        && (arr.size() <= 4 || (arr[4] is string && arr[4].size() <= maxItemLen))
+        && (arr.size() <= 5 || (arr[5] is string && arr[5].size() <= maxItemLen))
+        && (arr.size() <= 6 || (arr[6] is string && arr[6].size() <= maxItemLen))
+        && (arr.size() <= 7 || (arr[7] is string && arr[7].size() <= maxItemLen))
+        && (arr.size() <= 8 || (arr[8] is string && arr[8].size() <= maxItemLen))
+        && (arr.size() <= 9 || (arr[9] is string && arr[9].size() <= maxItemLen));
+    }
+
+    function isStringListUpTo12(arr, maxItemLen) {
+      return isStringListUpTo10(arr.size() <= 10 ? arr : arr[0:10], maxItemLen)
+        && arr.size() <= 12
+        && (arr.size() <= 10 || (arr[10] is string && arr[10].size() <= maxItemLen))
+        && (arr.size() <= 11 || (arr[11] is string && arr[11].size() <= maxItemLen));
+    }
+
+    function isStringListUpTo20(arr) {
+      return arr is list
+        && arr.size() <= 20
+        && (arr.size() <= 0 || arr[0] is string)
+        && (arr.size() <= 1 || arr[1] is string)
+        && (arr.size() <= 2 || arr[2] is string)
+        && (arr.size() <= 3 || arr[3] is string)
+        && (arr.size() <= 4 || arr[4] is string)
+        && (arr.size() <= 5 || arr[5] is string)
+        && (arr.size() <= 6 || arr[6] is string)
+        && (arr.size() <= 7 || arr[7] is string)
+        && (arr.size() <= 8 || arr[8] is string)
+        && (arr.size() <= 9 || arr[9] is string)
+        && (arr.size() <= 10 || arr[10] is string)
+        && (arr.size() <= 11 || arr[11] is string)
+        && (arr.size() <= 12 || arr[12] is string)
+        && (arr.size() <= 13 || arr[13] is string)
+        && (arr.size() <= 14 || arr[14] is string)
+        && (arr.size() <= 15 || arr[15] is string)
+        && (arr.size() <= 16 || arr[16] is string)
+        && (arr.size() <= 17 || arr[17] is string)
+        && (arr.size() <= 18 || arr[18] is string)
+        && (arr.size() <= 19 || arr[19] is string);
+    }
+
+    function isBenefitListUpTo20(arr) {
+      return arr is list
+        && arr.size() <= 20
+        && (arr.size() <= 0 || arr[0] is string || arr[0] is map)
+        && (arr.size() <= 1 || arr[1] is string || arr[1] is map)
+        && (arr.size() <= 2 || arr[2] is string || arr[2] is map)
+        && (arr.size() <= 3 || arr[3] is string || arr[3] is map)
+        && (arr.size() <= 4 || arr[4] is string || arr[4] is map)
+        && (arr.size() <= 5 || arr[5] is string || arr[5] is map)
+        && (arr.size() <= 6 || arr[6] is string || arr[6] is map)
+        && (arr.size() <= 7 || arr[7] is string || arr[7] is map)
+        && (arr.size() <= 8 || arr[8] is string || arr[8] is map)
+        && (arr.size() <= 9 || arr[9] is string || arr[9] is map)
+        && (arr.size() <= 10 || arr[10] is string || arr[10] is map)
+        && (arr.size() <= 11 || arr[11] is string || arr[11] is map)
+        && (arr.size() <= 12 || arr[12] is string || arr[12] is map)
+        && (arr.size() <= 13 || arr[13] is string || arr[13] is map)
+        && (arr.size() <= 14 || arr[14] is string || arr[14] is map)
+        && (arr.size() <= 15 || arr[15] is string || arr[15] is map)
+        && (arr.size() <= 16 || arr[16] is string || arr[16] is map)
+        && (arr.size() <= 17 || arr[17] is string || arr[17] is map)
+        && (arr.size() <= 18 || arr[18] is string || arr[18] is map)
+        && (arr.size() <= 19 || arr[19] is string || arr[19] is map);
+    }
+
+    function isValidSharedShelfEntry(shelf) {
+      return shelf is map
+        && shelf.keys().hasAll(['id', 'name', 'productIds'])
+        && shelf.keys().hasOnly(['id', 'name', 'description', 'coverImage', 'productIds', 'createdAt'])
+        && shelf.id is string && shelf.id.size() >= 1 && shelf.id.size() <= 64
+        && shelf.name is string && shelf.name.size() >= 1 && shelf.name.size() <= 80
+        && (!('description' in shelf) || (shelf.description is string && shelf.description.size() <= 300))
+        && (!('coverImage' in shelf) || (shelf.coverImage is string && shelf.coverImage.size() <= 500))
+        && shelf.productIds is list && shelf.productIds.size() <= 100
+        && (shelf.productIds.size() == 0 || shelf.productIds[0] is string)
+        && (!('createdAt' in shelf) || (shelf.createdAt is string && shelf.createdAt.size() <= 64));
+    }
+
+    function isValidSharedShelvesList(shelves) {
+      return shelves is list
+        && shelves.size() <= 25
+        && (shelves.size() <= 0 || isValidSharedShelfEntry(shelves[0]))
+        && (shelves.size() <= 1 || isValidSharedShelfEntry(shelves[1]))
+        && (shelves.size() <= 2 || isValidSharedShelfEntry(shelves[2]))
+        && (shelves.size() <= 3 || isValidSharedShelfEntry(shelves[3]))
+        && (shelves.size() <= 4 || isValidSharedShelfEntry(shelves[4]))
+        && (shelves.size() <= 5 || isValidSharedShelfEntry(shelves[5]))
+        && (shelves.size() <= 6 || isValidSharedShelfEntry(shelves[6]))
+        && (shelves.size() <= 7 || isValidSharedShelfEntry(shelves[7]))
+        && (shelves.size() <= 8 || isValidSharedShelfEntry(shelves[8]))
+        && (shelves.size() <= 9 || isValidSharedShelfEntry(shelves[9]))
+        && (shelves.size() <= 10 || isValidSharedShelfEntry(shelves[10]))
+        && (shelves.size() <= 11 || isValidSharedShelfEntry(shelves[11]))
+        && (shelves.size() <= 12 || isValidSharedShelfEntry(shelves[12]))
+        && (shelves.size() <= 13 || isValidSharedShelfEntry(shelves[13]))
+        && (shelves.size() <= 14 || isValidSharedShelfEntry(shelves[14]))
+        && (shelves.size() <= 15 || isValidSharedShelfEntry(shelves[15]))
+        && (shelves.size() <= 16 || isValidSharedShelfEntry(shelves[16]))
+        && (shelves.size() <= 17 || isValidSharedShelfEntry(shelves[17]))
+        && (shelves.size() <= 18 || isValidSharedShelfEntry(shelves[18]))
+        && (shelves.size() <= 19 || isValidSharedShelfEntry(shelves[19]))
+        && (shelves.size() <= 20 || isValidSharedShelfEntry(shelves[20]))
+        && (shelves.size() <= 21 || isValidSharedShelfEntry(shelves[21]))
+        && (shelves.size() <= 22 || isValidSharedShelfEntry(shelves[22]))
+        && (shelves.size() <= 23 || isValidSharedShelfEntry(shelves[23]))
+        && (shelves.size() <= 24 || isValidSharedShelfEntry(shelves[24]));
+    }
+
     // 3. Entity Validation Blueprints (No existing()/diff() inside create/shared validators)
     function isValidAdminUser(data) {
       return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
@@ -61,7 +176,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'displayName', 'email', 'photoURL', 'emailVerified',
           'username', 'bio', 'isLibraryPublic', 'shareWishlist', 'shareShelves',
-          'createdAt', 'updatedAt'
+          'deletingAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
@@ -73,6 +188,7 @@ service cloud.firestore {
         && data.isLibraryPublic is bool
         && data.shareWishlist is bool
         && data.shareShelves is bool
+        && (!('deletingAt' in data) || data.deletingAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -110,12 +226,12 @@ service cloud.firestore {
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 600))
         && (!('description' in data) || (data.description is string && data.description.size() <= 2000))
         && (!('descriptionAr' in data) || (data.descriptionAr is string && data.descriptionAr.size() <= 2000))
-        && (!('skinTypes' in data) || (data.skinTypes is list && data.skinTypes.size() <= 10 && (data.skinTypes.size() == 0 || data.skinTypes[0] is string)))
-        && (!('galleryUrls' in data) || (data.galleryUrls is list && data.galleryUrls.size() <= 10 && (data.galleryUrls.size() == 0 || data.galleryUrls[0] is string)))
-        && (!('benefits' in data) || (data.benefits is list && data.benefits.size() <= 20 && (data.benefits.size() == 0 || data.benefits[0] is string)))
+        && (!('skinTypes' in data) || isStringListUpTo10(data.skinTypes, 40))
+        && (!('galleryUrls' in data) || isStringListUpTo10(data.galleryUrls, 600))
+        && (!('benefits' in data) || isBenefitListUpTo20(data.benefits))
         && (!('ingredients' in data) || (data.ingredients is list && data.ingredients.size() <= 60 && (data.ingredients.size() == 0 || data.ingredients[0] is string)))
-        && (!('claims' in data) || (data.claims is list && data.claims.size() <= 20 && (data.claims.size() == 0 || data.claims[0] is string)))
-        && (!('limitations' in data) || (data.limitations is list && data.limitations.size() <= 20 && (data.limitations.size() == 0 || data.limitations[0] is string)))
+        && (!('claims' in data) || isStringListUpTo20(data.claims))
+        && (!('limitations' in data) || isStringListUpTo20(data.limitations))
         && (!('availabilityStatus' in data) || data.availabilityStatus in ['in_stock', 'out_of_stock', 'unavailable']);
     }
 
@@ -151,8 +267,10 @@ service cloud.firestore {
         && data.isPublic is bool
         && data.shareWishlist is bool
         && data.shareShelves is bool
+        // CEL limitation: Firestore rules cannot iterate arbitrary map values in data.ranks;
+        // ranks keys/statuses are further validated by client read/write normalization.
         && data.ranks is map && data.ranks.size() <= 500
-        && data.shelves is list && data.shelves.size() <= 25 && (data.shelves.size() == 0 || data.shelves[0] is map)
+        && isValidSharedShelvesList(data.shelves)
         && (!('ecoPoints' in data) || (data.ecoPoints is number && data.ecoPoints >= 0))
         && data.updatedAt is timestamp;
     }
@@ -186,7 +304,7 @@ service cloud.firestore {
         && (!('reviewTextAr' in data) || (data.reviewTextAr is string && data.reviewTextAr.size() <= 2000))
         && (!('likedAspects' in data) || (data.likedAspects is string && data.likedAspects.size() <= 500))
         && (!('dislikedAspects' in data) || (data.dislikedAspects is string && data.dislikedAspects.size() <= 500))
-        && (!('reviewerTasteTags' in data) || (data.reviewerTasteTags is list && data.reviewerTasteTags.size() <= 12 && (data.reviewerTasteTags.size() == 0 || data.reviewerTasteTags[0] is string)));
+        && (!('reviewerTasteTags' in data) || isStringListUpTo12(data.reviewerTasteTags, 64));
     }
 
     function isValidFeedPostCreate(data, postId) {
@@ -270,6 +388,7 @@ service cloud.firestore {
       allow create: if isValidId(uid)
         && isOwner(uid)
         && isValidUser(incoming())
+        && !('deletingAt' in incoming())
         && incoming().uid == uid
         && incoming().uid == request.auth.uid
         && incoming().email == request.auth.token.email
@@ -281,20 +400,37 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && !('deletingAt' in existing())
         && (
-          isAdmin() ||
           (
             isOwner(uid)
-            && incoming().email == request.auth.token.email
-            && incoming().emailVerified == request.auth.token.email_verified
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'email', 'photoURL', 'emailVerified',
-              'username', 'bio', 'isLibraryPublic', 'shareWishlist',
-              'shareShelves', 'updatedAt'
-            ])
+            && incoming().email == existing().email
+            && incoming().emailVerified == existing().emailVerified
+            && 'deletingAt' in incoming()
+            && incoming().deletingAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['deletingAt', 'updatedAt'])
+          ) ||
+          (
+            !('deletingAt' in incoming()) && (
+              isAdmin() ||
+              (
+                isOwner(uid)
+                && incoming().email == request.auth.token.email
+                && incoming().emailVerified == request.auth.token.email_verified
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'email', 'photoURL', 'emailVerified',
+                  'username', 'bio', 'isLibraryPublic', 'shareWishlist',
+                  'shareShelves', 'updatedAt'
+                ])
+              )
+            )
           )
         );
-      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      // Two-phase locked owner-only delete (blocks admin and accidental un-locked parent delete)
+      allow delete: if isValidId(uid)
+        && isOwner(uid)
+        && 'deletingAt' in existing()
+        && existing().deletingAt is timestamp;
 
       match /library/{productId} {
         allow get: if isValidId(uid) && isValidId(productId) && (isOwner(uid) || isAdmin());
@@ -303,6 +439,7 @@ service cloud.firestore {
           && isValidId(productId)
           && isOwner(uid)
           && exists(/databases/$(database)/documents/users/$(uid))
+          && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
           && isValidUserLibraryItem(incoming())
           && incoming().productId == productId
           && incoming().updatedAt == request.time;
@@ -317,6 +454,7 @@ service cloud.firestore {
             (
               isOwner(uid)
               && exists(/databases/$(database)/documents/users/$(uid))
+              && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
               && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'updatedAt'])
             )
           );
@@ -399,6 +537,7 @@ service cloud.firestore {
       allow create: if isVerified()
         && isValidId(postId)
         && isValidFeedPostCreate(incoming(), postId)
+        && (!('isVerified' in incoming()) || incoming().isVerified == false || isAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerified()

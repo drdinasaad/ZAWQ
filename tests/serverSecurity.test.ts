@@ -553,7 +553,59 @@ describe('Z-02E — Consolidated Security & Regression Suite (Z-02B + Z-02C + Z-
       assert.equal(r415.status, 415);
       assert.equal((await r415.json()).error, 'UNSUPPORTED_MEDIA_TYPE');
 
+      // Invalid budgetMaxEgp values (-1, 100001, '500') rejected before AI calls
+      for (const badBudget of [-1, 100001, '500']) {
+        const rAdvBad = await fetch(`${baseUrl}/api/ai/advisor`, {
+          method: 'POST',
+          headers: authHeader,
+          body: JSON.stringify({
+            messages: [{ role: 'user', text: 'Hydrating cleanser' }],
+            language: 'en',
+            tasteDna: { budgetMaxEgp: badBudget },
+          }),
+        });
+        assert.equal(rAdvBad.status, 400, `advisor should reject budgetMaxEgp=${String(badBudget)}`);
+
+        const rSkinBad = await fetch(`${baseUrl}/api/ai/skin-assistant`, {
+          method: 'POST',
+          headers: authHeader,
+          body: JSON.stringify({
+            skinType: 'Oily',
+            concern: 'Pores',
+            language: 'en',
+            budgetMaxEgp: badBudget,
+          }),
+        });
+        assert.equal(rSkinBad.status, 400, `skin-assistant should reject budgetMaxEgp=${String(badBudget)}`);
+      }
+
       assert.equal(aiHarness.getCallCount(), 0);
+
+      // Valid budgetMaxEgp: 0 and null are accepted on both /api/ai/advisor and /api/ai/skin-assistant
+      for (const okBudget of [0, null]) {
+        const rAdvOk = await fetch(`${baseUrl}/api/ai/advisor`, {
+          method: 'POST',
+          headers: authHeader,
+          body: JSON.stringify({
+            messages: [{ role: 'user', text: 'Hydrating cleanser' }],
+            language: 'en',
+            tasteDna: { budgetMaxEgp: okBudget },
+          }),
+        });
+        assert.equal(rAdvOk.status, 200, `advisor should accept budgetMaxEgp=${String(okBudget)}`);
+
+        const rSkinOk = await fetch(`${baseUrl}/api/ai/skin-assistant`, {
+          method: 'POST',
+          headers: authHeader,
+          body: JSON.stringify({
+            skinType: 'Oily',
+            concern: 'Pores',
+            language: 'en',
+            budgetMaxEgp: okBudget,
+          }),
+        });
+        assert.equal(rSkinOk.status, 200, `skin-assistant should accept budgetMaxEgp=${String(okBudget)}`);
+      }
     });
   });
 

@@ -4,7 +4,9 @@ import {
   AdvisorTurn,
   PendingClarificationType,
   ShelfScanContext,
-} from '../../src/services/beautyAdvisorEngine';
+  VALID_PENDING_CLARIFICATION_SET,
+} from '../../src/shared/advisorConstants';
+import { validateBudgetMaxEgp } from '../../src/shared/budgetValidation';
 import { SupportedImageMime, validateShelfImagePayload } from '../imageValidation';
 
 export interface ValidationFailure {
@@ -21,20 +23,6 @@ export interface ValidationSuccess<T> {
 }
 
 export type ValidationResult<T> = ValidationSuccess<T> | ValidationFailure;
-
-const VALID_PENDING_CLARIFICATIONS = new Set<string>([
-  'general_subject',
-  'product_disambiguation',
-  'product_name',
-  'product_goal',
-  'shine_subject',
-  'facial_shine_detail',
-  'gaps_area',
-  'acne_type',
-  'routine_skintype',
-  'hair_area',
-  'shelf_item',
-]);
 
 function fail(
   status: 400 | 404 | 413 | 415,
@@ -218,18 +206,11 @@ function validateTasteDnaField(raw: unknown): ValidationResult<ParsedTasteDnaInp
   const brandsRes = validateStringArray(raw.favoriteBrands, 'tasteDna.favoriteBrands', 16, 60);
   if (!brandsRes.ok) return brandsRes;
 
-  let budgetMaxEgp: number | null = null;
-  if (raw.budgetMaxEgp !== undefined && raw.budgetMaxEgp !== null) {
-    if (
-      typeof raw.budgetMaxEgp !== 'number' ||
-      !Number.isFinite(raw.budgetMaxEgp) ||
-      raw.budgetMaxEgp <= 0 ||
-      raw.budgetMaxEgp > 100_000
-    ) {
-      return invalidInput('Field "tasteDna.budgetMaxEgp" must be a positive number up to 100000.');
-    }
-    budgetMaxEgp = raw.budgetMaxEgp;
+  const budgetRes = validateBudgetMaxEgp(raw.budgetMaxEgp);
+  if (!budgetRes.ok) {
+    return invalidInput('Field "tasteDna.budgetMaxEgp" must be a finite number between 0 and 100000, or null.');
   }
+  const budgetMaxEgp = budgetRes.value;
 
   return {
     ok: true,
@@ -497,18 +478,11 @@ export function validateSkinAssistantBody(
   const sensitivitiesRes = validateStringArray(body.sensitivities, 'sensitivities', 8, 80);
   if (!sensitivitiesRes.ok) return sensitivitiesRes;
 
-  let budgetMaxEgp: number | null = null;
-  if (body.budgetMaxEgp !== undefined && body.budgetMaxEgp !== null) {
-    if (
-      typeof body.budgetMaxEgp !== 'number' ||
-      !Number.isFinite(body.budgetMaxEgp) ||
-      body.budgetMaxEgp < 50 ||
-      body.budgetMaxEgp > 20_000
-    ) {
-      return invalidInput('Field "budgetMaxEgp" must be a finite number between 50 and 20000.');
-    }
-    budgetMaxEgp = body.budgetMaxEgp;
+  const budgetRes = validateBudgetMaxEgp(body.budgetMaxEgp);
+  if (!budgetRes.ok) {
+    return invalidInput(budgetRes.reason);
   }
+  const budgetMaxEgp = budgetRes.value;
 
   const ownedRes = validateCatalogProductIdArray(body.ownedProductIds, 'ownedProductIds', 40, trustedCatalog);
   if (!ownedRes.ok) return ownedRes;
@@ -718,7 +692,7 @@ export function validateAdvisorBody(
     if (m.pendingClarification !== undefined && m.pendingClarification !== null) {
       if (
         typeof m.pendingClarification !== 'string' ||
-        !VALID_PENDING_CLARIFICATIONS.has(m.pendingClarification)
+        !VALID_PENDING_CLARIFICATION_SET.has(m.pendingClarification)
       ) {
         return invalidInput(`Invalid "pendingClarification" value in messages[${i}].`);
       }

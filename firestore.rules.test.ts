@@ -907,4 +907,132 @@ describe('ZAWQ Firestore Security Rules - Phase 1.5 Local Emulator Test Suite', 
       getDocs(query(collection(anonDb, 'shared_libraries'), where('username', '==', 'private_user')))
     );
   });
+
+  it('Edge Case #7: blocks client isVerified spoofing on feed_posts create while allowing admin-verified posts', async () => {
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+
+    await assertFails(
+      setDoc(doc(userDb, 'feed_posts', 'post_spoof_verified'), {
+        id: 'post_spoof_verified',
+        authorUid: 'user_1',
+        userName: 'Nourhan',
+        productId: 'p1',
+        tier: 'favorite',
+        isVerified: true,
+        likesCount: 0,
+        isLiked: false,
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(userDb, 'feed_posts', 'post_unverified_ok'), {
+        id: 'post_unverified_ok',
+        authorUid: 'user_1',
+        userName: 'Nourhan',
+        productId: 'p1',
+        tier: 'favorite',
+        isVerified: false,
+        likesCount: 0,
+        isLiked: false,
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    const adminDb = testEnv
+      .authenticatedContext('admin_1', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'feed_posts', 'post_admin_verified'), {
+        id: 'post_admin_verified',
+        authorUid: 'admin_1',
+        userName: 'Dina Admin',
+        productId: 'p1',
+        tier: 'favorite',
+        isVerified: true,
+        likesCount: 0,
+        isLiked: false,
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('Edge Case #8: enforces full-list validation on products.skinTypes and shared_libraries.shelves (rejects bad element [1])', async () => {
+    const adminDb = testEnv
+      .authenticatedContext('admin_1', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+
+    await assertFails(
+      setDoc(doc(adminDb, 'products', 'p_bad_skin'), {
+        id: 'p_bad_skin',
+        name: 'Serum',
+        brand: 'Brand',
+        category: 'Skincare',
+        skinTypes: ['Sensitive', 42],
+      })
+    );
+
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+
+    await assertFails(
+      setDoc(doc(userDb, 'shared_libraries', 'user1_bad_shelf'), {
+        ownerUid: 'user_1',
+        username: 'user1_bad_shelf',
+        displayName: 'User One',
+        isPublic: true,
+        shareWishlist: false,
+        shareShelves: true,
+        ranks: {},
+        shelves: [
+          { id: 's1', name: 'Valid Shelf', productIds: ['p1'] },
+          { id: 's2', productIds: ['p1'] },
+        ],
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('Edge Case #9: enforces two-phase deletingAt lock & write-freeze on /users/{uid} and denies admin delete', async () => {
+    const adminDb = testEnv
+      .authenticatedContext('admin_1', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+    const victimDb = testEnv
+      .authenticatedContext('victim_uid', { email: 'victim@example.com', email_verified: true })
+      .firestore();
+
+    // Admin and un-locked owner cannot directly delete /users/victim_uid
+    await assertFails(deleteDoc(doc(adminDb, 'users', 'victim_uid')));
+    await assertFails(deleteDoc(doc(victimDb, 'users', 'victim_uid')));
+
+    // Phase 1: owner sets deletingAt -> freezes child writes under library/*
+    await assertSucceeds(
+      updateDoc(doc(victimDb, 'users', 'victim_uid'), {
+        deletingAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(victimDb, 'users', 'victim_uid', 'library', 'p_new'), {
+        productId: 'p_new',
+        category: 'favorite',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Phase 2: cleanup library/* then delete /users/victim_uid succeeds for owner
+    await assertSucceeds(deleteDoc(doc(victimDb, 'users', 'victim_uid', 'library', 'p1')));
+    await assertSucceeds(deleteDoc(doc(victimDb, 'users', 'victim_uid')));
+  });
 });
+

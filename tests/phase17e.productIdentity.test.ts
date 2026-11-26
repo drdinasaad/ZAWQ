@@ -309,6 +309,54 @@ test('Test 3: Idempotent normalization and conflict-preserving policy on ranks &
   });
   assert.deepEqual(shared.ranks, { 'beauty-of-joseon-glow-serum-propolis-niacinamide': 'recommend' });
   assert.deepEqual(shared.shelves?.[0].productIds, ['beauty-of-joseon-glow-serum-propolis-niacinamide']);
+
+  // conflictingNotes.recordedAt preserves known timestamps cleanly and sets null when unknown
+  const knownRecorded = mergedSnail.conflictingNotes?.map((c) => c.recordedAt).sort();
+  assert.deepEqual(knownRecorded, ['2026-09-01T10:00:00.000Z', '2026-09-20T10:00:00.000Z']);
+
+  const unknownTimestampConflict = normalizeLibraryMetadataMapWithReport(
+    {
+      'cosrx-snail-96': {
+        personalNote: 'Note A without timestamp',
+        experienceLogs: [],
+        alreadyOwned: false,
+        updatedAt: '',
+      },
+      'cosrx-advanced-snail-96-mucin-power-essence': {
+        personalNote: 'Note B without timestamp',
+        experienceLogs: [],
+        alreadyOwned: false,
+        updatedAt: '',
+      },
+    },
+    '2026-11-19T00:00:00.000Z'
+  );
+  const unknownMerged = unknownTimestampConflict.metaMap['cosrx-advanced-snail-96-mucin-power-essence'];
+  assert.equal(unknownMerged.conflictingNotes?.length, 2);
+  for (const entry of unknownMerged.conflictingNotes || []) {
+    assert.equal(entry.recordedAt, null, 'Missing timestamps must stay null rather than fabricating nowIso or ""');
+  }
+
+  // Malformed/null shelf entries never throw in normalizers
+  const resilientShelves = normalizeCustomShelves([
+    null as unknown as { id: string; productIds: string[] },
+    { id: 'ok', productIds: ['ord-niacinamide', 123 as unknown as string] },
+  ]);
+  assert.equal(resilientShelves.length, 1);
+  assert.equal(resilientShelves[0].id, 'ok');
+  assert.deepEqual(resilientShelves[0].productIds, ['the-ordinary-niacinamide-10-zinc-1']);
+
+  const resilientShared = normalizeSharedLibraryProfile({
+    username: 'dina',
+    displayName: 'Dina',
+    isPublic: true,
+    shareWishlist: true,
+    shareShelves: true,
+    ranks: { 'boj-glow-serum': 'recommend' },
+    shelves: [null as unknown as NonNullable<SharedLibraryProfile['shelves']>[number]],
+    updatedAt: '2026-05-01',
+  });
+  assert.deepEqual(resilientShared.shelves, []);
 });
 
 test('Test 4: libraryMetadataService reads & writes identically via legacy or canonical IDs in UID scope', () => {

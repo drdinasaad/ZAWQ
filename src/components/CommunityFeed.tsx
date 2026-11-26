@@ -897,7 +897,8 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       userAvatar: activeAuthorAvatar,
       userCity: 'Cairo, Egypt',
       userTag: `${newPostSkinType} Skin`,
-      isVerified: Boolean(userProfile.emailVerified),
+      // Server rules enforce isVerified == false on client post creation (admin-only badge).
+      isVerified: false,
       timestamp: isAr ? 'الآن' : 'Just now',
       productId: matchedProd.id,
       productName: matchedProd.name,

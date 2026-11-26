@@ -16,6 +16,7 @@ import {
   resolveCanonicalProductId,
 } from './productIdentity';
 import { classifyCatalogProductPrice } from './catalogSanitizer';
+import { normalizeBudgetMaxEgp } from '../shared/budgetValidation';
 
 export interface TasteInteractionLog {
   productId: string;
@@ -93,30 +94,100 @@ export const DEFAULT_TASTE_DNA: TasteDNAProfile = {
 
 const clampWeight = (val: number) => Math.max(-15, Math.min(25, val));
 
+const sanitizeStringArray = (val: unknown, maxLen = 25, maxChars = 80): string[] =>
+  Array.isArray(val)
+    ? val
+        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        .map((x) => x.trim().slice(0, maxChars))
+        .slice(0, maxLen)
+    : [];
+
+const sanitizeWeightsMap = (val: unknown): Record<string, number> => {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return {};
+  const cleaned: Record<string, number> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (!k || typeof v !== 'number' || !Number.isFinite(v)) continue;
+    cleaned[k.slice(0, 80)] = clampWeight(v);
+  }
+  return cleaned;
+};
+
+const VALID_HISTORY_ACTIONS = new Set<TasteInteractionLog['action']>([
+  'favorite',
+  'recommend',
+  'maybe',
+  'skip',
+  'wishlist',
+  'owned',
+  'view',
+  'dismiss_daily',
+]);
+
+const sanitizeInteractionHistory = (val: unknown): TasteInteractionLog[] => {
+  if (!Array.isArray(val)) return [];
+  const cleaned: TasteInteractionLog[] = [];
+  for (const item of val.slice(0, 50)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const raw = item as Partial<TasteInteractionLog>;
+    if (
+      typeof raw.productId !== 'string' ||
+      !raw.productId.trim() ||
+      typeof raw.action !== 'string' ||
+      !VALID_HISTORY_ACTIONS.has(raw.action as TasteInteractionLog['action']) ||
+      typeof raw.at !== 'string' ||
+      !raw.at.trim()
+    ) {
+      continue;
+    }
+    cleaned.push({
+      productId: raw.productId.trim().slice(0, 128),
+      action: raw.action as TasteInteractionLog['action'],
+      at: raw.at.trim().slice(0, 64),
+    });
+  }
+  return cleaned;
+};
+
+const VALID_SKIN_TYPES = new Set<TasteDNAProfile['skinType']>([
+  'All',
+  'Oily',
+  'Dry',
+  'Combination',
+  'Sensitive',
+  'Normal',
+]);
+
 export function loadTasteDNA(
   scope: StorageScope = getActiveStorageScope(),
   storage: StorageLike | null = getDefaultStorage()
 ): TasteDNAProfile {
   try {
     const parsed = readScopedJson<Partial<TasteDNAProfile> | null>(scope, STORAGE_KEY, null, storage);
-    if (!parsed || typeof parsed !== 'object') return DEFAULT_TASTE_DNA;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return DEFAULT_TASTE_DNA;
     return {
       ...DEFAULT_TASTE_DNA,
       ...parsed,
-      interests: Array.isArray(parsed.interests) ? parsed.interests : [],
-      skinConcerns: Array.isArray(parsed.skinConcerns) ? parsed.skinConcerns : [],
-      fragrancePrefs: Array.isArray(parsed.fragrancePrefs) ? parsed.fragrancePrefs : [],
-      texturePrefs: Array.isArray(parsed.texturePrefs) ? parsed.texturePrefs : [],
-      favoriteBrands: Array.isArray(parsed.favoriteBrands) ? parsed.favoriteBrands : [],
-      avoidIngredients: Array.isArray(parsed.avoidIngredients) ? parsed.avoidIngredients : [],
-      dislikedTraits: Array.isArray(parsed.dislikedTraits) ? parsed.dislikedTraits : [],
-      budgetMaxEgp: typeof parsed.budgetMaxEgp === 'number' && parsed.budgetMaxEgp > 0 ? parsed.budgetMaxEgp : null,
+      skinType:
+        typeof parsed.skinType === 'string' && VALID_SKIN_TYPES.has(parsed.skinType as TasteDNAProfile['skinType'])
+          ? (parsed.skinType as TasteDNAProfile['skinType'])
+          : 'All',
+      interests: sanitizeStringArray(parsed.interests, 10, 40),
+      skinConcerns: sanitizeStringArray(parsed.skinConcerns, 12, 60),
+      fragrancePrefs: sanitizeStringArray(parsed.fragrancePrefs, 12, 60),
+      texturePrefs: sanitizeStringArray(parsed.texturePrefs, 12, 60),
+      favoriteBrands: sanitizeStringArray(parsed.favoriteBrands, 30, 80),
+      avoidIngredients: sanitizeStringArray(parsed.avoidIngredients, 20, 80),
+      dislikedTraits: sanitizeStringArray(parsed.dislikedTraits, 20, 80),
+      budgetMaxEgp: normalizeBudgetMaxEgp(parsed.budgetMaxEgp),
+      onboardingCompleted: Boolean(parsed.onboardingCompleted),
+      onboardingDismissed: Boolean(parsed.onboardingDismissed),
       interactionSignals: {
-        categoryWeights: parsed.interactionSignals?.categoryWeights || {},
-        brandWeights: parsed.interactionSignals?.brandWeights || {},
-        ingredientWeights: parsed.interactionSignals?.ingredientWeights || {},
-        history: Array.isArray(parsed.interactionSignals?.history) ? parsed.interactionSignals.history : [],
+        categoryWeights: sanitizeWeightsMap(parsed.interactionSignals?.categoryWeights),
+        brandWeights: sanitizeWeightsMap(parsed.interactionSignals?.brandWeights),
+        ingredientWeights: sanitizeWeightsMap(parsed.interactionSignals?.ingredientWeights),
+        history: sanitizeInteractionHistory(parsed.interactionSignals?.history),
       },
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : DEFAULT_TASTE_DNA.updatedAt,
     };
   } catch {
     return DEFAULT_TASTE_DNA;
@@ -129,7 +200,26 @@ export function saveTasteDNA(
   storage: StorageLike | null = getDefaultStorage()
 ): TasteDNAProfile {
   const next: TasteDNAProfile = {
+    ...DEFAULT_TASTE_DNA,
     ...profile,
+    skinType:
+      typeof profile.skinType === 'string' && VALID_SKIN_TYPES.has(profile.skinType)
+        ? profile.skinType
+        : 'All',
+    interests: sanitizeStringArray(profile.interests, 10, 40),
+    skinConcerns: sanitizeStringArray(profile.skinConcerns, 12, 60),
+    fragrancePrefs: sanitizeStringArray(profile.fragrancePrefs, 12, 60),
+    texturePrefs: sanitizeStringArray(profile.texturePrefs, 12, 60),
+    favoriteBrands: sanitizeStringArray(profile.favoriteBrands, 30, 80),
+    avoidIngredients: sanitizeStringArray(profile.avoidIngredients, 20, 80),
+    dislikedTraits: sanitizeStringArray(profile.dislikedTraits, 20, 80),
+    budgetMaxEgp: normalizeBudgetMaxEgp(profile.budgetMaxEgp),
+    interactionSignals: {
+      categoryWeights: sanitizeWeightsMap(profile.interactionSignals?.categoryWeights),
+      brandWeights: sanitizeWeightsMap(profile.interactionSignals?.brandWeights),
+      ingredientWeights: sanitizeWeightsMap(profile.interactionSignals?.ingredientWeights),
+      history: sanitizeInteractionHistory(profile.interactionSignals?.history),
+    },
     updatedAt: new Date().toISOString(),
   };
   writeScopedJson(scope, STORAGE_KEY, next, storage);
@@ -376,7 +466,7 @@ export function computeTasteMatch(
   // Estimated catalog prices yield preliminary/indicative guidance only (never confirmed fit or verified savings).
   let passesBudget = true;
   if (profile.budgetMaxEgp !== null) {
-    const full = typeof product.priceEgp === 'number' && Number.isFinite(product.priceEgp) && product.priceEgp > 0
+    const full = typeof product.priceEgp === 'number' && Number.isFinite(product.priceEgp) && product.priceEgp >= 0
       ? product.priceEgp
       : null;
     const priceStatus = classifyCatalogProductPrice(product);

@@ -23,15 +23,15 @@ import {
   getMedicalRedFlagNotice,
   hasMedicalRedFlags,
 } from '../services/ingredientRules';
+import { generateAdvisorReply } from '../services/beautyAdvisorEngine';
 import {
   AdvisorRecommendation,
   AdvisorSource,
   detectTextLanguage,
   FallbackReason,
-  generateAdvisorReply,
   PendingClarificationType,
   ShelfScanContext,
-} from '../services/beautyAdvisorEngine';
+} from '../shared/advisorConstants';
 import { BathroomShelfScanner, ShelfScanResult } from './BathroomShelfScanner';
 import { useAuth } from '../contexts/AuthContext';
 import { postAuthenticatedJson } from '../services/apiClient';

@@ -213,7 +213,8 @@ export type ConflictDomain = 'ranks' | 'library_meta' | 'shared_library';
 export interface ConflictingNoteEntry {
   sourceId: string;
   note: string;
-  updatedAt: string;
+  /** Original capture timestamp (ISO string) when known, or `null` when unavailable. */
+  recordedAt: string | null;
 }
 
 export interface ProductConflictRecord {
@@ -339,6 +340,12 @@ export interface GenericProductLibraryMeta {
   conflictingNotes?: ConflictingNoteEntry[];
 }
 
+function normalizeNullableRecordedAt(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed.slice(0, 64) : null;
+}
+
 export function normalizeLibraryMetadataMapWithReport<T extends GenericProductLibraryMeta>(
   metaMap: Record<string, T> | null | undefined,
   detectedAt = new Date().toISOString()
@@ -354,7 +361,7 @@ export function normalizeLibraryMetadataMapWithReport<T extends GenericProductLi
 
   const grouped = new Map<string, Array<{ rawId: string; meta: T }>>();
   for (const [rawId, meta] of Object.entries(metaMap)) {
-    if (!rawId || !meta || typeof meta !== 'object') continue;
+    if (!rawId || !meta || typeof meta !== 'object' || Array.isArray(meta)) continue;
     const canonicalId = resolveCanonicalProductId(rawId);
     const bucket = grouped.get(canonicalId) || [];
     bucket.push({ rawId, meta });
@@ -374,12 +381,21 @@ export function normalizeLibraryMetadataMapWithReport<T extends GenericProductLi
       for (const entry of meta.experienceLogs) {
         if (
           entry &&
+          typeof entry === 'object' &&
+          !Array.isArray(entry) &&
           typeof entry.id === 'string' &&
+          entry.id.trim().length > 0 &&
           typeof entry.text === 'string' &&
+          entry.text.trim().length > 0 &&
           typeof entry.date === 'string' &&
+          entry.date.trim().length > 0 &&
           !logsById.has(entry.id)
         ) {
-          logsById.set(entry.id, entry);
+          logsById.set(entry.id, {
+            id: entry.id.trim().slice(0, 128),
+            text: entry.text.slice(0, 400),
+            date: entry.date.trim().slice(0, 64),
+          });
         }
       }
     }
@@ -397,36 +413,41 @@ export function normalizeLibraryMetadataMapWithReport<T extends GenericProductLi
     // 4. Merge personal notes non-destructively (preserve conflicts in conflictingNotes)
     const noteCandidates: ConflictingNoteEntry[] = [];
     const seenSourceAndNote = new Set<string>();
-    const addCandidate = (sourceId: string, note: string, entryUpdatedAt: string) => {
+    const addCandidate = (sourceId: string, note: string, entryRecordedAt: string | null) => {
+      const trimmedSource = sourceId.trim();
       const trimmed = note.trim();
-      if (!trimmed) return;
-      const dedupeKey = `${sourceId}::${trimmed}`;
+      if (!trimmedSource || !trimmed) return;
+      const dedupeKey = `${trimmedSource}::${trimmed}`;
       if (seenSourceAndNote.has(dedupeKey)) return;
       seenSourceAndNote.add(dedupeKey);
       noteCandidates.push({
-        sourceId,
+        sourceId: trimmedSource.slice(0, 128),
         note: note.slice(0, 600),
-        updatedAt: entryUpdatedAt || '',
+        recordedAt: normalizeNullableRecordedAt(entryRecordedAt),
       });
     };
 
     for (const { rawId, meta } of orderedEntries) {
       if (typeof meta.personalNote === 'string' && meta.personalNote.trim()) {
-        addCandidate(rawId, meta.personalNote, typeof meta.updatedAt === 'string' ? meta.updatedAt : '');
+        addCandidate(rawId, meta.personalNote, normalizeNullableRecordedAt(meta.updatedAt));
       }
       if (Array.isArray(meta.conflictingNotes)) {
         for (const existingConflict of meta.conflictingNotes) {
           if (
             existingConflict &&
+            typeof existingConflict === 'object' &&
+            !Array.isArray(existingConflict) &&
             typeof existingConflict.sourceId === 'string' &&
+            existingConflict.sourceId.trim() &&
             typeof existingConflict.note === 'string' &&
             existingConflict.note.trim()
           ) {
-            addCandidate(
-              existingConflict.sourceId,
-              existingConflict.note,
-              typeof existingConflict.updatedAt === 'string' ? existingConflict.updatedAt : ''
-            );
+            const legacyRaw = existingConflict as ConflictingNoteEntry & { updatedAt?: unknown };
+            const recordedAt =
+              legacyRaw.recordedAt !== undefined
+                ? normalizeNullableRecordedAt(legacyRaw.recordedAt)
+                : normalizeNullableRecordedAt(legacyRaw.updatedAt);
+            addCandidate(existingConflict.sourceId, existingConflict.note, recordedAt);
           }
         }
       }
@@ -489,13 +510,25 @@ export function normalizeCustomShelves<
   T extends { id: string; productIds: string[]; coverImage?: string }
 >(shelves: readonly T[]): T[] {
   if (!Array.isArray(shelves)) return [];
-  return shelves.map((shelf) => ({
-    ...shelf,
-    ...(typeof shelf.coverImage === 'string'
-      ? { coverImage: sanitizeImageUrl(shelf.coverImage) }
-      : {}),
-    productIds: deduplicateProductIdsCanonical(Array.isArray(shelf.productIds) ? shelf.productIds : []),
-  }));
+  const cleaned: T[] = [];
+  for (const shelf of shelves) {
+    if (!shelf || typeof shelf !== 'object' || Array.isArray(shelf)) continue;
+    if (typeof shelf.id !== 'string' || !shelf.id.trim()) continue;
+    const rawProductIds = Array.isArray(shelf.productIds)
+      ? (shelf.productIds as unknown[]).filter(
+          (id: unknown): id is string => typeof id === 'string' && id.trim().length > 0
+        )
+      : [];
+    cleaned.push({
+      ...shelf,
+      id: shelf.id.trim().slice(0, 64),
+      ...(typeof shelf.coverImage === 'string'
+        ? { coverImage: sanitizeImageUrl(shelf.coverImage) }
+        : {}),
+      productIds: deduplicateProductIdsCanonical(rawProductIds),
+    });
+  }
+  return cleaned;
 }
 
 export function normalizeLastViewedProductId(productId: string | null | undefined): string | null {
@@ -504,19 +537,55 @@ export function normalizeLastViewedProductId(productId: string | null | undefine
 }
 
 export function normalizeSharedLibraryProfile(profile: SharedLibraryProfile): SharedLibraryProfile {
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+    return {
+      username: '',
+      displayName: 'Zawq Member',
+      isPublic: false,
+      shareWishlist: false,
+      shareShelves: false,
+      ranks: {},
+      updatedAt: '',
+    };
+  }
   const { ranks } = normalizeUserRanksWithReport(profile.ranks || {});
   const normalizedShelves = Array.isArray(profile.shelves)
-    ? profile.shelves.map((shelf) => ({
-        ...shelf,
-        coverImage: sanitizeImageUrl(shelf.coverImage),
-        productIds: deduplicateProductIdsCanonical(Array.isArray(shelf.productIds) ? shelf.productIds : []),
-      }))
+    ? profile.shelves
+        .filter(
+          (shelf): shelf is NonNullable<SharedLibraryProfile['shelves']>[number] =>
+            Boolean(shelf && typeof shelf === 'object' && !Array.isArray(shelf) && typeof shelf.id === 'string' && shelf.id.trim())
+        )
+        .slice(0, 25)
+        .map((shelf) => ({
+          id: shelf.id.trim().slice(0, 64),
+          name: typeof shelf.name === 'string' && shelf.name.trim() ? shelf.name.slice(0, 80) : 'Shelf',
+          description: typeof shelf.description === 'string' ? shelf.description.slice(0, 280) : '',
+          coverImage: sanitizeImageUrl(typeof shelf.coverImage === 'string' ? shelf.coverImage : '').slice(0, 500),
+          productIds: deduplicateProductIdsCanonical(
+            Array.isArray(shelf.productIds)
+              ? shelf.productIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 100)
+              : []
+          ),
+          createdAt: typeof shelf.createdAt === 'string' ? shelf.createdAt.slice(0, 64) : '',
+        }))
     : undefined;
 
   return {
     ...profile,
+    ...(typeof profile.ownerUid === 'string' ? { ownerUid: profile.ownerUid } : {}),
+    username: typeof profile.username === 'string' ? profile.username : '',
+    displayName: typeof profile.displayName === 'string' && profile.displayName.trim() ? profile.displayName : 'Zawq Member',
+    ...(typeof profile.bio === 'string' ? { bio: profile.bio } : {}),
+    ...(typeof profile.avatarUrl === 'string' ? { avatarUrl: sanitizeImageUrl(profile.avatarUrl) } : {}),
+    isPublic: Boolean(profile.isPublic),
+    shareWishlist: Boolean(profile.shareWishlist),
+    shareShelves: Boolean(profile.shareShelves),
     ranks,
     ...(normalizedShelves !== undefined ? { shelves: normalizedShelves } : {}),
+    ...(typeof profile.ecoPoints === 'number' && Number.isFinite(profile.ecoPoints)
+      ? { ecoPoints: Math.max(0, profile.ecoPoints) }
+      : {}),
+    updatedAt: typeof profile.updatedAt === 'string' ? profile.updatedAt : '',
   };
 }
 

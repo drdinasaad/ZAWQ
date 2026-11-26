@@ -294,16 +294,25 @@ export async function publishSharedLibraryWithDeps(
   }
 
   const publicShelves: CustomShelf[] = profile.shareShelves
-    ? (profile.shelves || []).slice(0, 25).map((shelf) => ({
-        id: String(shelf.id).slice(0, 64),
-        name: String(shelf.name).slice(0, 80),
-        description: shelf.description ? String(shelf.description).slice(0, 280) : '',
-        coverImage: sanitizeImageUrl(shelf.coverImage).slice(0, 500),
-        productIds: Array.isArray(shelf.productIds)
-          ? shelf.productIds.slice(0, 100).map((id) => String(id).slice(0, 128))
-          : [],
-        createdAt: String(shelf.createdAt || '').slice(0, 64),
-      }))
+    ? (Array.isArray(profile.shelves) ? profile.shelves : [])
+        .filter(
+          (shelf): shelf is CustomShelf =>
+            Boolean(shelf && typeof shelf === 'object' && !Array.isArray(shelf) && typeof shelf.id === 'string' && shelf.id.trim())
+        )
+        .slice(0, 25)
+        .map((shelf) => ({
+          id: shelf.id.trim().slice(0, 64),
+          name: typeof shelf.name === 'string' && shelf.name.trim() ? shelf.name.slice(0, 80) : 'Shelf',
+          description: typeof shelf.description === 'string' ? shelf.description.slice(0, 280) : '',
+          coverImage: sanitizeImageUrl(typeof shelf.coverImage === 'string' ? shelf.coverImage : '').slice(0, 500),
+          productIds: Array.isArray(shelf.productIds)
+            ? shelf.productIds
+                .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                .slice(0, 100)
+                .map((id) => id.trim().slice(0, 128))
+            : [],
+          createdAt: typeof shelf.createdAt === 'string' ? shelf.createdAt.slice(0, 64) : '',
+        }))
     : [];
 
   // Verify existing shared_libraries/{username} ownership BEFORE updating and preserve existing fields
@@ -450,7 +459,23 @@ export async function fetchSharedLibraryDetailedWithDeps(
           ? rawUpdated
           : new Date().toISOString();
       const data: SharedLibraryProfile = {
-        ...(raw as unknown as SharedLibraryProfile),
+        ...(typeof raw.ownerUid === 'string' ? { ownerUid: raw.ownerUid } : {}),
+        username: typeof raw.username === 'string' ? raw.username : cleanUsername,
+        displayName:
+          typeof raw.displayName === 'string' && raw.displayName.trim() ? raw.displayName : cleanUsername,
+        bio: typeof raw.bio === 'string' ? raw.bio : '',
+        avatarUrl: sanitizeImageUrl(typeof raw.avatarUrl === 'string' ? raw.avatarUrl : ''),
+        isPublic: raw.isPublic === true,
+        shareWishlist: Boolean(raw.shareWishlist),
+        shareShelves: Boolean(raw.shareShelves),
+        ranks:
+          raw.ranks && typeof raw.ranks === 'object' && !Array.isArray(raw.ranks)
+            ? (raw.ranks as Record<string, ProductStatus>)
+            : {},
+        ...(Array.isArray(raw.shelves) ? { shelves: raw.shelves as CustomShelf[] } : {}),
+        ...(typeof raw.ecoPoints === 'number' && Number.isFinite(raw.ecoPoints)
+          ? { ecoPoints: Math.max(0, raw.ecoPoints) }
+          : {}),
         updatedAt: normalizedUpdatedAt,
       };
       const normalizedData = normalizeSharedLibraryProfile(data);
@@ -478,9 +503,15 @@ export async function fetchSharedLibraryDetailedWithDeps(
     try {
       const local = storage.getItem(getScopedSharedLibKey(scope, cleanUsername));
       if (local) {
-        const parsed = JSON.parse(local) as SharedLibraryProfile;
-        if (parsed.isPublic === true || (currentUser?.uid && parsed.ownerUid === currentUser.uid)) {
-          return { profile: normalizeSharedLibraryProfile(parsed), accessDenied: false };
+        const parsed = JSON.parse(local) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const normalizedCached = normalizeSharedLibraryProfile(parsed as SharedLibraryProfile);
+          if (
+            normalizedCached.isPublic === true ||
+            (currentUser?.uid && normalizedCached.ownerUid === currentUser.uid)
+          ) {
+            return { profile: normalizedCached, accessDenied: false };
+          }
         }
       }
     } catch {

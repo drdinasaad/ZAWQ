@@ -6,7 +6,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { INITIAL_PRODUCTS } from '../src/data/products';
-import { INITIAL_FEED_POSTS, FeedPost } from '../src/services/feedService';
+import { INITIAL_FEED_POSTS, FeedPost, mapDocToFeedPost } from '../src/services/feedService';
 import { SocialPostCard } from '../src/components/social/SocialPostCard';
 import { SocialMemberProfileView } from '../src/components/social/SocialMemberProfileView';
 import {
@@ -584,5 +584,41 @@ test('Social 6: CommunityChatRoom bubbles/timestamps, SocialPostCard 4-tier hier
   assert.ok(feedHtml.includes('lg:grid-cols-[minmax(0,1fr)_320px]'));
   assert.ok(feedHtml.includes('data-testid="friends-feed-stream"'));
   assert.ok(feedHtml.includes('flex flex-col gap-5 w-full'));
+});
+
+test('Social 7: mapDocToFeedPost never defaults isVerified to true, sanitizes URLs & legacy comments, and syncNewPostToFirestore forces isVerified: false', () => {
+  const unverified = mapDocToFeedPost('post-unverified', {
+    userName: 'New Reviewer',
+    productName: 'Barrier Balm',
+    productBrand: 'Zawq',
+    userAvatar: 'javascript:alert(1)',
+    productImage: 'http://insecure.example.com/pic.jpg',
+    comments: [
+      null,
+      { id: '', text: 'missing id' },
+      { id: 'c-valid', text: 'Helpful post!', userName: 'Friend' },
+    ],
+  });
+  assert.equal(unverified.isVerified, false);
+  assert.equal(unverified.userAvatar.startsWith('https://'), true);
+  assert.equal(unverified.productImage.startsWith('https://'), true);
+  assert.equal(unverified.comments.length, 1);
+  assert.equal(unverified.comments[0].id, 'c-valid');
+
+  const stringTruthy = mapDocToFeedPost('post-spoofed', {
+    isVerified: 'true',
+  });
+  assert.equal(stringTruthy.isVerified, false);
+
+  const verifiedAdminSeed = mapDocToFeedPost('post-verified', {
+    isVerified: true,
+  });
+  assert.equal(verifiedAdminSeed.isVerified, true);
+
+  const feedServiceSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/services/feedService.ts'),
+    'utf8'
+  );
+  assert.match(feedServiceSource, /syncNewPostToFirestore[\s\S]*isVerified:\s*false,/);
 });
 
