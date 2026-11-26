@@ -4,12 +4,12 @@ import {
   Heart,
   MessageCircle,
   UserPlus,
-  Check,
   Sparkles,
   ExternalLink,
   ChevronRight,
-  SlidersHorizontal,
+  ChevronLeft,
 } from 'lucide-react';
+import { AvatarWithFallback } from './social/AvatarWithFallback';
 
 export interface SocialNotification {
   id: string;
@@ -117,9 +117,8 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
   onNavigateToCommunity,
   onUnreadCountChange,
   language,
-  theme,
+  theme: _theme,
 }) => {
-  const isDark = theme === 'dark';
   const [filter, setFilter] = useState<'all' | 'comment' | 'like' | 'follow'>('all');
   const [notifications, setNotifications] = useState<SocialNotification[]>(INITIAL_SOCIAL_NOTIFICATIONS);
 
@@ -147,36 +146,29 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#0A1128]/75 backdrop-blur-sm animate-in fade-in duration-200">
       <div
-        className={`relative w-full max-w-lg rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[88vh] ${
-          isDark
-            ? 'bg-[#0A1128] border-[#1C2541] text-[#F5F5F0]'
-            : 'bg-white border-[#E5E5DF] text-[#0A1128]'
-        }`}
+        dir={language === 'ar' ? 'rtl' : 'ltr'}
+        className="relative w-full max-w-lg rounded-2xl border border-[#E5DFD3] bg-[#FFFFFF] text-[#0A1128] shadow-2xl overflow-hidden flex flex-col max-h-[88vh] text-start"
       >
         {/* Header */}
-        <div
-          className={`p-4 sm:p-5 border-b flex items-center justify-between shrink-0 ${
-            isDark ? 'border-slate-800 bg-[#070D1E]' : 'border-[#E5E5DF] bg-[#FAF9F5]'
-          }`}
-        >
+        <div className="p-4 sm:p-5 border-b border-[#E5DFD3] bg-[#FAF8F4] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-[#D4AF37]/15 flex items-center justify-center text-[#D4AF37]">
+            <div className="w-8 h-8 rounded-full bg-[#D4AF37]/15 flex items-center justify-center text-[#8C6D1F]">
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold font-serif-brand">
+                <h3 className="text-base font-bold font-serif-brand text-[#0A1128]">
                   {language === 'ar' ? 'إشعارات المجتمع' : 'Social Notifications'}
                 </h3>
                 {unreadCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#D4AF37] text-slate-950">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#D4AF37] text-[#0A1128]">
                     {unreadCount} {language === 'ar' ? 'جديد' : 'New'}
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[#5C6478]">
                 {language === 'ar'
                   ? 'التعليقات، الإعجابات، والمتابعون الجدد'
                   : 'Comments, Likes, & New Followers'}
@@ -188,19 +180,15 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
             {unreadCount > 0 && (
               <button
                 onClick={markAllAsRead}
-                className="text-xs text-[#D4AF37] hover:underline font-semibold cursor-pointer hidden sm:block"
+                className="text-xs text-[#8C6D1F] hover:text-[#0A1128] hover:underline font-semibold cursor-pointer hidden sm:block"
               >
                 {language === 'ar' ? 'تحديد الكل كمقروء' : 'Mark all read'}
               </button>
             )}
             <button
               onClick={onClose}
-              className={`p-1.5 rounded-full transition-colors cursor-pointer ${
-                isDark
-                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-              }`}
-              aria-label="Close"
+              className="p-1.5 rounded-full transition-colors cursor-pointer text-[#5C6478] hover:text-[#0A1128] hover:bg-[#EFEAE0]"
+              aria-label={language === 'ar' ? 'إغلاق' : 'Close'}
             >
               <X className="w-5 h-5" />
             </button>
@@ -208,19 +196,13 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
         </div>
 
         {/* Filter Pills */}
-        <div
-          className={`px-4 py-2.5 border-b flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0 ${
-            isDark ? 'border-slate-800/80 bg-[#090F24]' : 'border-slate-200 bg-slate-50'
-          }`}
-        >
+        <div className="px-4 py-2.5 border-b border-[#E5DFD3] bg-[#FFFFFF] flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
           <button
             onClick={() => setFilter('all')}
             className={`px-3 py-1 rounded-full text-xs font-semibold transition-all shrink-0 cursor-pointer ${
               filter === 'all'
-                ? 'bg-[#D4AF37] text-slate-950 shadow-sm'
-                : isDark
-                ? 'bg-slate-800/80 text-slate-300 hover:text-white'
-                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900 hover:border-slate-300'
+                ? 'bg-[#0A1128] text-[#FFFFFF] shadow-sm'
+                : 'bg-[#FAF8F4] text-[#4A5568] border border-[#E5DFD3] hover:text-[#0A1128] hover:border-[#D4AF37]'
             }`}
           >
             {language === 'ar' ? 'الكل' : 'All'} ({notifications.length})
@@ -230,10 +212,8 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
             onClick={() => setFilter('comment')}
             className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all shrink-0 cursor-pointer ${
               filter === 'comment'
-                ? 'bg-[#D4AF37] text-slate-950 shadow-sm'
-                : isDark
-                ? 'bg-slate-800/80 text-slate-300 hover:text-white'
-                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900 hover:border-slate-300'
+                ? 'bg-[#0A1128] text-[#FFFFFF] shadow-sm'
+                : 'bg-[#FAF8F4] text-[#4A5568] border border-[#E5DFD3] hover:text-[#0A1128] hover:border-[#D4AF37]'
             }`}
           >
             <MessageCircle className="w-3.5 h-3.5" />
@@ -244,10 +224,8 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
             onClick={() => setFilter('like')}
             className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all shrink-0 cursor-pointer ${
               filter === 'like'
-                ? 'bg-[#D4AF37] text-slate-950 shadow-sm'
-                : isDark
-                ? 'bg-slate-800/80 text-slate-300 hover:text-white'
-                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900 hover:border-slate-300'
+                ? 'bg-[#0A1128] text-[#FFFFFF] shadow-sm'
+                : 'bg-[#FAF8F4] text-[#4A5568] border border-[#E5DFD3] hover:text-[#0A1128] hover:border-[#D4AF37]'
             }`}
           >
             <Heart className="w-3.5 h-3.5" />
@@ -258,10 +236,8 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
             onClick={() => setFilter('follow')}
             className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all shrink-0 cursor-pointer ${
               filter === 'follow'
-                ? 'bg-[#D4AF37] text-slate-950 shadow-sm'
-                : isDark
-                ? 'bg-slate-800/80 text-slate-300 hover:text-white'
-                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900 hover:border-slate-300'
+                ? 'bg-[#0A1128] text-[#FFFFFF] shadow-sm'
+                : 'bg-[#FAF8F4] text-[#4A5568] border border-[#E5DFD3] hover:text-[#0A1128] hover:border-[#D4AF37]'
             }`}
           >
             <UserPlus className="w-3.5 h-3.5" />
@@ -270,10 +246,10 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
         </div>
 
         {/* Notification List */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5 divide-y divide-slate-800/30">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2 bg-[#FFFFFF]">
           {filteredNotifications.length === 0 ? (
-            <div className="py-12 text-center text-slate-400">
-              <MessageCircle className="w-8 h-8 mx-auto text-slate-600 mb-2 opacity-50" />
+            <div className="py-12 text-center text-[#5C6478]">
+              <MessageCircle className="w-8 h-8 mx-auto text-[#8C6D1F]/50 mb-2" />
               <p className="text-sm font-medium">
                 {language === 'ar' ? 'لا توجد إشعارات في هذا التصنيف' : 'No notifications in this category'}
               </p>
@@ -289,26 +265,22 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
                     onClose();
                   }
                 }}
-                className={`pt-2.5 first:pt-0 p-2.5 rounded-2xl transition-all cursor-pointer flex items-start gap-3 group ${
+                className={`p-3 rounded-2xl transition-all cursor-pointer flex items-start gap-3 group border ${
                   n.unread
-                    ? isDark
-                      ? 'bg-[#10192d] border border-[#D4AF37]/30'
-                      : 'bg-amber-50/50 border border-[#D4AF37]/40'
-                    : isDark
-                    ? 'hover:bg-slate-800/40 border border-transparent'
-                    : 'hover:bg-slate-50 border border-transparent'
+                    ? 'bg-[#FAF8F4] border-[#D4AF37]/45'
+                    : 'bg-[#FFFFFF] hover:bg-[#FAF8F4] border-transparent hover:border-[#E5DFD3]'
                 }`}
               >
                 {/* User Avatar with Badge */}
                 <div className="relative shrink-0 mt-0.5">
-                  <img
+                  <AvatarWithFallback
                     src={n.user.avatar}
-                    alt={n.user.name}
-                    className="w-10 h-10 rounded-full object-cover border border-slate-700"
-                    referrerPolicy="no-referrer"
+                    name={n.user.name}
+                    sizeClass="w-10 h-10"
+                    className="border border-[#D4AF37]/50"
                   />
                   <span
-                    className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center text-[10px] text-white shadow-md ${
+                    className={`absolute -bottom-1 -end-1 w-5 h-5 rounded-full flex items-center justify-center text-[10px] text-white shadow-md ${
                       n.type === 'like'
                         ? 'bg-rose-500'
                         : n.type === 'comment'
@@ -325,33 +297,31 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
                 {/* Content */}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className={`text-xs font-bold group-hover:text-[#D4AF37] transition-colors ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
+                    <span className="text-xs font-bold text-[#0A1128] group-hover:text-[#8C6D1F] transition-colors">
                       {n.user.name}
                     </span>
-                    <span className="text-[11px] text-slate-400 font-mono">{n.user.handle}</span>
+                    <span className="text-[11px] text-[#5C6478] font-mono">{n.user.handle}</span>
                     {n.unread && (
-                      <span className="w-2 h-2 rounded-full bg-[#D4AF37] ml-auto shrink-0" />
+                      <span className="w-2 h-2 rounded-full bg-[#D4AF37] ms-auto shrink-0" />
                     )}
                   </div>
 
-                  <p className={`text-xs mt-1 leading-relaxed font-arabic ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                  <p className="text-xs mt-1 leading-relaxed font-arabic text-[#2D3748]">
                     {language === 'ar' ? n.contentAr : n.content}
                   </p>
 
                   {n.targetPreview && (
-                    <div
-                      className={`mt-2 p-2 rounded-xl text-[11px] border flex items-center justify-between ${
-                        isDark
-                          ? 'bg-[#070D1E] border-slate-800 text-slate-400'
-                          : 'bg-white border-slate-200 text-slate-600'
-                      }`}
-                    >
-                      <span className="truncate">{n.targetPreview}</span>
-                      <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#D4AF37]" />
+                    <div className="mt-2 p-2 rounded-xl text-[11px] border bg-[#FFFFFF] border-[#E5DFD3] text-[#4A5568] flex items-center justify-between gap-2">
+                      <span className="truncate font-medium">{n.targetPreview}</span>
+                      {language === 'ar' ? (
+                        <ChevronLeft className="w-3.5 h-3.5 shrink-0 text-[#8C6D1F]" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#8C6D1F]" />
+                      )}
                     </div>
                   )}
 
-                  <span className="text-[10px] text-slate-500 font-mono mt-1.5 block">
+                  <span className="text-[10px] text-[#718096] font-mono mt-1.5 block">
                     {n.time}
                   </span>
                 </div>
@@ -361,12 +331,8 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
         </div>
 
         {/* Footer */}
-        <div
-          className={`p-3 sm:p-4 border-t flex items-center justify-between shrink-0 text-xs ${
-            isDark ? 'border-slate-800 bg-[#070D1E]' : 'border-[#E5E5DF] bg-[#FAF9F5]'
-          }`}
-        >
-          <span className="text-[11px] text-slate-400">
+        <div className="p-3 sm:p-4 border-t border-[#E5DFD3] bg-[#FAF8F4] flex items-center justify-between shrink-0 text-xs">
+          <span className="text-[11px] text-[#5C6478]">
             {language === 'ar'
               ? 'تصلك تنبيهات المجتمع فور تفاعل الأعضاء'
               : 'Community alerts update in real-time'}
@@ -376,7 +342,7 @@ export const SocialNotificationsModal: React.FC<SocialNotificationsModalProps> =
               if (onNavigateToCommunity) onNavigateToCommunity();
               onClose();
             }}
-            className="flex items-center gap-1 text-[#D4AF37] font-bold hover:underline cursor-pointer"
+            className="flex items-center gap-1 text-[#8C6D1F] hover:text-[#0A1128] font-bold hover:underline cursor-pointer"
           >
             <span>{language === 'ar' ? 'فتح المجتمع' : 'Go to Community'}</span>
             <ExternalLink className="w-3.5 h-3.5" />

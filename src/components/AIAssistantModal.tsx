@@ -6,12 +6,15 @@ import {
   findProductByIdOrAlias,
   resolveProductsUniqueByIds,
 } from '../services/productIdentity';
+import { postAuthenticatedJson } from '../services/apiClient';
+import { sanitizeImageUrl } from '../services/catalogSanitizer';
 
 interface AIAssistantModalProps {
   isOpen: boolean;
   onClose: () => void;
   products: Product[];
   onLoadIntoRankBoard: (products: Product[]) => void;
+  onOpenAuth?: () => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -28,6 +31,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
   onClose,
   products,
   onLoadIntoRankBoard,
+  onOpenAuth,
   language,
   theme,
 }) => {
@@ -62,18 +66,35 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
     setIsLoading(true);
 
     try {
-      const response = await fetch('/api/ai/routine', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const apiRes = await postAuthenticatedJson<{
+        text?: string;
+        recommendedProductIds?: string[];
+        messageEn?: string;
+        messageAr?: string;
+      }>(
+        '/api/ai/routine',
+        {
           prompt: userText,
           language,
-        }),
-      });
+        },
+        { language, onAuthRequired: onOpenAuth }
+      );
 
-      const data = await response.json().catch(() => ({}));
+      const data = apiRes.data ?? {};
 
-      if (response.ok && data.text) {
+      if (apiRes.authRequired) {
+        setMessages([
+          ...newMsgs,
+          {
+            role: 'assistant',
+            text:
+              language === 'ar'
+                ? 'يرجى تسجيل الدخول لاستخدام مستشارة الروتين بالذكاء الاصطناعي.'
+                : 'Please sign in to use the AI routine assistant.',
+            isError: true,
+          },
+        ]);
+      } else if (apiRes.ok && data.text) {
         setMessages([
           ...newMsgs,
           {
@@ -187,12 +208,18 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
                               isDark ? 'bg-[#10192d] border-slate-800' : 'bg-white border-[#E5E5DF]'
                             }`}
                           >
-                            <img
-                              src={prod.imageUrl}
-                              alt={prod.name}
-                              className="w-9 h-9 rounded-lg object-cover"
-                              referrerPolicy="no-referrer"
-                            />
+                            {sanitizeImageUrl(prod.imageUrl) ? (
+                              <img
+                                src={sanitizeImageUrl(prod.imageUrl)}
+                                alt={prod.name}
+                                className="w-9 h-9 rounded-lg object-cover shrink-0"
+                                referrerPolicy="no-referrer"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-lg shrink-0 bg-[#EFEAE0]/10 flex items-center justify-center">
+                                <Sparkles className="w-4 h-4 text-[#D4AF37]/70" />
+                              </div>
+                            )}
                             <div className="min-w-0 flex-1">
                               <p className="text-[11px] font-bold truncate">
                                 {prod.name}

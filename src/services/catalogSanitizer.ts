@@ -194,12 +194,26 @@ export function isVerifiedAffiliateUrl(
   return Boolean(cleanUrl);
 }
 
+const MISSING_LOCAL_ASSET_PATHS = new Set([
+  '/src/assets/images/moisturizer_cream_jar_1792766388410.jpg',
+  '/assets/images/moisturizer_cream_jar_1792766388410.jpg',
+]);
+
 export function sanitizeImageUrl(url: unknown): string {
   if (typeof url !== 'string') return '';
   const trimmed = url.trim();
   if (!trimmed) return '';
+  if (trimmed.startsWith('/src/assets/images/')) {
+    if (trimmed.toLowerCase().includes('placeholder')) return '';
+    const normalized = `/assets/images/${trimmed.slice('/src/assets/images/'.length)}`;
+    if (MISSING_LOCAL_ASSET_PATHS.has(trimmed) || MISSING_LOCAL_ASSET_PATHS.has(normalized)) {
+      return '';
+    }
+    return normalized;
+  }
   if (trimmed.startsWith('/src/assets/') || trimmed.startsWith('/assets/')) {
     if (trimmed.toLowerCase().includes('placeholder')) return '';
+    if (MISSING_LOCAL_ASSET_PATHS.has(trimmed)) return '';
     return trimmed;
   }
   if (isVerifiedExternalUrl(trimmed)) {

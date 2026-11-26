@@ -21,12 +21,15 @@ import {
   RotateCcw,
   PackageCheck,
   Lock,
+  RefreshCw,
+  CloudOff,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus, RankTier } from '../types';
 import { CustomShelf, zawqStore } from '../services/store';
 import { LibraryMetadataMap, getProductMeta } from '../services/libraryMetadataService';
 import { LegacyMigrationReport } from '../services/legacyMigrationService';
+import { LibrarySyncStatus } from '../services/librarySyncService';
 import {
   areEquivalentProductIds,
   deduplicateCatalogProducts,
@@ -54,6 +57,10 @@ interface LibraryViewProps {
   legacyMigrationReport?: LegacyMigrationReport | null;
   onImportLegacyData?: () => void;
   onDismissLegacyReview?: () => void;
+  isLibrarySyncing?: boolean;
+  librarySyncStatus?: LibrarySyncStatus;
+  pendingSyncCount?: number;
+  onRetrySync?: () => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -80,6 +87,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   legacyMigrationReport,
   onImportLegacyData,
   onDismissLegacyReview,
+  isLibrarySyncing = false,
+  librarySyncStatus = 'idle',
+  pendingSyncCount = 0,
+  onRetrySync,
   language,
   theme,
 }) => {
@@ -161,7 +172,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const handleCreateNewShelf = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newShelfTitle.trim()) return;
-    const firstImg = products[0]?.imageUrl || '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg';
+    const firstImg = products[0]?.imageUrl || '/assets/images/hero_skincare_bottles_stone_1792766346523.jpg';
     const newShelf = zawqStore.createShelf(newShelfTitle.trim(), newShelfDescription.trim(), firstImg);
     setNewShelfTitle('');
     setNewShelfDescription('');
@@ -321,6 +332,26 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/30 font-sans font-medium">
               {triedProducts.length + wantToTryProducts.length} items
             </span>
+            {(isLibrarySyncing || librarySyncStatus === 'syncing') && (
+              <span className="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-lg bg-[#D4AF37]/10 text-[#D4AF37] border border-[#D4AF37]/30 font-arabic">
+                <RefreshCw className="w-3 h-3 animate-spin" />
+                {language === 'ar' ? 'جاري المزامنة...' : 'Syncing...'}
+              </span>
+            )}
+            {!isLibrarySyncing && (librarySyncStatus === 'offline_queued' || librarySyncStatus === 'error' || pendingSyncCount > 0) && (
+              <button
+                type="button"
+                onClick={onRetrySync}
+                className="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-lg bg-amber-500/15 text-amber-400 border border-amber-500/35 hover:bg-amber-500/25 transition-colors cursor-pointer font-arabic"
+              >
+                <CloudOff className="w-3 h-3" />
+                <span>
+                  {language === 'ar'
+                    ? `تغييرات بانتظار المزامنة (${pendingSyncCount || 1}) · إعادة المحاولة`
+                    : `${pendingSyncCount || 1} pending sync · Retry`}
+                </span>
+              </button>
+            )}
           </div>
           <p className="text-xs text-slate-400 mt-0.5 font-arabic">
             {language === 'ar'
@@ -1092,8 +1123,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 }`}
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-900 border border-slate-700 shrink-0">
-                    <img src={selectedShelf.coverImage} alt={selectedShelf.name} className="w-full h-full object-cover" />
+                  <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-900 border border-slate-700 shrink-0 flex items-center justify-center">
+                    {selectedShelf.coverImage ? (
+                      <img src={selectedShelf.coverImage} alt={selectedShelf.name} className="w-full h-full object-cover" />
+                    ) : (
+                      <Layers className="w-5 h-5 text-[#D4AF37]/70" />
+                    )}
                   </div>
                   <div>
                     <h4 className="text-sm font-bold">{selectedShelf.name}</h4>
@@ -1182,12 +1217,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   }`}
                 >
                   {/* Cover Image Banner */}
-                  <div className="h-36 w-full relative overflow-hidden bg-slate-900">
-                    <img
-                      src={shelf.coverImage}
-                      alt={shelf.name}
-                      className="w-full h-full object-cover filter brightness-85 group-hover:scale-105 transition-transform duration-500"
-                    />
+                  <div className="h-36 w-full relative overflow-hidden bg-slate-900 flex items-center justify-center">
+                    {shelf.coverImage ? (
+                      <img
+                        src={shelf.coverImage}
+                        alt={shelf.name}
+                        className="w-full h-full object-cover filter brightness-85 group-hover:scale-105 transition-transform duration-500"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-slate-400">
+                        <Layers className="w-7 h-7 text-[#D4AF37]/70" />
+                        <span className="text-[10px] font-medium tracking-wide uppercase text-slate-400">
+                          {language === 'ar' ? 'رف مخصص' : 'Custom Shelf'}
+                        </span>
+                      </div>
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
                     <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white">
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#D4AF37] text-slate-950 font-bold uppercase tracking-wider font-mono">

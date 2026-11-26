@@ -16,6 +16,7 @@ import {
   resolveCanonicalProductId,
 } from './productIdentity';
 import { Product } from '../types';
+import { sanitizeImageUrl } from './catalogSanitizer';
 
 // Seeded authentic Egyptian beauty libraries for immediate demo testing and fallback
 const CURATED_SHARED_LIBRARIES: Record<string, SharedLibraryProfile> = {
@@ -40,7 +41,7 @@ const CURATED_SHARED_LIBRARIES: Record<string, SharedLibraryProfile> = {
         id: 'shelf-cairo-summer',
         name: 'روتين الصيف بالقاهرة (Anti-Sebum)',
         description: 'تركيبات خفيفة لا تسد المسام ومقاومة للرطوبة ودرجات الحرارة العالية.',
-        coverImage: '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
+        coverImage: '/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
         productIds: ['lrp-effaclar', 'ordinary-niacinamide', 'boj-glow-serum'],
         createdAt: 'May 2026',
       },
@@ -69,7 +70,7 @@ const CURATED_SHARED_LIBRARIES: Record<string, SharedLibraryProfile> = {
         id: 'shelf-barrier-repair',
         name: 'ترميم حاجز البشرة (Barrier First)',
         description: 'مستحضرات السيكا والحلزون والسيراميد لإعادة بناء الحاجز الدهني المتضرر.',
-        coverImage: '/src/assets/images/moisturizer_cream_jar_1792766388410.jpg',
+        coverImage: '',
         productIds: ['cosrx-snail-96', 'lrp-cicaplast-baume'],
         createdAt: 'May 2026',
       },
@@ -297,7 +298,7 @@ export async function publishSharedLibraryWithDeps(
         id: String(shelf.id).slice(0, 64),
         name: String(shelf.name).slice(0, 80),
         description: shelf.description ? String(shelf.description).slice(0, 280) : '',
-        coverImage: String(shelf.coverImage || '').slice(0, 500),
+        coverImage: sanitizeImageUrl(shelf.coverImage).slice(0, 500),
         productIds: Array.isArray(shelf.productIds)
           ? shelf.productIds.slice(0, 100).map((id) => String(id).slice(0, 128))
           : [],

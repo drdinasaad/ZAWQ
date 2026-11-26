@@ -36,6 +36,8 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isEmailVerified: boolean;
   profileSyncPendingRules: boolean;
+  profileSyncedToFirestore: boolean;
+  retryProfileSync: () => Promise<boolean>;
   registerWithEmail: (params: {
     name: string;
     email: string;
@@ -152,6 +154,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [firestoreProfile, setFirestoreProfile] = useState<FirestoreUserProfile | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [profileSyncPendingRules, setProfileSyncPendingRules] = useState<boolean>(false);
+  const [profileSyncedToFirestore, setProfileSyncedToFirestore] = useState<boolean>(false);
 
   // Epoch & UID refs prevent stale async profile requests from repopulating state after logout/switch
   const activeAuthEpochRef = useRef<number>(0);
@@ -163,7 +166,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     zawqStore.setScope(scope);
   }, []);
 
-  const syncUser = useCallback(async (user: User | null, expectedEpoch?: number) => {
+  const syncUser = useCallback(async (user: User | null, expectedEpoch?: number): Promise<boolean> => {
     const epoch = expectedEpoch ?? activeAuthEpochRef.current;
     const targetUid = user?.uid ?? null;
 
@@ -171,8 +174,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (epoch === activeAuthEpochRef.current && activeUidRef.current === null) {
         setFirestoreProfile(null);
         setProfileSyncPendingRules(false);
+        setProfileSyncedToFirestore(false);
       }
-      return;
+      return false;
     }
 
     const res = await syncUserProfileOnAuth(user);
@@ -180,11 +184,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       epoch !== activeAuthEpochRef.current ||
       activeUidRef.current !== targetUid
     ) {
-      return;
+      return false;
     }
     setFirestoreProfile(res.profile);
+    setProfileSyncedToFirestore(res.syncedToFirestore);
     setProfileSyncPendingRules(!res.syncedToFirestore && res.syncErrorCode === 'permission-denied');
+    return res.syncedToFirestore;
   }, []);
+
+  const retryProfileSync = useCallback(async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    return syncUser(auth.currentUser, activeAuthEpochRef.current);
+  }, [syncUser]);
 
   useEffect(() => {
     testFirestoreConnection();
@@ -197,6 +208,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       applyScopeForUid(nextUid);
       setFirebaseUser(user);
+      setProfileSyncedToFirestore(false);
       if (!user) {
         setFirestoreProfile(null);
         setProfileSyncPendingRules(false);
@@ -333,6 +345,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setFirebaseUser(null);
     setFirestoreProfile(null);
     setProfileSyncPendingRules(false);
+    setProfileSyncedToFirestore(false);
     await signOut(auth);
   }, [applyScopeForUid]);
 
@@ -427,6 +440,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAuthenticated: Boolean(firebaseUser && !firebaseUser.isAnonymous),
     isEmailVerified: Boolean(firebaseUser?.emailVerified),
     profileSyncPendingRules,
+    profileSyncedToFirestore,
+    retryProfileSync,
     registerWithEmail,
     loginWithEmail,
     loginWithGoogle,

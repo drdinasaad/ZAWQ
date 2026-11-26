@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Product, ProductStatus } from '../types';
 import { TasteDNAProfile } from '../services/tasteDnaService';
+import { sanitizeImageUrl } from '../services/catalogSanitizer';
 import {
   ActiveConflictNotice,
   analyzeActiveConflicts,
@@ -33,6 +34,7 @@ import {
 } from '../services/beautyAdvisorEngine';
 import { BathroomShelfScanner, ShelfScanResult } from './BathroomShelfScanner';
 import { useAuth } from '../contexts/AuthContext';
+import { postAuthenticatedJson } from '../services/apiClient';
 import {
   StorageScope,
   USER_SCOPED_KEYS,
@@ -63,6 +65,8 @@ interface AIAgentScreenProps {
   tasteDna?: TasteDNAProfile;
   ownedProductIds?: string[];
   onMarkProductOwned?: (productId: string) => void;
+  onOpenAuth?: () => void;
+  authModalOpen?: boolean;
 }
 
 export interface AdvisorMessage {
@@ -233,10 +237,13 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
   tasteDna,
   ownedProductIds = [],
   onMarkProductOwned,
+  onOpenAuth,
+  authModalOpen = false,
 }) => {
-  const { firebaseUser } = useAuth();
+  const { firebaseUser, isAuthenticated } = useAuth();
   const activeScope: StorageScope = resolveUserScope(firebaseUser?.uid);
   const activeScopeRef = useRef<StorageScope>(activeScope);
+  const prevScopeRef = useRef<StorageScope>(activeScope);
   activeScopeRef.current = activeScope;
 
   const isDark = theme === 'dark';
@@ -287,6 +294,8 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
   const [fallbackReason, setFallbackReason] = useState<FallbackReason>(null);
 
   const [showScannerModal, setShowScannerModal] = useState(false);
+  const pendingScannerAfterAuthRef = useRef(false);
+  const prevAuthModalOpenRef = useRef(authModalOpen);
   const [lastShelfScanState, setLastShelfScanState] = useState<
     ScopedState<ShelfScanContext | null>
   >(() => ({
@@ -351,15 +360,59 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
 
   // Synchronize effect-driven resets alongside synchronous scope guards whenever user logs out or switches accounts
   useEffect(() => {
+    const prevScope = prevScopeRef.current;
+    prevScopeRef.current = activeScope;
+
     setSessionsState({ scope: activeScope, data: loadSessionsForScope(activeScope) });
     setLegacyPlansState({ scope: activeScope, data: loadLegacyPlansForScope(activeScope) });
-    setMessagesState({ scope: activeScope, data: [createWelcomeMessage(language)] });
+
+    // Preserve active unsaved guest conversation only when upgrading guest -> signed-in account
+    setMessagesState((prev) => {
+      const canCarryGuestChat =
+        prevScope === 'guest' &&
+        activeScope.startsWith('user:') &&
+        prev.scope === 'guest' &&
+        prev.data.length > 1;
+      return {
+        scope: activeScope,
+        data: canCarryGuestChat ? prev.data : [createWelcomeMessage(language)],
+      };
+    });
+
     setLastShelfScanState({ scope: activeScope, data: null });
     setSavedProductIdsState({ scope: activeScope, data: [] });
     setShowHistoryState({ scope: activeScope, data: false });
     setInputTextState({ scope: activeScope, data: '' });
     setIsLoading(false);
   }, [activeScope]);
+
+  // Resume scanner cleanly after guest completes sign-in; close scanner if user logs out
+  useEffect(() => {
+    if (isAuthenticated && pendingScannerAfterAuthRef.current) {
+      pendingScannerAfterAuthRef.current = false;
+      setShowScannerModal(true);
+    } else if (!isAuthenticated && showScannerModal) {
+      setShowScannerModal(false);
+    }
+  }, [isAuthenticated, showScannerModal]);
+
+  // Clear pending scanner intent if user dismisses AuthModal without signing in
+  useEffect(() => {
+    const wasOpen = prevAuthModalOpenRef.current;
+    prevAuthModalOpenRef.current = authModalOpen;
+    if (wasOpen && !authModalOpen && !isAuthenticated) {
+      pendingScannerAfterAuthRef.current = false;
+    }
+  }, [authModalOpen, isAuthenticated]);
+
+  const handleOpenScanner = () => {
+    if (!isAuthenticated) {
+      pendingScannerAfterAuthRef.current = true;
+      onOpenAuth?.();
+      return;
+    }
+    setShowScannerModal(true);
+  };
 
   // Update welcome bubble only if conversation has not started yet and UI language toggles
   useEffect(() => {
@@ -374,29 +427,16 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
     });
   }, [language]);
 
-  // Verify real AI backend availability once (never fabricate "Online Now")
+  // Verify public AI readiness status once ({ available, status } only)
   useEffect(() => {
     let active = true;
     fetch('/api/ai/status')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (active && data) {
-          const isReady =
-            typeof data.aiAvailable === 'boolean'
-              ? data.aiAvailable
-              : Boolean(data.aiConfigured);
+          const isReady = Boolean(data.available) && data.status !== 'unavailable';
           setAiConfigured(isReady);
-          if (
-            data.fallbackReason === 'quota_exhausted' ||
-            data.fallbackReason === 'timeout' ||
-            data.fallbackReason === 'unavailable'
-          ) {
-            setFallbackReason(data.fallbackReason);
-          } else if (data.quotaExhausted === true) {
-            setFallbackReason('quota_exhausted');
-          } else {
-            setFallbackReason(null);
-          }
+          setFallbackReason(isReady ? null : 'unavailable');
         }
       })
       .catch(() => {
@@ -515,10 +555,43 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
           recommendedProductIds: m.recommendations?.map((r) => r.productId),
         }));
 
-      const response = await fetch('/api/ai/advisor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      if (!isAuthenticated) {
+        const localReply = generateAdvisorReply({
+          messages: payloadMessages,
+          language,
+          catalog: products,
+          tasteDna,
+          ownedProductIds,
+          lastShelfScan,
+        });
+        const signInHint =
+          language === 'ar'
+            ? '\n\n(سجلي الدخول للاستفادة من تحليل الذكاء الاصطناعي المتقدم وحفظ توصياتكِ.)'
+            : '\n\n(Sign in to unlock full AI Beauty Advisor enrichment and personalized shelf analysis.)';
+        const assistantMsg: AdvisorMessage = {
+          id: `assistant-${Date.now()}`,
+          role: 'assistant',
+          text: `${localReply.reply}${signInHint}`,
+          topic: localReply.topic,
+          needsClarification: localReply.needsClarification,
+          pendingClarification: localReply.pendingClarification,
+          source: 'advisor_engine',
+          fallbackReason: null,
+          recommendations: localReply.recommendedProducts,
+          conflictNotices: localReply.conflictNotices,
+          redFlag: localReply.redFlag,
+          redFlagTitle: localReply.redFlagTitle,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+        const updated = [...nextMessages, assistantMsg];
+        setScopedMessages(updated, callScope);
+        saveCurrentConversation(updated, callScope);
+        return;
+      }
+
+      const apiRes = await postAuthenticatedJson<Record<string, any>>(
+        '/api/ai/advisor',
+        {
           messages: payloadMessages,
           language,
           tasteDna: tasteDna
@@ -531,13 +604,14 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
             : undefined,
           ownedProductIds,
           lastShelfScan,
-        }),
-      });
+        },
+        { language }
+      );
 
-      const data = await response.json().catch(() => null);
+      const data = apiRes.data;
       if (activeScopeRef.current !== callScope) return;
 
-      if (response.ok && data && typeof data.reply === 'string') {
+      if (apiRes.ok && data && typeof data.reply === 'string') {
         const respSource: AdvisorSource =
           data.source === 'gemini' || data.source === 'openrouter' || data.source === 'groq'
             ? data.source
@@ -576,6 +650,9 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
         setScopedMessages(updated, callScope);
         saveCurrentConversation(updated, callScope);
       } else {
+        if (apiRes.authRequired) {
+          onOpenAuth?.();
+        }
         setAiConfigured(false);
         setFallbackReason('unavailable');
         // Fallback to local grounded conversational engine if endpoint unreachable
@@ -1184,12 +1261,18 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                                     }`}
                                   >
                                     <div className="flex items-start gap-3">
-                                      <img
-                                        src={prod.imageUrl}
-                                        alt={prod.name}
-                                        className="w-12 h-12 rounded-lg object-cover border border-slate-700/20 shrink-0"
-                                        referrerPolicy="no-referrer"
-                                      />
+                                      {sanitizeImageUrl(prod.imageUrl) ? (
+                                        <img
+                                          src={sanitizeImageUrl(prod.imageUrl)}
+                                          alt={prod.name}
+                                          className="w-12 h-12 rounded-lg object-cover border border-slate-700/20 shrink-0"
+                                          referrerPolicy="no-referrer"
+                                        />
+                                      ) : (
+                                        <div className="w-12 h-12 rounded-lg border border-slate-700/20 bg-[#EFEAE0]/10 flex items-center justify-center shrink-0">
+                                          <Sparkles className="w-4 h-4 text-[#D4AF37]/70" />
+                                        </div>
+                                      )}
                                       <div className="min-w-0 flex-1">
                                         <div className="flex items-center justify-between gap-2">
                                           <span
@@ -1334,10 +1417,10 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
           }`}
         >
           <form onSubmit={handleFormSubmit} className="flex items-center gap-2">
-            {/* Subtle Optional Smart Shelf Scanner Trigger */}
+            {/* Subtle Optional Smart Shelf Scanner Trigger (Auth-gated for guests) */}
             <button
               type="button"
-              onClick={() => setShowScannerModal(true)}
+              onClick={handleOpenScanner}
               aria-label={language === 'ar' ? 'فتح ماسح رف المنتجات بالكاميرا' : 'Open Smart Shelf Scanner'}
               title={language === 'ar' ? 'ماسح رف المنتجات (اختياري)' : 'Smart Shelf Scanner (Optional)'}
               className={`p-2.5 rounded-xl border transition-colors cursor-pointer shrink-0 ${
@@ -1409,8 +1492,8 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
         </div>
       </div>
 
-      {/* Optional Smart Shelf Scanner Overlay Modal (Accessible from Composer Camera Icon) */}
-      {showScannerModal && (
+      {/* Optional Smart Shelf Scanner Overlay Modal (Only mounted for authenticated users) */}
+      {isAuthenticated && showScannerModal && (
         <div
           onClick={() => setShowScannerModal(false)}
           className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto animate-in fade-in duration-200"
@@ -1438,6 +1521,8 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
               onContinueInAdvisor={(result) => handleShelfScanIntoConversation(result, true)}
               language={language}
               theme={theme}
+              isAuthenticated={isAuthenticated}
+              onOpenAuth={onOpenAuth}
               onClose={() => setShowScannerModal(false)}
             />
           </div>

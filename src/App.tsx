@@ -32,8 +32,23 @@ import { Toast } from './components/Toast';
 import {
   fetchProductsFromFirestore,
   subscribeToProductsFromFirestore,
-  saveUserLibraryItemToFirestore,
+  upsertUserLibraryItemInFirestore,
+  deleteUserLibraryItemFromFirestore,
+  subscribeToUserLibraryFromFirestore,
 } from './services/firebase';
+import {
+  LibrarySyncStatus,
+  flushLibrarySyncQueueWithDeps,
+  loadPendingLibraryQueue,
+  mergeCloudAndLocalLibrary,
+  recordLocalRankMutation,
+  savePendingLibraryQueue,
+} from './services/librarySyncService';
+import {
+  GuestMigrationSummary,
+  inspectGuestDataForMigration,
+  migrateGuestDataToAccount,
+} from './services/guestMigrationService';
 import {
   canAutoPublishSharedLibrary,
   normalizeUsername,
@@ -103,6 +118,7 @@ import {
 } from './services/legacyMigrationService';
 import { Bookmark, Check, Compass, Users, Award, MessageCircle } from 'lucide-react';
 import { INITIAL_FEED_POSTS } from './services/feedService';
+import { sanitizeImageUrl } from './services/catalogSanitizer';
 
 // Helper to parse shared library username from pathname (e.g. /library/dina, /@dina/library, ?library=dina)
 const parseSharedLibraryUsername = (path: string): string | null => {
@@ -241,6 +257,8 @@ export default function App() {
     firestoreProfile,
     authLoading,
     isEmailVerified,
+    profileSyncedToFirestore,
+    retryProfileSync,
     userProfile,
     isAuthenticated,
     updateProfileSettings,
@@ -250,6 +268,8 @@ export default function App() {
   const activeScope: StorageScope = resolveUserScope(activeUid);
   const activeScopeRef = useRef<StorageScope>(activeScope);
   activeScopeRef.current = activeScope;
+  const profileSyncedRef = useRef<boolean>(profileSyncedToFirestore);
+  profileSyncedRef.current = profileSyncedToFirestore;
 
   const loadUserRanksForScope = (scope: StorageScope): Record<string, ProductStatus> => {
     const parsed = readScopedJson<Record<string, ProductStatus> | null>(
@@ -289,6 +309,15 @@ export default function App() {
     ranksState.scope === activeScope ? ranksState.data : loadUserRanksForScope(activeScope);
 
   const [isSyncingFromFirestore, setIsSyncingFromFirestore] = useState(true);
+  const [isLibrarySyncing, setIsLibrarySyncing] = useState(false);
+  const [librarySyncStatus, setLibrarySyncStatus] = useState<LibrarySyncStatus>('idle');
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(() =>
+    Object.keys(loadPendingLibraryQueue(activeScope)).length
+  );
+  const [guestMigrationSummary, setGuestMigrationSummary] = useState<GuestMigrationSummary | null>(
+    null
+  );
+  const [isGuestMigrationBusy, setIsGuestMigrationBusy] = useState(false);
 
   // Compare Feature States & Handlers
   const [compareProductIds, setCompareProductIds] = useState<string[]>([]);
@@ -358,9 +387,18 @@ export default function App() {
       setShelvesState({ scope: storeScope, data: zawqStore.getShelves() });
     });
 
+    let settled = false;
+    const offlineFallbackTimer = setTimeout(() => {
+      if (!settled) {
+        setIsSyncingFromFirestore(false);
+      }
+    }, 4000);
+
     // 2. Real-time Firestore 'products' listener
     const unsubFirestore = subscribeToProductsFromFirestore(
       (firestoreProducts) => {
+        settled = true;
+        clearTimeout(offlineFallbackTimer);
         setIsSyncingFromFirestore(false);
         if (firestoreProducts && firestoreProducts.length > 0) {
           zawqStore.syncProducts(firestoreProducts);
@@ -368,12 +406,15 @@ export default function App() {
         }
       },
       (error) => {
+        settled = true;
+        clearTimeout(offlineFallbackTimer);
         console.warn('Firestore real-time subscription note:', error);
         setIsSyncingFromFirestore(false);
       }
     );
 
     return () => {
+      clearTimeout(offlineFallbackTimer);
       unsubStore();
       unsubFirestore();
     };
@@ -649,14 +690,119 @@ export default function App() {
     setDiscoveryPath('all');
   }, [activeScope]);
 
-  // Check whether preserved unscoped legacy records need explicit ownership review
+  const flushPendingLibraryForUid = React.useCallback(
+    async (targetUid: string) => {
+      const targetScope = resolveUserScope(targetUid);
+      if (activeScopeRef.current !== targetScope) {
+        return { status: 'idle' as LibrarySyncStatus, flushedCount: 0, remainingCount: 0 };
+      }
+      setIsLibrarySyncing(true);
+      setLibrarySyncStatus('syncing');
+      const res = await flushLibrarySyncQueueWithDeps(targetUid, {
+        upsertItem: upsertUserLibraryItemInFirestore,
+        deleteItem: (uidParam, productIdParam) =>
+          deleteUserLibraryItemFromFirestore(productIdParam, uidParam),
+        ensureProfileReady: async () => {
+          if (profileSyncedRef.current) return true;
+          return retryProfileSync();
+        },
+        isOnline: () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
+      });
+      if (activeScopeRef.current === targetScope) {
+        setIsLibrarySyncing(false);
+        setLibrarySyncStatus(res.status);
+        setPendingSyncCount(res.remainingCount);
+      }
+      return res;
+    },
+    [retryProfileSync]
+  );
+
+  // Hydrate & listen to UID-scoped Firestore personal library (`users/{uid}/library`)
+  useEffect(() => {
+    if (authLoading || !activeUid) {
+      setIsLibrarySyncing(false);
+      setLibrarySyncStatus('idle');
+      setPendingSyncCount(0);
+      return;
+    }
+
+    let cancelled = false;
+    const targetUid = activeUid;
+    const targetScope = resolveUserScope(targetUid);
+    setIsLibrarySyncing(true);
+    setLibrarySyncStatus('syncing');
+    setPendingSyncCount(Object.keys(loadPendingLibraryQueue(targetScope)).length);
+
+    const unsubscribe = subscribeToUserLibraryFromFirestore(
+      targetUid,
+      (cloudItems) => {
+        if (cancelled || activeScopeRef.current !== targetScope) return;
+        const merged = mergeCloudAndLocalLibrary({
+          scope: targetScope,
+          cloudItems,
+        });
+        setRanksState({ scope: targetScope, data: merged.mergedRanks });
+        const queueCount = Object.keys(merged.queue).length;
+        setPendingSyncCount(queueCount);
+        setIsLibrarySyncing(false);
+        if (queueCount > 0) {
+          flushPendingLibraryForUid(targetUid).catch((err) =>
+            console.warn('Library queue flush note:', err)
+          );
+        } else {
+          setLibrarySyncStatus('synced');
+        }
+      },
+      (_err, code) => {
+        if (cancelled || activeScopeRef.current !== targetScope) return;
+        setIsLibrarySyncing(false);
+        setLibrarySyncStatus(code === 'unavailable' ? 'offline_queued' : 'error');
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [authLoading, activeUid, flushPendingLibraryForUid]);
+
+  // Retry queued Firestore writes automatically once profile doc is verified or network comes back online
+  useEffect(() => {
+    if (authLoading || !activeUid) return;
+    const targetUid = activeUid;
+    const targetScope = resolveUserScope(targetUid);
+
+    const tryFlush = () => {
+      if (activeScopeRef.current !== targetScope) return;
+      const pending = Object.keys(loadPendingLibraryQueue(targetScope)).length;
+      if (pending > 0) {
+        flushPendingLibraryForUid(targetUid).catch((err) =>
+          console.warn('Reconnect library flush note:', err)
+        );
+      }
+    };
+
+    if (profileSyncedToFirestore) {
+      tryFlush();
+    }
+
+    window.addEventListener('online', tryFlush);
+    return () => window.removeEventListener('online', tryFlush);
+  }, [authLoading, activeUid, profileSyncedToFirestore, flushPendingLibraryForUid]);
+
+  // Inspect both legacy unscoped browser data and active guest-scope data for signed-in users
   useEffect(() => {
     if (authLoading || !activeUid) {
       setLegacyMigrationReport(null);
+      setGuestMigrationSummary(null);
       return;
     }
     const report = inspectLegacyMigrationForUser(activeUid);
     setLegacyMigrationReport(report.requiresReviewCount > 0 ? report : null);
+
+    const guestSummary = inspectGuestDataForMigration(activeUid);
+    setGuestMigrationSummary(guestSummary.requiresPrompt ? guestSummary : null);
   }, [authLoading, activeUid]);
 
   const handleImportLegacyData = () => {
@@ -691,6 +837,81 @@ export default function App() {
     if (!activeUid) return;
     dismissLegacyReviewForUser(activeUid);
     setLegacyMigrationReport(null);
+  };
+
+  const handleGuestMigrationChoice = async (mode: 'merge' | 'keep_separate') => {
+    if (!activeUid || isGuestMigrationBusy) return;
+    const targetUid = activeUid;
+    const targetScope = resolveUserScope(targetUid);
+    setIsGuestMigrationBusy(true);
+    try {
+      const res = await migrateGuestDataToAccount({
+        uid: targetUid,
+        mode,
+        pushRanksToCloud: async (ranksToPush) => {
+          const queue = { ...loadPendingLibraryQueue(targetScope) };
+          const nowMs = Date.now();
+          for (const [pid, tier] of Object.entries(ranksToPush)) {
+            if (!tier || tier === 'unranked') continue;
+            queue[pid] = {
+              productId: pid,
+              status: tier,
+              updatedAtMs: nowMs,
+              updatedAtIso: new Date(nowMs).toISOString(),
+              retryCount: 0,
+            };
+          }
+          savePendingLibraryQueue(targetScope, queue);
+          const flushRes = await flushPendingLibraryForUid(targetUid);
+          return {
+            ok: flushRes.remainingCount === 0,
+            error: flushRes.lastError,
+          };
+        },
+      });
+
+      if (activeScopeRef.current === targetScope) {
+        setActiveStorageScope(targetScope);
+        zawqStore.setScope(targetScope);
+        setRanksState({ scope: targetScope, data: loadUserRanksForScope(targetScope) });
+        setTasteDnaState({ scope: targetScope, data: loadTasteDNA(targetScope) });
+        setLibraryMetaState({ scope: targetScope, data: loadAllLibraryMeta(targetScope) });
+        setShelvesState({ scope: targetScope, data: zawqStore.getShelves() });
+        setPendingSyncCount(Object.keys(loadPendingLibraryQueue(targetScope)).length);
+        setGuestMigrationSummary(null);
+
+        if (mode === 'keep_separate') {
+          setToast({
+            message:
+              language === 'ar'
+                ? 'تم الإبقاء على بيانات الزائر منفصلة'
+                : 'Guest data kept separate on this browser',
+          });
+        } else {
+          const totalMoved =
+            res.migratedRanksCount +
+            res.migratedShelvesCount +
+            res.migratedMetaCount +
+            res.migratedAdvisorCount +
+            (res.migratedTasteDna ? 1 : 0);
+          setToast({
+            message:
+              language === 'ar'
+                ? `تم نقل ${totalMoved} عنصر إلى حسابكِ`
+                : `Transferred ${totalMoved} item(s) to your account`,
+            submessage: res.cloudSynced
+              ? language === 'ar'
+                ? `تمت المزامنة السحابية بنجاح · متخطى بدون تكرار: ${res.skippedCount}`
+                : `Cloud synced · Skipped duplicates: ${res.skippedCount}`
+              : language === 'ar'
+              ? 'تم الحفظ محلياً وجارٍ انتظار المزامنة السحابية (تم الاحتفاظ بنسخة الزائر بأمان)'
+              : 'Saved locally & queued for cloud sync (guest copy kept safely until synced)',
+          });
+        }
+      }
+    } finally {
+      setIsGuestMigrationBusy(false);
+    }
   };
 
   const updateUserRanksForScope = (
@@ -948,35 +1169,20 @@ export default function App() {
     }
 
     const targetScope = activeScope;
+    const targetUid = activeUid;
     libraryDirtyScopeRef.current = targetScope;
-    const canonicalId = resolveCanonicalProductId(productId);
-    const equivIds = getEquivalentProductIds(canonicalId);
-
-    updateUserRanksForScope(targetScope, (prev) => {
-      const siblingConflict = equivIds.some(
-        (id) =>
-          id !== productId &&
-          id !== canonicalId &&
-          prev[id] &&
-          prev[id] !== 'unranked' &&
-          prev[id] !== prev[canonicalId]
-      );
-      if (siblingConflict) {
-        return {
-          ...prev,
-          [productId]: status,
-        };
-      }
-      const next = { ...prev };
-      for (const eq of equivIds) {
-        if (eq !== canonicalId) delete next[eq];
-      }
-      next[canonicalId] = status;
-      return next;
+    const mutation = recordLocalRankMutation({
+      scope: targetScope,
+      productId,
+      status,
     });
+    const canonicalId = mutation.canonicalId;
 
-    if (status && status !== 'unranked') {
-      saveUserLibraryItemToFirestore(canonicalId, status).catch((err) =>
+    setRanksState({ scope: targetScope, data: mutation.ranks });
+    setPendingSyncCount(Object.keys(mutation.queue).length);
+
+    if (targetUid) {
+      flushPendingLibraryForUid(targetUid).catch((err) =>
         console.warn('Library sync note:', err)
       );
     }
@@ -1905,12 +2111,21 @@ export default function App() {
                             : 'bg-[#F6F3ED]/70 border-[#E5DFD3] hover:border-[#8C6D1F]'
                         }`}
                       >
-                        <img
-                          src={product.imageUrl}
-                          alt={product.name}
-                          className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-700/30"
-                          referrerPolicy="no-referrer"
-                        />
+                        {(() => {
+                          const cleanImg = sanitizeImageUrl(product.imageUrl);
+                          return cleanImg ? (
+                            <img
+                              src={cleanImg}
+                              alt={product.name}
+                              className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-700/30"
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <div className="w-14 h-14 rounded-xl shrink-0 border border-slate-700/30 bg-[#EFEAE0]/10 flex items-center justify-center">
+                              <Sparkles className="w-5 h-5 text-[#D4AF37]/70" />
+                            </div>
+                          );
+                        })()}
                         <div className="min-w-0 flex-1">
                           <span
                             className={`text-[10px] font-bold uppercase block truncate ${
@@ -2083,12 +2298,21 @@ export default function App() {
                                 : 'bg-[#F6F3ED]/60 border-[#E5DFD3] hover:border-[#8C6D1F]'
                             }`}
                           >
-                            <img
-                              src={prod.imageUrl}
-                              alt={prod.name}
-                              className="w-12 h-12 rounded-xl object-cover shrink-0 border border-slate-700/30"
-                              referrerPolicy="no-referrer"
-                            />
+                            {(() => {
+                              const cleanImg = sanitizeImageUrl(prod.imageUrl);
+                              return cleanImg ? (
+                                <img
+                                  src={cleanImg}
+                                  alt={prod.name}
+                                  className="w-12 h-12 rounded-xl object-cover shrink-0 border border-slate-700/30"
+                                  referrerPolicy="no-referrer"
+                                />
+                              ) : (
+                                <div className="w-12 h-12 rounded-xl shrink-0 border border-slate-700/30 bg-[#EFEAE0]/10 flex items-center justify-center">
+                                  <Sparkles className="w-4 h-4 text-[#D4AF37]/70" />
+                                </div>
+                              );
+                            })()}
                             <div className="min-w-0 flex-1">
                               <span className={`text-[10px] font-bold block truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                                 {statusLabel}
@@ -2233,12 +2457,21 @@ export default function App() {
                           }}
                           className="flex items-center gap-2 min-w-0 text-start group cursor-pointer"
                         >
-                          <img
-                            src={linkedProd?.imageUrl || post.productImage}
-                            alt={post.productName}
-                            className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-700/30"
-                            referrerPolicy="no-referrer"
-                          />
+                          {(() => {
+                            const cleanImg = sanitizeImageUrl(linkedProd?.imageUrl || post.productImage);
+                            return cleanImg ? (
+                              <img
+                                src={cleanImg}
+                                alt={post.productName}
+                                className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-700/30"
+                                referrerPolicy="no-referrer"
+                              />
+                            ) : (
+                              <div className="w-8 h-8 rounded-lg shrink-0 border border-slate-700/30 bg-[#EFEAE0]/10 flex items-center justify-center">
+                                <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]/70" />
+                              </div>
+                            );
+                          })()}
                           <div className="min-w-0">
                             <span className={`text-[11px] font-bold block truncate group-hover:underline ${isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'}`}>
                               {linkedProd ? (isAr && linkedProd.nameAr ? linkedProd.nameAr : linkedProd.name) : post.productName}
@@ -2337,6 +2570,16 @@ export default function App() {
             legacyMigrationReport={legacyMigrationReport}
             onImportLegacyData={handleImportLegacyData}
             onDismissLegacyReview={handleDismissLegacyReview}
+            isLibrarySyncing={isLibrarySyncing}
+            librarySyncStatus={librarySyncStatus}
+            pendingSyncCount={pendingSyncCount}
+            onRetrySync={() => {
+              if (activeUid) {
+                flushPendingLibraryForUid(activeUid).catch((err) =>
+                  console.warn('Manual library sync retry note:', err)
+                );
+              }
+            }}
             language={language}
             theme={theme}
           />
@@ -2376,6 +2619,8 @@ export default function App() {
             userRanks={userRanks}
             shelves={shelves}
             ownedProductIds={ownedProductIds}
+            isLibrarySyncing={isLibrarySyncing}
+            onUpdateRank={handleUpdateRank}
             onOpenTasteDNA={() => setIsScentDNAOpen(true)}
             onOpenProductDetail={(p) => handleOpenProductDetail(p)}
             onNavigateToTab={(tab) => setCurrentTab(tab)}
@@ -2423,6 +2668,8 @@ export default function App() {
                 );
               }
             }}
+            onOpenAuth={() => setIsAuthModalOpen(true)}
+            authModalOpen={isAuthModalOpen}
           />
         )}
 
@@ -2444,6 +2691,7 @@ export default function App() {
             }}
             onOpenProductDetail={(p) => handleOpenProductDetail(p)}
             onToggleCompare={handleToggleCompare}
+            onOpenPublicLibrary={handleNavigateToPublicLibrary}
             comparingProductIds={compareProductIds}
             language={language}
             theme={theme}
@@ -2506,6 +2754,8 @@ export default function App() {
           setIsEducationOpen(true);
           trackEvent('education_viewed', p.category, activeScope);
         }}
+        isAuthenticated={isAuthenticated}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
         language={language}
         theme={theme}
       />
@@ -2518,6 +2768,8 @@ export default function App() {
         onSelectProduct={handleOpenProductDetail}
         focusProduct={educationFocusProduct}
         initialTopic={educationFocusProduct?.category === 'Fragrance' ? 'fragrance' : 'ingredients'}
+        isAuthenticated={isAuthenticated}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
         language={language}
         theme={theme}
       />
@@ -2684,6 +2936,112 @@ export default function App() {
         theme={theme}
       />
 
+      {/* GUEST DATA MIGRATION PROMPT MODAL (Explicit Merge vs Keep Separate) */}
+      {guestMigrationSummary && guestMigrationSummary.requiresPrompt && isAuthenticated && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div
+            className={`w-full max-w-md rounded-3xl p-6 border shadow-2xl space-y-4 font-arabic ${
+              isDark
+                ? 'bg-[#0E162E] border-[#D4AF37]/40 text-[#F5F5F0]'
+                : 'bg-white border-[#E5E5DF] text-[#0A1128]'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center text-[#D4AF37] shrink-0">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold">
+                    {language === 'ar' ? 'نقل نشاطكِ كزائرة إلى حسابكِ؟' : 'Transfer Guest Activity to Your Account?'}
+                  </h3>
+                  <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                    {language === 'ar'
+                      ? 'وجدنا تفضيلات ومحفوظات مسجلة قبل تسجيل الدخول على هذا المتصفح.'
+                      : 'We found items saved during your guest session on this browser.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isGuestMigrationBusy}
+                onClick={() => handleGuestMigrationChoice('keep_separate')}
+                aria-label={language === 'ar' ? 'إغلاق' : 'Close'}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div
+              className={`p-3.5 rounded-2xl border text-xs space-y-1.5 ${
+                isDark ? 'bg-[#090F24] border-slate-800 text-slate-300' : 'bg-[#FAF9F5] border-[#E5E5DF] text-slate-700'
+              }`}
+            >
+              {guestMigrationSummary.ranksCount > 0 && (
+                <div className="flex items-center justify-between">
+                  <span>{language === 'ar' ? 'تقييمات وقائمة الرغبات' : 'Saved ranks & wishlist'}</span>
+                  <span className="font-mono font-bold text-[#D4AF37]">{guestMigrationSummary.ranksCount}</span>
+                </div>
+              )}
+              {guestMigrationSummary.shelvesCount > 0 && (
+                <div className="flex items-center justify-between">
+                  <span>{language === 'ar' ? 'مجموعات مخصصة' : 'Custom shelves'}</span>
+                  <span className="font-mono font-bold text-[#D4AF37]">{guestMigrationSummary.shelvesCount}</span>
+                </div>
+              )}
+              {guestMigrationSummary.metaCount > 0 && (
+                <div className="flex items-center justify-between">
+                  <span>{language === 'ar' ? 'ملاحظات ومنتجات مملوكة' : 'Notes & owned records'}</span>
+                  <span className="font-mono font-bold text-[#D4AF37]">{guestMigrationSummary.metaCount}</span>
+                </div>
+              )}
+              {guestMigrationSummary.hasTasteDna && (
+                <div className="flex items-center justify-between">
+                  <span>{language === 'ar' ? 'بصمة الجمال (Taste DNA)' : 'Taste DNA preferences'}</span>
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                </div>
+              )}
+              {guestMigrationSummary.advisorSessionsCount > 0 && (
+                <div className="flex items-center justify-between">
+                  <span>{language === 'ar' ? 'جلسات المستشارة الذكية' : 'Beauty advisor sessions'}</span>
+                  <span className="font-mono font-bold text-[#D4AF37]">{guestMigrationSummary.advisorSessionsCount}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isGuestMigrationBusy}
+                onClick={() => handleGuestMigrationChoice('keep_separate')}
+                className={`px-4 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  isDark
+                    ? 'border-slate-700 text-slate-300 hover:text-white'
+                    : 'border-[#D5D5CE] text-slate-700 bg-white'
+                }`}
+              >
+                {language === 'ar' ? 'إبقاؤها منفصلة' : 'Keep Separate'}
+              </button>
+              <button
+                type="button"
+                disabled={isGuestMigrationBusy}
+                onClick={() => handleGuestMigrationChoice('merge')}
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs shadow-md cursor-pointer disabled:opacity-60"
+              >
+                {isGuestMigrationBusy
+                  ? language === 'ar'
+                    ? 'جاري النقل والمزامنة...'
+                    : 'Transferring...'
+                  : language === 'ar'
+                  ? 'نقل إلى حسابي الآن'
+                  : 'Transfer to Account'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* TOAST NOTIFICATION */}
       {toast && (
         <Toast
@@ -2704,6 +3062,7 @@ export default function App() {
           onClear={handleClearCompare}
           onRemoveProduct={handleRemoveFromCompare}
           language={language}
+          isSocialTab={currentTab === 'community'}
         />
       )}
 
@@ -2757,6 +3116,8 @@ export default function App() {
           handleUpdateRank(pId, current === 'wishlist' ? 'unranked' : 'wishlist');
         }}
         userRanks={userRanks}
+        isAuthenticated={isAuthenticated}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
         language={language}
         theme={theme}
       />

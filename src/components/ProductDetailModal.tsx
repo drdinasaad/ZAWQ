@@ -38,22 +38,12 @@ import {
   hasVerifiedReviewsCount,
 } from '../services/catalogSanitizer';
 import { findProductByIdOrAlias } from '../services/productIdentity';
-
-interface BeforeYouBuyEvaluation {
-  verdict: 'worth_considering' | 'consider_carefully' | 'probably_not_best_match';
-  summary: string;
-  pros: string[];
-  limitations: string[];
-  duplicateWarning: string | null;
-  missingInfo: string[];
-  priceComparison: {
-    productPriceEgp: number | null;
-    samplePriceEgp: number | null;
-    categoryMedianEgp: number | null;
-  };
-  alternativeIds: string[];
-  aiEnriched: boolean;
-}
+import { postAuthenticatedJson } from '../services/apiClient';
+import {
+  BeforeYouBuyEvaluation,
+  buildDeterministicBeforeYouBuy,
+} from '../services/beforeYouBuyLocal';
+import { auth } from '../services/firebase';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -72,6 +62,8 @@ interface ProductDetailModalProps {
   onAddLog?: (productId: string, text: string) => void;
   onDeleteLog?: (productId: string, logId: string) => void;
   onOpenEducation?: (product: Product) => void;
+  isAuthenticated?: boolean;
+  onOpenAuth?: () => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -93,6 +85,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onAddLog,
   onDeleteLog,
   onOpenEducation,
+  isAuthenticated,
+  onOpenAuth,
   language,
   theme,
 }) => {
@@ -102,15 +96,21 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [buyEval, setBuyEval] = useState<BeforeYouBuyEvaluation | null>(null);
   const [isLoadingBuyEval, setIsLoadingBuyEval] = useState(false);
   const [buyEvalError, setBuyEvalError] = useState<string | null>(null);
+  const [buyEvalAuthPrompt, setBuyEvalAuthPrompt] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
   const [noteSavedFeedback, setNoteSavedFeedback] = useState(false);
   const [logDraft, setLogDraft] = useState('');
   const [imageLoadFailed, setImageLoadFailed] = useState(false);
   const isDark = theme === 'dark';
+  const effectiveAuthenticated =
+    typeof isAuthenticated === 'boolean'
+      ? isAuthenticated
+      : Boolean(auth.currentUser && !auth.currentUser.isAnonymous);
 
   React.useEffect(() => {
     setBuyEval(null);
     setBuyEvalError(null);
+    setBuyEvalAuthPrompt(false);
     setSelectedImageIndex(0);
     setImageLoadFailed(false);
     setNoteDraft(productMeta?.personalNote || '');
@@ -129,14 +129,31 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   if (!isOpen || !product) return null;
 
   const handleRunBeforeYouBuy = async () => {
-    setIsLoadingBuyEval(true);
     setBuyEvalError(null);
+    setBuyEvalAuthPrompt(false);
     trackEvent('before_you_buy', product.category);
+
+    const localEval = buildDeterministicBeforeYouBuy({
+      product,
+      catalog: allProducts,
+      language,
+      tasteDna,
+      ownedProductIds,
+    });
+
+    if (!effectiveAuthenticated) {
+      setBuyEval(localEval);
+      setBuyEvalAuthPrompt(true);
+      return;
+    }
+
+    setIsLoadingBuyEval(true);
     try {
-      const res = await fetch('/api/ai/before-you-buy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const apiRes = await postAuthenticatedJson<
+        BeforeYouBuyEvaluation & { messageEn?: string; messageAr?: string }
+      >(
+        '/api/ai/before-you-buy',
+        {
           productId: product.id,
           language,
           tasteDna: tasteDna
@@ -149,24 +166,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               }
             : undefined,
           ownedProductIds,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setBuyEvalError(
-          language === 'ar'
-            ? data?.messageAr || 'تعذر إجراء التقييم حالياً.'
-            : data?.messageEn || 'Could not run evaluation right now.'
-        );
+        },
+        { language }
+      );
+      if (apiRes.authRequired) {
+        setBuyEval(localEval);
+        setBuyEvalAuthPrompt(true);
+      } else if (!apiRes.ok || !apiRes.data) {
+        setBuyEval(localEval);
       } else {
-        setBuyEval(data);
+        setBuyEval(apiRes.data);
       }
     } catch {
-      setBuyEvalError(
-        language === 'ar'
-          ? 'تعذر الاتصال بخدمة التقييم.'
-          : 'Could not reach the evaluation service.'
-      );
+      setBuyEval(localEval);
     } finally {
       setIsLoadingBuyEval(false);
     }
@@ -706,6 +718,24 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                             </button>
                           ))}
                       </div>
+                    </div>
+                  )}
+                  {buyEvalAuthPrompt && (
+                    <div className="pt-2 border-t border-slate-700/20 flex flex-wrap items-center justify-between gap-2 text-[11px] font-arabic">
+                      <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>
+                        {language === 'ar'
+                          ? 'تقييم قياسي بناءً على بيانات الكتالوج. سجلي الدخول للحصول على ملخص الذكاء الاصطناعي.'
+                          : 'Catalog-based assessment shown. Sign in for AI-generated personalized enrichment.'}
+                      </span>
+                      {onOpenAuth && (
+                        <button
+                          type="button"
+                          onClick={onOpenAuth}
+                          className="px-2.5 py-1 rounded-lg bg-[#D4AF37] text-slate-950 font-bold text-[11px] cursor-pointer hover:brightness-105"
+                        >
+                          {language === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

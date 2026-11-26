@@ -2608,11 +2608,13 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             {/* Captured Preview Image */}
             <div className="relative w-full rounded-2xl border border-slate-800 bg-[#0A1128] overflow-hidden max-h-[380px] flex items-center justify-center shadow-inner mb-4">
               <div className="relative w-full h-full max-h-[380px] overflow-y-auto rounded-xl">
-                <img
-                  src={capturedPreviewUrl}
-                  alt="Captured Rank Board"
-                  className="w-full h-auto object-contain rounded-xl"
-                />
+                {capturedPreviewUrl?.trim() ? (
+                  <img
+                    src={capturedPreviewUrl}
+                    alt="Captured Rank Board"
+                    className="w-full h-auto object-contain rounded-xl"
+                  />
+                ) : null}
                 <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-slate-950/85 backdrop-blur-sm text-[10px] font-mono text-emerald-400 border border-emerald-500/30 flex items-center gap-1 shadow-md">
                   <Check className="w-3 h-3" />
                   <span>100% Clean Capture</span>

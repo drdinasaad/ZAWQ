@@ -192,7 +192,7 @@ const INITIAL_SHELVES: CustomShelf[] = [
     id: 'shelf-summer',
     name: 'Summer Routine (روتين الصيف)',
     description: 'Lightweight, sebum-controlling essentials for hot Egyptian summers.',
-    coverImage: '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
+    coverImage: '/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
     productIds: ['lrp-effaclar', 'ordinary-niacinamide', 'boj-glow-serum'],
     createdAt: 'May 2026',
   },
@@ -200,7 +200,7 @@ const INITIAL_SHELVES: CustomShelf[] = [
     id: 'shelf-brightening',
     name: 'Brightening & Dark Spots (تفتيح ونضارة)',
     description: 'Serums loaded with Vitamin C, Niacinamide, and gentle exfoliants.',
-    coverImage: '/src/assets/images/product_glow_serum_dropper_1792766349258.jpg',
+    coverImage: '/assets/images/product_glow_serum_dropper_1792766349258.jpg',
     productIds: ['skinceuticals-ce', 'ordinary-niacinamide'],
     createdAt: 'May 2026',
   },
@@ -208,7 +208,7 @@ const INITIAL_SHELVES: CustomShelf[] = [
     id: 'shelf-barrier',
     name: 'Barrier Repair & Hydration (ترميم وتغذية)',
     description: 'Soothing formulas with snail mucin, ceramides, and hyaluronic acid.',
-    coverImage: '/src/assets/images/moisturizer_cream_jar_1792766388410.jpg',
+    coverImage: '',
     productIds: ['cosrx-snail', 'lrp-hyalu-b5'],
     createdAt: 'May 2026',
   },
@@ -264,7 +264,7 @@ class ZawqStore {
       this.products = INITIAL_PRODUCTS.map((p) => sanitizeAppProduct(p));
       this.orders = INITIAL_ORDERS;
       this.reviews = INITIAL_REVIEWS;
-      this.shelves = this.scope === 'guest' ? INITIAL_SHELVES : [];
+      this.shelves = this.scope === 'guest' ? normalizeCustomShelves(INITIAL_SHELVES) : [];
     }
   }
 
@@ -427,11 +427,13 @@ class ZawqStore {
   }
 
   public createShelf(name: string, description: string, coverImage?: string): CustomShelf {
+    const cleanCoverImage =
+      sanitizeImageUrl(coverImage) || '/assets/images/hero_skincare_bottles_stone_1792766346523.jpg';
     const newShelf: CustomShelf = {
       id: `shelf-${Date.now()}`,
       name,
       description: description || 'Personal curated shelf in my Zawq beauty library.',
-      coverImage: coverImage || '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
+      coverImage: cleanCoverImage,
       productIds: [],
       createdAt: 'Just now',
     };
@@ -466,9 +468,13 @@ class ZawqStore {
   }
 
   public updateShelf(shelfId: string, updates: Partial<Pick<CustomShelf, 'name' | 'description' | 'coverImage'>>) {
+    const sanitizedUpdates = {
+      ...updates,
+      ...(updates.coverImage !== undefined ? { coverImage: sanitizeImageUrl(updates.coverImage) } : {}),
+    };
     this.shelves = this.shelves.map((s) => {
       if (s.id === shelfId) {
-        return { ...s, ...updates };
+        return { ...s, ...sanitizedUpdates };
       }
       return s;
     });

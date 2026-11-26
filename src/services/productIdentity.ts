@@ -1,4 +1,5 @@
 import { Product, ProductStatus, SharedLibraryProfile } from '../types';
+import { sanitizeImageUrl } from './catalogSanitizer';
 
 /**
  * Primary legacy seed product IDs -> canonical 109-catalog product IDs.
@@ -485,11 +486,14 @@ export function normalizeLibraryMetadataMap<T extends GenericProductLibraryMeta>
 }
 
 export function normalizeCustomShelves<
-  T extends { id: string; productIds: string[] }
+  T extends { id: string; productIds: string[]; coverImage?: string }
 >(shelves: readonly T[]): T[] {
   if (!Array.isArray(shelves)) return [];
   return shelves.map((shelf) => ({
     ...shelf,
+    ...(typeof shelf.coverImage === 'string'
+      ? { coverImage: sanitizeImageUrl(shelf.coverImage) }
+      : {}),
     productIds: deduplicateProductIdsCanonical(Array.isArray(shelf.productIds) ? shelf.productIds : []),
   }));
 }
@@ -504,6 +508,7 @@ export function normalizeSharedLibraryProfile(profile: SharedLibraryProfile): Sh
   const normalizedShelves = Array.isArray(profile.shelves)
     ? profile.shelves.map((shelf) => ({
         ...shelf,
+        coverImage: sanitizeImageUrl(shelf.coverImage),
         productIds: deduplicateProductIdsCanonical(Array.isArray(shelf.productIds) ? shelf.productIds : []),
       }))
     : undefined;

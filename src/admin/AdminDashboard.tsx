@@ -1142,7 +1142,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                 <div className="flex items-center gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-200">
                   <div className="w-16 h-20 rounded-xl overflow-hidden bg-slate-200 shrink-0">
                     <img
-                      src="/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg"
+                      src="/assets/images/product_ordinary_niacinamide_1792766348241.jpg"
                       alt="The Ordinary"
                       className="w-full h-full object-cover"
                     />

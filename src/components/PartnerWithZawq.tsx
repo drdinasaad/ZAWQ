@@ -114,7 +114,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
           <div className="lg:col-span-5 relative">
             <div className="relative rounded-2xl overflow-hidden border border-slate-700/80 shadow-2xl bg-slate-900 group">
               <img
-                src="/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg"
+                src="/assets/images/hero_skincare_bottles_stone_1792766346523.jpg"
                 alt="Brand Partnership"
                 className="w-full h-80 object-cover filter brightness-90 group-hover:scale-105 transition-transform duration-700"
                 referrerPolicy="no-referrer"

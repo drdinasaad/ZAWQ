@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, Bookmark, Plus, Check, FolderPlus, Sparkles } from 'lucide-react';
 import { Product } from '../types';
 import { CustomShelf, zawqStore } from '../services/store';
+import { sanitizeImageUrl } from '../services/catalogSanitizer';
 
 interface AddToShelfModalProps {
   isOpen: boolean;
@@ -78,8 +79,12 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
 
         {/* Product preview banner */}
         <div className="flex items-center gap-3 pb-4 mb-4 border-b border-slate-700/40">
-          <div className="w-12 h-14 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shrink-0">
-            <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" />
+          <div className="w-12 h-14 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shrink-0 flex items-center justify-center">
+            {sanitizeImageUrl(product.imageUrl) ? (
+              <img src={sanitizeImageUrl(product.imageUrl)} alt={product.name} className="w-full h-full object-cover" />
+            ) : (
+              <Sparkles className="w-4 h-4 text-[#D4AF37]/70" />
+            )}
           </div>
           <div className="overflow-hidden">
             <span className="text-[10px] text-[#D4AF37] font-semibold uppercase tracking-wider">
@@ -184,8 +189,12 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shrink-0">
-                      <img src={shelf.coverImage} alt={shelf.name} className="w-full h-full object-cover" />
+                    <div className="w-10 h-10 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shrink-0 flex items-center justify-center">
+                      {shelf.coverImage ? (
+                        <img src={shelf.coverImage} alt={shelf.name} className="w-full h-full object-cover" />
+                      ) : (
+                        <Sparkles className="w-4 h-4 text-[#D4AF37]/70" />
+                      )}
                     </div>
                     <div>
                       <h5 className="text-xs font-bold leading-tight">{shelf.name}</h5>

@@ -1,6 +1,7 @@
 import React from 'react';
-import { ArrowRightLeft, X } from 'lucide-react';
+import { ArrowRightLeft, Sparkles, X } from 'lucide-react';
 import { Product } from '../types';
+import { sanitizeImageUrl } from '../services/catalogSanitizer';
 
 interface CompareFloatingBarProps {
   selectedProducts: Product[];
@@ -8,6 +9,7 @@ interface CompareFloatingBarProps {
   onClear: () => void;
   onRemoveProduct: (productId: string) => void;
   language?: 'en' | 'ar';
+  isSocialTab?: boolean;
 }
 
 export const CompareFloatingBar: React.FC<CompareFloatingBarProps> = ({
@@ -16,6 +18,7 @@ export const CompareFloatingBar: React.FC<CompareFloatingBarProps> = ({
   onClear,
   onRemoveProduct,
   language = 'en',
+  isSocialTab = false,
 }) => {
   if (selectedProducts.length === 0) return null;
 
@@ -23,22 +26,34 @@ export const CompareFloatingBar: React.FC<CompareFloatingBarProps> = ({
   const canCompare = count >= 2;
 
   return (
-    <div className="fixed bottom-20 md:bottom-8 left-1/2 -translate-x-1/2 z-40 w-11/12 max-w-lg animate-in slide-in-from-bottom-5 duration-300">
-      <div className="rounded-2xl bg-[#070D1E]/95 border-2 border-[#D4AF37] shadow-[0_10px_35px_rgba(0,0,0,0.8)] backdrop-blur-xl p-2.5 sm:p-3 flex items-center justify-between gap-2.5">
+    <div
+      className={`fixed left-1/2 -translate-x-1/2 z-40 w-11/12 max-w-lg animate-in slide-in-from-bottom-5 duration-300 ${
+        isSocialTab ? 'bottom-[74px] md:bottom-4' : 'bottom-20 md:bottom-8'
+      }`}
+    >
+      <div
+        className={`rounded-2xl bg-[#070D1E]/95 border-2 border-[#D4AF37] shadow-[0_10px_35px_rgba(0,0,0,0.8)] backdrop-blur-xl flex items-center justify-between gap-2.5 ${
+          isSocialTab ? 'p-2 sm:p-2.5' : 'p-2.5 sm:p-3'
+        }`}
+      >
         {/* Selected Thumbnails */}
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex items-center -space-x-2">
             {selectedProducts.map((p) => (
               <div
                 key={p.id}
-                className="relative w-10 h-10 rounded-xl bg-slate-900 border-2 border-[#D4AF37] overflow-hidden p-0.5 group shrink-0"
+                className="relative w-10 h-10 rounded-xl bg-slate-900 border-2 border-[#D4AF37] overflow-hidden p-0.5 group shrink-0 flex items-center justify-center"
               >
-                <img
-                  src={p.imageUrl}
-                  alt={p.name}
-                  className="w-full h-full object-contain"
-                  referrerPolicy="no-referrer"
-                />
+                {sanitizeImageUrl(p.imageUrl) ? (
+                  <img
+                    src={sanitizeImageUrl(p.imageUrl)}
+                    alt={p.name}
+                    className="w-full h-full object-contain"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <Sparkles className="w-4 h-4 text-[#D4AF37]/70" />
+                )}
                 <button
                   type="button"
                   onClick={(e) => {

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Bookmark, ThumbsUp, Heart, CheckCircle2, Sparkles, RotateCcw, PackageCheck } from 'lucide-react';
 import { Product, ProductStatus, RankTier } from '../types';
+import { sanitizeImageUrl } from '../services/catalogSanitizer';
 
 interface QuickActionModalProps {
   product: Product | null;
@@ -76,16 +77,20 @@ export const QuickActionModal: React.FC<QuickActionModalProps> = ({
           <div className={`flex items-center justify-between pb-4 border-b mb-5 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
             <div className="flex items-center gap-3">
               <div
-                className={`w-12 h-12 rounded-xl border p-1 overflow-hidden shrink-0 ${
+                className={`w-12 h-12 rounded-xl border p-1 overflow-hidden shrink-0 flex items-center justify-center ${
                   isDark ? 'bg-[#0A1128] border-slate-700' : 'bg-[#F5F5F0] border-[#E5E5DF]'
                 }`}
               >
-                <img
-                  src={product.imageUrl}
-                  alt={product.name}
-                  className="w-full h-full object-cover rounded-lg"
-                  referrerPolicy="no-referrer"
-                />
+                {sanitizeImageUrl(product.imageUrl) ? (
+                  <img
+                    src={sanitizeImageUrl(product.imageUrl)}
+                    alt={product.name}
+                    className="w-full h-full object-cover rounded-lg"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <Sparkles className="w-5 h-5 text-[#D4AF37]/70" />
+                )}
               </div>
               <div className="min-w-0">
                 <p className="text-xs text-slate-400 uppercase font-semibold">{product.brand}</p>

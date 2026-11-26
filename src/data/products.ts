@@ -1,6 +1,6 @@
 import { Product } from '../types';
 
-export const HERO_BANNER_IMAGE = '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg';
+export const HERO_BANNER_IMAGE = '/assets/images/hero_skincare_bottles_stone_1792766346523.jpg';
 
 const RAW_INITIAL_PRODUCTS: Product[] = [
   {
@@ -16,11 +16,11 @@ const RAW_INITIAL_PRODUCTS: Product[] = [
     samplePriceEgp: 95,
     rating: 4.8,
     reviewsCount: 412,
-    imageUrl: '/src/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
+    imageUrl: '/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
     galleryUrls: [
-      '/src/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
-      '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
-      '/src/assets/images/product_glow_serum_dropper_1792766349258.jpg',
+      '/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
+      '/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
+      '/assets/images/product_glow_serum_dropper_1792766349258.jpg',
     ],
     isVegan: true,
     isCrueltyFree: true,
@@ -58,10 +58,10 @@ const RAW_INITIAL_PRODUCTS: Product[] = [
     samplePriceEgp: 70,
     rating: 4.7,
     reviewsCount: 940,
-    imageUrl: '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
+    imageUrl: '/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
     galleryUrls: [
-      '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
-      '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
+      '/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
+      '/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
     ],
     isVegan: true,
     isCrueltyFree: true,
@@ -99,11 +99,11 @@ const RAW_INITIAL_PRODUCTS: Product[] = [
     samplePriceEgp: 76,
     rating: 4.8,
     reviewsCount: 328,
-    imageUrl: '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
+    imageUrl: '/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
     galleryUrls: [
-      '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
-      '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
-      '/src/assets/images/product_glow_serum_dropper_1792766349258.jpg',
+      '/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
+      '/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
+      '/assets/images/product_glow_serum_dropper_1792766349258.jpg',
     ],
     isVegan: true,
     isCrueltyFree: true,
@@ -140,10 +140,10 @@ const RAW_INITIAL_PRODUCTS: Product[] = [
     samplePriceEgp: 75,
     rating: 4.9,
     reviewsCount: 615,
-    imageUrl: '/src/assets/images/product_glow_serum_dropper_1792766349258.jpg',
+    imageUrl: '/assets/images/product_glow_serum_dropper_1792766349258.jpg',
     galleryUrls: [
-      '/src/assets/images/product_glow_serum_dropper_1792766349258.jpg',
-      '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
+      '/assets/images/product_glow_serum_dropper_1792766349258.jpg',
+      '/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
     ],
     isVegan: true,
     isCrueltyFree: true,
@@ -182,10 +182,10 @@ const RAW_INITIAL_PRODUCTS: Product[] = [
     samplePriceEgp: 180,
     rating: 4.9,
     reviewsCount: 880,
-    imageUrl: '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
+    imageUrl: '/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
     galleryUrls: [
-      '/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
-      '/src/assets/images/product_glow_serum_dropper_1792766349258.jpg',
+      '/assets/images/hero_skincare_bottles_stone_1792766346523.jpg',
+      '/assets/images/product_glow_serum_dropper_1792766349258.jpg',
     ],
     isVegan: true,
     isCrueltyFree: true,
@@ -224,9 +224,9 @@ const RAW_INITIAL_PRODUCTS: Product[] = [
     samplePriceEgp: 80,
     rating: 4.8,
     reviewsCount: 1250,
-    imageUrl: '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
+    imageUrl: '/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
     galleryUrls: [
-      '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
+      '/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
     ],
     isVegan: false,
     isCrueltyFree: true,
@@ -267,9 +267,9 @@ const RAW_INITIAL_PRODUCTS: Product[] = [
     samplePriceEgp: 60,
     rating: 4.9,
     reviewsCount: 1100,
-    imageUrl: '/src/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
+    imageUrl: '/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
     galleryUrls: [
-      '/src/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
+      '/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
     ],
     isVegan: true,
     isCrueltyFree: true,
@@ -308,9 +308,9 @@ const RAW_INITIAL_PRODUCTS: Product[] = [
     samplePriceEgp: 70,
     rating: 4.7,
     reviewsCount: 420,
-    imageUrl: '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
+    imageUrl: '/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
     galleryUrls: [
-      '/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
+      '/assets/images/product_ordinary_niacinamide_1792766348241.jpg',
     ],
     isVegan: true,
     isCrueltyFree: true,
@@ -349,9 +349,9 @@ const RAW_INITIAL_PRODUCTS: Product[] = [
     samplePriceEgp: 50,
     rating: 4.9,
     reviewsCount: 1400,
-    imageUrl: '/src/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
+    imageUrl: '/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
     galleryUrls: [
-      '/src/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
+      '/assets/images/product_effaclar_blue_serum_1792766347482.jpg',
     ],
     isVegan: true,
     isCrueltyFree: true,
@@ -391,9 +391,9 @@ const RAW_INITIAL_PRODUCTS: Product[] = [
     samplePriceEgp: 45,
     rating: 4.6,
     reviewsCount: 390,
-    imageUrl: '/src/assets/images/product_glow_serum_dropper_1792766349258.jpg',
+    imageUrl: '/assets/images/product_glow_serum_dropper_1792766349258.jpg',
     galleryUrls: [
-      '/src/assets/images/product_glow_serum_dropper_1792766349258.jpg',
+      '/assets/images/product_glow_serum_dropper_1792766349258.jpg',
     ],
     isVegan: true,
     isCrueltyFree: false,

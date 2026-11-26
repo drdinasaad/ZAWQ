@@ -52,7 +52,7 @@ export const BrandPage: React.FC<BrandPageProps> = ({
         {/* Banner with Cover Image */}
         <div className="relative h-48 sm:h-56 w-full overflow-hidden bg-slate-900">
           <img
-            src="/src/assets/images/hero_skincare_bottles_stone_1792766346523.jpg"
+            src="/assets/images/hero_skincare_bottles_stone_1792766346523.jpg"
             alt={brandName}
             className="w-full h-full object-cover filter brightness-[0.7]"
             referrerPolicy="no-referrer"

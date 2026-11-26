@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { UserProfile, Product, ProductStatus } from '../types';
 import { useAuth } from '../contexts/AuthContext';
+import { sanitizeImageUrl } from '../services/catalogSanitizer';
 import { CustomShelf } from '../services/store';
 import {
   loadReminderPrefs,
@@ -49,7 +50,12 @@ import {
   ReminderPreferences,
 } from '../services/analyticsService';
 import { resolveUserScope } from '../services/userStorage';
-import { deduplicateCatalogProducts } from '../services/productIdentity';
+import {
+  deduplicateCatalogProducts,
+  findProductByIdOrAlias,
+  isProductIdInListOrAlias,
+  resolveCanonicalProductId,
+} from '../services/productIdentity';
 
 interface ProfileViewProps {
   userProfile: UserProfile;
@@ -57,6 +63,8 @@ interface ProfileViewProps {
   userRanks?: Record<string, ProductStatus>;
   shelves?: CustomShelf[];
   ownedProductIds?: string[];
+  isLibrarySyncing?: boolean;
+  onUpdateRank?: (productId: string, status: ProductStatus) => void;
   onOpenTasteDNA?: () => void;
   onOpenProductDetail?: (product: Product) => void;
   onNavigateToTab: (tab: 'home' | 'rank' | 'library' | 'community') => void;
@@ -130,6 +138,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   userRanks = {},
   shelves = [],
   ownedProductIds = [],
+  isLibrarySyncing = false,
+  onUpdateRank,
   onOpenTasteDNA,
   onOpenProductDetail,
   onNavigateToTab,
@@ -157,6 +167,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   } = useAuth();
   const activeScope = resolveUserScope(userProfile.uid);
   const [profileTab, setProfileTab] = useState<'clubs' | 'library' | 'messages' | 'saved' | 'reviews' | 'settings'>(defaultTab);
+  const [savedFilter, setSavedFilter] = useState<'all' | 'favorite' | 'recommend' | 'maybe' | 'wishlist' | 'owned'>('all');
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_SYSTEM_MESSAGES);
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
@@ -363,9 +374,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="flex flex-col items-center text-center pb-4 sm:pb-5">
           <div className="relative mb-3">
             <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full p-1 bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] shadow-xl shadow-[#D4AF37]/20">
-              {isAuthenticated && userProfile.avatarUrl ? (
+              {isAuthenticated && userProfile.avatarUrl?.trim() ? (
                 <img
-                  src={userProfile.avatarUrl}
+                  src={userProfile.avatarUrl.trim()}
                   alt={userProfile.name}
                   className="w-full h-full object-cover rounded-full"
                   referrerPolicy="no-referrer"
@@ -842,13 +853,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     isDark ? 'border-slate-800 bg-[#090F24]' : 'border-[#E5E5DF] bg-white shadow-xs'
                   }`}
                 >
-                  <div className="h-24 w-full relative overflow-hidden">
-                    <img
-                      src={sh.cover}
-                      alt={sh.nameEn}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 filter brightness-90"
-                      referrerPolicy="no-referrer"
-                    />
+                  <div className="h-24 w-full relative overflow-hidden bg-[#090F24] flex items-center justify-center">
+                    {sanitizeImageUrl(sh.cover) ? (
+                      <img
+                        src={sanitizeImageUrl(sh.cover)}
+                        alt={sh.nameEn}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 filter brightness-90"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <Sparkles className="w-6 h-6 text-[#D4AF37]/70" />
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-[#090F24]/90 via-[#090F24]/30 to-transparent" />
                     <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900/80 text-[#D4AF37] border border-[#D4AF37]/30">
                       {sh.badge}
@@ -1045,46 +1060,254 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {/* ========================================================
             TAB 4: SAVED
            ======================================================== */}
-        {profileTab === 'saved' && (
-          <div className="pt-4 space-y-3 animate-in fade-in duration-200">
-            <h4 className={`text-sm font-bold font-arabic ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
-              {language === 'ar' ? 'العناصر المحفوظة وقائمة الرغبات' : 'Saved & Wishlist Items'}
-            </h4>
+        {profileTab === 'saved' && (() => {
+          const isAr = language === 'ar';
+          const dedupedCatalog = deduplicateCatalogProducts(products);
+          const canonicalEntries = new Map<
+            string,
+            { id: string; status: ProductStatus; owned: boolean; product?: Product }
+          >();
 
-            <div className="space-y-2">
-              {deduplicateCatalogProducts(products).slice(0, 4).map((prod) => (
+          for (const [rawId, rawStatus] of Object.entries(userRanks)) {
+            if (!rawStatus || rawStatus === 'unranked') continue;
+            const cid = resolveCanonicalProductId(rawId);
+            const product = findProductByIdOrAlias(dedupedCatalog, cid);
+            canonicalEntries.set(cid, {
+              id: cid,
+              status: rawStatus,
+              owned: isProductIdInListOrAlias(ownedProductIds, cid),
+              product,
+            });
+          }
+
+          for (const rawOwnedId of ownedProductIds) {
+            const cid = resolveCanonicalProductId(rawOwnedId);
+            if (!canonicalEntries.has(cid)) {
+              const product = findProductByIdOrAlias(dedupedCatalog, cid);
+              canonicalEntries.set(cid, {
+                id: cid,
+                status: 'unranked',
+                owned: true,
+                product,
+              });
+            }
+          }
+
+          const allSaved = Array.from(canonicalEntries.values());
+          const filteredSaved = allSaved.filter((entry) => {
+            if (savedFilter === 'all') return true;
+            if (savedFilter === 'owned') return entry.owned;
+            return entry.status === savedFilter;
+          });
+
+          const statusMeta = (status: ProductStatus, owned: boolean) => {
+            if (status === 'favorite') return { label: isAr ? 'المفضلة' : 'Favorite', cls: 'bg-rose-500/15 text-rose-400 border-rose-500/30' };
+            if (status === 'recommend') return { label: isAr ? 'أرشحه' : 'Recommend', cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' };
+            if (status === 'maybe') return { label: isAr ? 'ربما' : 'Maybe', cls: 'bg-amber-500/15 text-amber-400 border-amber-500/30' };
+            if (status === 'skip') return { label: isAr ? 'تخطي' : 'Skip', cls: 'bg-slate-500/15 text-slate-400 border-slate-500/30' };
+            if (status === 'wishlist') return { label: isAr ? 'أريد تجربته' : 'Want to Try', cls: 'bg-[#D4AF37]/15 text-[#D4AF37] border-[#D4AF37]/30' };
+            if (owned) return { label: isAr ? 'مملوك عندي' : 'Owned', cls: 'bg-sky-500/15 text-sky-400 border-sky-500/30' };
+            return { label: isAr ? 'محفوظ' : 'Saved', cls: 'bg-slate-500/15 text-slate-400 border-slate-500/30' };
+          };
+
+          const filterChips: Array<{ id: typeof savedFilter; labelEn: string; labelAr: string }> = [
+            { id: 'all', labelEn: `All (${allSaved.length})`, labelAr: `الكل (${allSaved.length})` },
+            { id: 'wishlist', labelEn: 'Want to Try', labelAr: 'أريد تجربته' },
+            { id: 'favorite', labelEn: 'Favorite', labelAr: 'المفضلة' },
+            { id: 'recommend', labelEn: 'Recommend', labelAr: 'أرشحه' },
+            { id: 'maybe', labelEn: 'Maybe', labelAr: 'ربما' },
+            { id: 'owned', labelEn: 'Owned', labelAr: 'مملوك' },
+          ];
+
+          return (
+            <div className="pt-4 space-y-3 animate-in fade-in duration-200">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className={`text-sm font-bold font-arabic ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
+                  {isAr ? 'العناصر المحفوظة وقائمة الرغبات' : 'Saved & Wishlist Items'}
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => onNavigateToTab('library')}
+                  className="text-[11px] font-semibold text-[#D4AF37] hover:underline cursor-pointer font-arabic"
+                >
+                  {isAr ? 'فتح المكتبة الكاملة' : 'Open Full Library'}
+                </button>
+              </div>
+
+              {allSaved.length > 0 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar font-arabic">
+                  {filterChips.map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setSavedFilter(chip.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors shrink-0 cursor-pointer ${
+                        savedFilter === chip.id
+                          ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37]'
+                          : isDark
+                          ? 'bg-[#090F24] border-slate-800 text-slate-300 hover:border-slate-600'
+                          : 'bg-white border-[#E5E5DF] text-slate-700 hover:border-[#D4AF37]/50'
+                      }`}
+                    >
+                      {isAr ? chip.labelAr : chip.labelEn}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {isLibrarySyncing && allSaved.length === 0 ? (
                 <div
-                  key={prod.id}
-                  onClick={() => onOpenProductDetail && onOpenProductDetail(prod)}
-                  className={`flex items-center justify-between p-2.5 rounded-2xl border hover:border-[#D4AF37]/50 transition-all cursor-pointer ${
+                  className={`p-6 rounded-2xl border text-center space-y-2 ${
+                    isDark ? 'bg-[#090F24] border-slate-800 text-slate-300' : 'bg-[#FAF9F5] border-[#E5E5DF] text-slate-700'
+                  }`}
+                >
+                  <RefreshCw className="w-5 h-5 text-[#D4AF37] animate-spin mx-auto" />
+                  <p className="text-xs font-arabic">
+                    {isAr ? 'جاري مزامنة منتجاتكِ المحفوظة من السحابة...' : 'Syncing your saved products from cloud...'}
+                  </p>
+                </div>
+              ) : filteredSaved.length === 0 ? (
+                <div
+                  className={`p-6 rounded-2xl border text-center space-y-3 ${
                     isDark ? 'bg-[#090F24] border-slate-800' : 'bg-[#FAF9F5] border-[#E5E5DF]'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <img
-                      src={prod.imageUrl}
-                      alt={prod.name}
-                      className={`w-10 h-10 rounded-xl object-contain p-1 border ${isDark ? 'bg-white/5 border-slate-800' : 'bg-white border-[#E5E5DF]'}`}
-                      referrerPolicy="no-referrer"
-                    />
-                    <div className="min-w-0">
-                      <span className={`text-[9px] font-bold uppercase block truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
-                        {prod.brand}
-                      </span>
-                      <h5 className={`text-xs font-bold truncate ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>{prod.name}</h5>
-                    </div>
+                  <Bookmark className="w-7 h-7 text-[#D4AF37]/70 mx-auto" />
+                  <div className="space-y-1 font-arabic">
+                    <p className={`text-xs font-bold ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
+                      {allSaved.length === 0
+                        ? isAr
+                          ? 'لم تحفظي أي منتجات في حسابكِ بعد'
+                          : 'No saved or ranked products yet'
+                        : isAr
+                        ? 'لا توجد عناصر تطابق هذا التصنيف'
+                        : 'No items match this filter'}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {allSaved.length === 0
+                        ? isAr
+                          ? 'استكشفي الكتالوج أو لوحة التقييم لحفظ مستحضراتكِ المفضلة وقائمة الرغبات.'
+                          : 'Explore the catalog or Rank Board to save favorites, tried formulas, and wishlist items.'
+                        : isAr
+                        ? 'جربي اختيار تصنيف آخر لعرض بقية منتجات مكتبتكِ.'
+                        : 'Select another filter chip to view the rest of your library.'}
+                    </p>
                   </div>
-
-                  <span className={`text-xs font-mono font-bold shrink-0 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
-                    {typeof prod.priceEgp === 'number' && prod.priceEgp > 0
-                      ? `${prod.priceEgp.toLocaleString()} EGP${prod.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
-                      : language === 'ar' ? 'السعر غير متوفر' : 'Unavailable'}
-                  </span>
+                  <div className="flex items-center justify-center gap-2 font-arabic">
+                    {allSaved.length === 0 ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onNavigateToTab('home')}
+                          className="px-3.5 py-1.5 rounded-xl bg-[#D4AF37] text-slate-950 text-xs font-bold cursor-pointer"
+                        >
+                          {isAr ? 'استكشاف المنتجات' : 'Explore Products'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigateToTab('rank')}
+                          className={`px-3.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                            isDark ? 'border-slate-700 text-slate-200' : 'border-[#D5D5CE] text-slate-800 bg-white'
+                          }`}
+                        >
+                          {isAr ? 'لوحة التقييم' : 'Rank Board'}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSavedFilter('all')}
+                        className="px-3.5 py-1.5 rounded-xl bg-[#D4AF37] text-slate-950 text-xs font-bold cursor-pointer"
+                      >
+                        {isAr ? 'عرض الكل' : 'Show All Saved'}
+                      </button>
+                    )}
+                  </div>
                 </div>
-              ))}
+              ) : (
+                <div className="space-y-2">
+                  {filteredSaved.map((entry) => {
+                    const prod = entry.product;
+                    const badge = statusMeta(entry.status, entry.owned);
+                    const img = prod ? sanitizeImageUrl(prod.imageUrl) : '';
+                    return (
+                      <div
+                        key={entry.id}
+                        onClick={() => prod && onOpenProductDetail && onOpenProductDetail(prod)}
+                        className={`flex items-center justify-between gap-2 p-2.5 rounded-2xl border transition-all ${
+                          prod ? 'hover:border-[#D4AF37]/50 cursor-pointer' : ''
+                        } ${isDark ? 'bg-[#090F24] border-slate-800' : 'bg-[#FAF9F5] border-[#E5E5DF]'}`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {img ? (
+                            <img
+                              src={img}
+                              alt={prod?.name || entry.id}
+                              className={`w-10 h-10 rounded-xl object-contain p-1 border shrink-0 ${
+                                isDark ? 'bg-white/5 border-slate-800' : 'bg-white border-[#E5E5DF]'
+                              }`}
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <div
+                              className={`w-10 h-10 rounded-xl border shrink-0 flex items-center justify-center ${
+                                isDark ? 'bg-white/5 border-slate-800' : 'bg-white border-[#E5E5DF]'
+                              }`}
+                            >
+                              <Sparkles className="w-4 h-4 text-[#D4AF37]/70" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className={`text-[9px] font-bold uppercase truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                                {prod?.brand || (isAr ? 'منتج محفوظ' : 'Saved Item')}
+                              </span>
+                              <span className={`text-[9px] px-1.5 py-0.5 rounded-md border font-semibold ${badge.cls}`}>
+                                {badge.label}
+                              </span>
+                              {entry.owned && entry.status !== 'unranked' && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded-md border bg-sky-500/10 text-sky-400 border-sky-500/25 font-semibold">
+                                  {isAr ? 'مملوك' : 'Owned'}
+                                </span>
+                              )}
+                            </div>
+                            <h5 className={`text-xs font-bold truncate ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
+                              {prod ? (isAr && prod.nameAr ? prod.nameAr : prod.name) : entry.id}
+                            </h5>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className={`text-xs font-mono font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
+                            {prod && typeof prod.priceEgp === 'number' && prod.priceEgp > 0
+                              ? `${prod.priceEgp.toLocaleString()} EGP${prod.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
+                              : language === 'ar'
+                              ? 'السعر غير متوفر'
+                              : 'Unavailable'}
+                          </span>
+                          {onUpdateRank && entry.status !== 'unranked' && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUpdateRank(entry.id, 'unranked');
+                              }}
+                              aria-label={isAr ? 'إزالة من المحفوظات' : 'Remove from saved'}
+                              title={isAr ? 'إزالة من المحفوظات' : 'Remove from saved'}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ========================================================
             TAB 5: REVIEWS

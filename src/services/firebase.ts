@@ -8,19 +8,23 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
   Firestore,
   collection,
   getDocs,
   onSnapshot,
   doc,
   setDoc,
+  deleteDoc,
   getDocFromServer,
   serverTimestamp,
+  Timestamp,
   QuerySnapshot,
   DocumentData,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Product } from '../types';
+import { Product, ProductStatus } from '../types';
+import type { CloudLibraryItem } from './librarySyncService';
 import {
   classifyCatalogProductPrice,
   inferSkinTypes,
@@ -36,8 +40,37 @@ export const firebaseApp: FirebaseApp = getApps().length
   ? getApps()[0]
   : initializeApp(firebaseConfig);
 
-// CRITICAL: Always bind to the named Firestore database ID, never (default)
-export const db: Firestore = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+function isBrowserRuntime(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof document !== 'undefined' &&
+    !(typeof process !== 'undefined' && Boolean(process.versions?.node))
+  );
+}
+
+function createFirestoreDb(): Firestore {
+  // CRITICAL: Always bind to the named Firestore database ID, never (default)
+  if (!isBrowserRuntime()) {
+    return getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+  }
+
+  try {
+    // Bypass WebChannel streaming in browser/iframe/proxy environments so
+    // onSnapshot watch streams do not stall for 10s and fall back to offline mode.
+    return initializeFirestore(
+      firebaseApp,
+      {
+        experimentalForceLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    // Fallback if Firestore was already initialized on this app instance (e.g. HMR)
+    return getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db: Firestore = createFirestoreDb();
 export const auth: Auth = getAuth(firebaseApp);
 
 export const googleProvider = new GoogleAuthProvider();
@@ -55,8 +88,21 @@ export async function testFirestoreConnection(): Promise<boolean> {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firestore connection: Client is offline. Check Firebase configuration.');
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    const message = error instanceof Error ? error.message : String(error ?? '');
+
+    // A permission-denied response proves the Cloud Firestore backend responded normally.
+    if (code === 'permission-denied' || message.includes('Missing or insufficient permissions')) {
+      return true;
+    }
+
+    if (code === 'unavailable' || message.includes('the client is offline')) {
+      console.warn('Firestore connection: Client is offline or backend unreachable.');
+    } else {
+      console.warn('Firestore connection check note:', error);
     }
     return false;
   }
@@ -276,9 +322,153 @@ export function normalizeFirestoreProductId(rawProductId: string): string {
   return cleaned;
 }
 
+export function extractFirebaseErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof (err as { code: unknown }).code === 'string') {
+    return (err as { code: string }).code;
+  }
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  if (message.includes('offline') || message.includes('unavailable')) return 'unavailable';
+  if (message.includes('permission-denied') || message.includes('Missing or insufficient permissions')) {
+    return 'permission-denied';
+  }
+  return 'unknown';
+}
+
+export function parseFirestoreTimestampMs(raw: unknown): number {
+  if (raw instanceof Timestamp) {
+    return raw.toMillis();
+  }
+  if (raw && typeof raw === 'object' && 'toMillis' in raw && typeof (raw as { toMillis: unknown }).toMillis === 'function') {
+    const ms = (raw as { toMillis: () => number }).toMillis();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+const CLOUD_RANK_TIERS = new Set<ProductStatus>([
+  'favorite',
+  'recommend',
+  'maybe',
+  'skip',
+  'wishlist',
+]);
+
+/**
+ * Upserts a single ranked product in `users/{uid}/library/{productId}`.
+ * Returns `{ ok, errorCode }` so callers can queue retries on offline/transient failures.
+ */
+export async function upsertUserLibraryItemInFirestore(
+  uid: string,
+  productId: string,
+  tier: ProductStatus
+): Promise<{ ok: boolean; errorCode?: string }> {
+  const cleanUid = (uid || '').trim();
+  const cleanProductId = normalizeFirestoreProductId(productId);
+  if (!cleanUid || !cleanProductId || !CLOUD_RANK_TIERS.has(tier)) {
+    return { ok: false, errorCode: 'invalid-argument' };
+  }
+  try {
+    await setDoc(
+      doc(db, 'users', cleanUid, 'library', cleanProductId),
+      {
+        productId: cleanProductId,
+        category: tier,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return { ok: true };
+  } catch (error) {
+    const errorCode = extractFirebaseErrorCode(error);
+    console.warn(`Could not sync item ${cleanProductId} to users/${cleanUid}/library:`, errorCode, error);
+    return { ok: false, errorCode };
+  }
+}
+
+/**
+ * Deletes an unranked item from `users/{uid}/library/{productId}` so deletions sync across devices.
+ */
+export async function deleteUserLibraryItemFromFirestore(
+  productId: string,
+  uidOverride?: string
+): Promise<{ ok: boolean; errorCode?: string }> {
+  const cleanUid = (uidOverride || auth.currentUser?.uid || '').trim();
+  const cleanProductId = normalizeFirestoreProductId(productId);
+  if (!cleanUid || !cleanProductId) {
+    return { ok: false, errorCode: 'invalid-argument' };
+  }
+  try {
+    await deleteDoc(doc(db, 'users', cleanUid, 'library', cleanProductId));
+    return { ok: true };
+  } catch (error) {
+    const errorCode = extractFirebaseErrorCode(error);
+    console.warn(`Could not delete item ${cleanProductId} from users/${cleanUid}/library:`, errorCode, error);
+    return { ok: false, errorCode };
+  }
+}
+
+function mapSnapshotToCloudLibraryItems(snapshot: QuerySnapshot<DocumentData>): CloudLibraryItem[] {
+  const items: CloudLibraryItem[] = [];
+  snapshot.forEach((docSnap) => {
+    const data = docSnap.data();
+    const category = data?.category as ProductStatus;
+    if (!CLOUD_RANK_TIERS.has(category)) return;
+    const productId =
+      typeof data?.productId === 'string' && data.productId.trim()
+        ? data.productId.trim()
+        : docSnap.id;
+    items.push({
+      productId,
+      category,
+      updatedAtMs: parseFirestoreTimestampMs(data?.updatedAt),
+    });
+  });
+  return items;
+}
+
+/**
+ * One-time read of `users/{uid}/library` items.
+ */
+export async function fetchUserLibraryFromFirestore(uid: string): Promise<CloudLibraryItem[]> {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid) return [];
+  const snapshot = await getDocs(collection(db, 'users', cleanUid, 'library'));
+  return mapSnapshotToCloudLibraryItems(snapshot);
+}
+
+/**
+ * Real-time listener for `users/{uid}/library` so rankings & deletions sync across devices.
+ */
+export function subscribeToUserLibraryFromFirestore(
+  uid: string,
+  onUpdate: (items: CloudLibraryItem[]) => void,
+  onError?: (error: Error, errorCode: string) => void
+): () => void {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid) return () => {};
+  return onSnapshot(
+    collection(db, 'users', cleanUid, 'library'),
+    (snapshot) => {
+      onUpdate(mapSnapshotToCloudLibraryItems(snapshot));
+    },
+    (error) => {
+      const code = extractFirebaseErrorCode(error);
+      console.warn(`User library listener error for users/${cleanUid}/library:`, code, error);
+      if (onError) onError(error, code);
+    }
+  );
+}
+
 /**
  * Save authenticated user's rank item to UID-scoped personal library.
- * Never writes unauthenticated 'guest-user' documents or touches legacy shared records.
+ * Deletes document when tier === 'unranked' to propagate deletions across devices.
  */
 export async function saveUserLibraryItemToFirestore(
   productId: string,
@@ -288,24 +478,15 @@ export async function saveUserLibraryItemToFirestore(
   if (!currentUser) {
     return;
   }
+  if (tier === 'unranked') {
+    await deleteUserLibraryItemFromFirestore(productId, currentUser.uid);
+    return;
+  }
   const cleanProductId = normalizeFirestoreProductId(productId);
   if (!cleanProductId || !VALID_LIBRARY_TIERS.has(tier)) {
     return;
   }
-  const docPath = `users/${currentUser.uid}/library/${cleanProductId}`;
-  try {
-    await setDoc(
-      doc(db, 'users', currentUser.uid, 'library', cleanProductId),
-      {
-        productId: cleanProductId,
-        category: tier,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
-  } catch (error) {
-    console.warn(`Could not sync item ${cleanProductId} to ${docPath}:`, error);
-  }
+  await upsertUserLibraryItemInFirestore(currentUser.uid, cleanProductId, tier as ProductStatus);
 }
 
 /**
@@ -325,5 +506,6 @@ export async function saveBatchUserLibraryToFirestore(
   });
   await Promise.allSettled(promises);
 }
+
 
 

@@ -24,6 +24,9 @@ import {
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus } from '../types';
 import { analyzeActiveConflicts } from '../services/ingredientRules';
+import { postAuthenticatedJson } from '../services/apiClient';
+import { auth } from '../services/firebase';
+import { sanitizeImageUrl } from '../services/catalogSanitizer';
 
 interface DetectedShelfItem {
   name: string;
@@ -46,6 +49,258 @@ export interface ShelfScanResult {
   recommendedProductIds: string[];
 }
 
+export type SupportedUploadMime = 'image/jpeg' | 'image/png' | 'image/webp';
+
+export const MAX_SCANNER_IMAGE_BYTES = 6 * 1024 * 1024;
+
+export function detectSupportedImageMimeFromBytes(bytes: Uint8Array): SupportedUploadMime | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+export function normalizeUploadedFileMime(rawMime: string | undefined | null): SupportedUploadMime | null {
+  const normalized = (rawMime || '').trim().toLowerCase();
+  if (normalized === 'image/jpeg' || normalized === 'image/jpg') return 'image/jpeg';
+  if (normalized === 'image/png') return 'image/png';
+  if (normalized === 'image/webp') return 'image/webp';
+  return null;
+}
+
+export type UploadFileValidationOutcome =
+  | { ok: true; mimeType: SupportedUploadMime }
+  | {
+      ok: false;
+      error:
+        | 'ZERO_BYTE_FILE'
+        | 'FILE_TOO_LARGE'
+        | 'UNSUPPORTED_MIME'
+        | 'UNRECOGNIZED_SIGNATURE'
+        | 'MIME_SIGNATURE_MISMATCH';
+      messageEn: string;
+      messageAr: string;
+    };
+
+export async function validateAndNormalizeUploadedShelfFile(file: {
+  size: number;
+  type?: string;
+  slice: (start?: number, end?: number) => Blob;
+}): Promise<UploadFileValidationOutcome> {
+  if (!file || typeof file.size !== 'number' || file.size <= 0) {
+    return {
+      ok: false,
+      error: 'ZERO_BYTE_FILE',
+      messageEn: 'The selected image file is empty. Please choose a valid JPEG, PNG, or WebP photo.',
+      messageAr: 'ملف الصورة المحدد فارغ. يرجى اختيار صورة صالحة بصيغة JPEG أو PNG أو WebP.',
+    };
+  }
+
+  if (file.size > MAX_SCANNER_IMAGE_BYTES) {
+    return {
+      ok: false,
+      error: 'FILE_TOO_LARGE',
+      messageEn: 'Image file exceeds the 6 MB maximum limit. Please choose a smaller photo.',
+      messageAr: 'حجم الصورة يتجاوز الحد الأقصى المسموح به (6 ميجابايت). يرجى اختيار صورة أصغر.',
+    };
+  }
+
+  const rawDeclaredType = typeof file.type === 'string' ? file.type.trim() : '';
+  const declaredMime = rawDeclaredType ? normalizeUploadedFileMime(rawDeclaredType) : null;
+  if (rawDeclaredType && !declaredMime) {
+    return {
+      ok: false,
+      error: 'UNSUPPORTED_MIME',
+      messageEn: 'Unsupported image format. Please choose a JPEG, PNG, or WebP photo.',
+      messageAr: 'صيغة الصورة غير مدعومة. يرجى اختيار صورة JPEG أو PNG أو WebP.',
+    };
+  }
+
+  let signatureMime: SupportedUploadMime | null = null;
+  try {
+    const headerBuf = await file.slice(0, 12).arrayBuffer();
+    signatureMime = detectSupportedImageMimeFromBytes(new Uint8Array(headerBuf));
+  } catch {
+    signatureMime = null;
+  }
+
+  if (!signatureMime) {
+    return {
+      ok: false,
+      error: 'UNRECOGNIZED_SIGNATURE',
+      messageEn: 'Unsupported or unrecognized image file. Please choose a valid JPEG, PNG, or WebP photo.',
+      messageAr: 'صيغة الصورة غير مدعومة أو غير صالحة. يرجى اختيار صورة JPEG أو PNG أو WebP.',
+    };
+  }
+
+  if (declaredMime && declaredMime !== signatureMime) {
+    return {
+      ok: false,
+      error: 'MIME_SIGNATURE_MISMATCH',
+      messageEn: 'Image file content does not match its declared format. Please choose an unmodified JPEG, PNG, or WebP photo.',
+      messageAr: 'محتوى ملف الصورة لا يتطابق مع صيغته المعلنة. يرجى اختيار صورة JPEG أو PNG أو WebP صالحة.',
+    };
+  }
+
+  return {
+    ok: true,
+    mimeType: signatureMime,
+  };
+}
+
+function decodeBase64HeaderBytes(cleanBase64: string): Uint8Array | null {
+  try {
+    const prefix = cleanBase64.slice(0, 24);
+    const padded = prefix.slice(0, Math.floor(prefix.length / 4) * 4);
+    if (!padded) return null;
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeShelfScanResult(
+  raw: unknown,
+  trustedCatalogIds?: ReadonlySet<string>
+): ShelfScanResult | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.aiUnavailable === true || (typeof obj.error === 'string' && !('detectedItems' in obj))) {
+    return null;
+  }
+
+  const hasUsableDetected = Array.isArray(obj.detectedItems);
+  const hasUsableGaps = Array.isArray(obj.routineGaps);
+  const hasUsableRecommended = Array.isArray(obj.recommendedProductIds);
+  const hasUsableSummary =
+    typeof obj.diagnosisSummary === 'string' && obj.diagnosisSummary.trim().length > 0;
+
+  if (!(hasUsableDetected || hasUsableGaps || hasUsableRecommended || hasUsableSummary)) {
+    return null;
+  }
+
+  const detectedItems: DetectedShelfItem[] = Array.isArray(obj.detectedItems)
+    ? obj.detectedItems
+        .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object' && !Array.isArray(it)))
+        .filter((it) => {
+          const hasName = typeof it.name === 'string' && it.name.trim().length > 0;
+          const hasBrand = typeof it.brand === 'string' && it.brand.trim().length > 0;
+          return hasName || hasBrand;
+        })
+        .map((it) => {
+          const rawMatchedId =
+            typeof it.matchedProductId === 'string' && it.matchedProductId.trim()
+              ? it.matchedProductId.trim()
+              : undefined;
+          const safeMatchedId =
+            rawMatchedId && (!trustedCatalogIds || trustedCatalogIds.has(rawMatchedId))
+              ? rawMatchedId
+              : undefined;
+          return {
+            name: typeof it.name === 'string' && it.name.trim() ? it.name.trim() : 'Unidentified Product',
+            brand: typeof it.brand === 'string' && it.brand.trim() ? it.brand.trim() : 'Unknown Brand',
+            category: typeof it.category === 'string' && it.category.trim() ? it.category.trim() : 'Skincare',
+            activeIngredient:
+              typeof it.activeIngredient === 'string' && it.activeIngredient.trim()
+                ? it.activeIngredient.trim()
+                : undefined,
+            matchedProductId: safeMatchedId,
+          };
+        })
+    : [];
+
+  const routineGaps: RoutineGap[] = Array.isArray(obj.routineGaps)
+    ? obj.routineGaps
+        .filter((g): g is Record<string, unknown> => Boolean(g && typeof g === 'object' && !Array.isArray(g)))
+        .map((g) => ({
+          gap: typeof g.gap === 'string' ? g.gap.trim() : '',
+          reason: typeof g.reason === 'string' ? g.reason.trim() : '',
+          urgency: (g.urgency === 'High' ? 'High' : 'Medium') as 'High' | 'Medium',
+        }))
+        .filter((g) => g.gap.length > 0 || g.reason.length > 0)
+    : [];
+
+  const diagnosisSummary = typeof obj.diagnosisSummary === 'string' ? obj.diagnosisSummary : '';
+
+  const recommendedProductIds: string[] = Array.isArray(obj.recommendedProductIds)
+    ? obj.recommendedProductIds.filter(
+        (id): id is string =>
+          typeof id === 'string' &&
+          id.trim().length > 0 &&
+          (!trustedCatalogIds || trustedCatalogIds.has(id))
+      )
+    : [];
+
+  return {
+    detectedItems,
+    routineGaps,
+    diagnosisSummary,
+    recommendedProductIds,
+  };
+}
+
+export function matchDetectedItemToTrustedProduct(
+  rawItem: unknown,
+  catalog: Product[]
+): Product | undefined {
+  if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem) || !Array.isArray(catalog)) {
+    return undefined;
+  }
+  const item = rawItem as Partial<DetectedShelfItem>;
+  if (typeof item.matchedProductId === 'string' && item.matchedProductId.trim()) {
+    const direct = catalog.find((p) => p.id === item.matchedProductId);
+    if (direct) return direct;
+  }
+
+  const itemNameLower = typeof item.name === 'string' ? item.name.trim().toLowerCase() : '';
+  const itemBrandLower = typeof item.brand === 'string' ? item.brand.trim().toLowerCase() : '';
+  if (!itemNameLower && !itemBrandLower) return undefined;
+
+  return catalog.find((p) => {
+    const prodNameLower = typeof p.name === 'string' ? p.name.trim().toLowerCase() : '';
+    const prodBrandLower = typeof p.brand === 'string' ? p.brand.trim().toLowerCase() : '';
+    return (
+      (Boolean(itemNameLower) &&
+        Boolean(prodNameLower) &&
+        (prodNameLower.includes(itemNameLower) || itemNameLower.includes(prodNameLower))) ||
+      (Boolean(itemBrandLower) && Boolean(prodBrandLower) && prodBrandLower.includes(itemBrandLower))
+    );
+  });
+}
+
 interface BathroomShelfScannerProps {
   products: Product[];
   onAddToLibrary?: (productId: string, status: ProductStatus) => void;
@@ -55,7 +310,9 @@ interface BathroomShelfScannerProps {
   onContinueInAdvisor?: (result: ShelfScanResult) => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
+  isAuthenticated?: boolean;
   onClose?: () => void;
+  onOpenAuth?: () => void;
 }
 
 export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
@@ -67,9 +324,15 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
   onContinueInAdvisor,
   language,
   theme,
+  isAuthenticated,
   onClose,
+  onOpenAuth,
 }) => {
   const isDark = theme === 'dark';
+  const effectiveAuthenticated =
+    typeof isAuthenticated === 'boolean'
+      ? isAuthenticated
+      : Boolean(auth.currentUser && !auth.currentUser.isAnonymous);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -111,8 +374,18 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     };
   }, []);
 
-  // Start live webcam / rear camera
+  useEffect(() => {
+    if (!effectiveAuthenticated && cameraActive) {
+      stopCamera();
+    }
+  }, [effectiveAuthenticated, cameraActive]);
+
+  // Start live webcam / rear camera (authenticated users only)
   const startCamera = async () => {
+    if (!effectiveAuthenticated) {
+      onOpenAuth?.();
+      return;
+    }
     try {
       setCameraError(null);
       stopCamera();
@@ -146,6 +419,10 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
 
   // Capture frame from active video stream
   const capturePhoto = () => {
+    if (!effectiveAuthenticated) {
+      onOpenAuth?.();
+      return;
+    }
     if (!videoRef.current) return;
     const video = videoRef.current;
     const canvas = canvasRef.current || document.createElement('canvas');
@@ -162,24 +439,98 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
   };
 
   // Handle uploaded file
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!effectiveAuthenticated) {
+      e.target.value = '';
+      onOpenAuth?.();
+      return;
+    }
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
+    const fileCheck = await validateAndNormalizeUploadedShelfFile(file);
+    if (!fileCheck.ok) {
+      setScanError(language === 'ar' ? fileCheck.messageAr : fileCheck.messageEn);
+      return;
+    }
+    const resolvedMime = fileCheck.mimeType;
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
-      if (dataUrl) {
-        setCapturedImage(dataUrl);
-        stopCamera();
-        analyzeShelfImage(dataUrl);
+      const rawDataUrl = typeof event.target?.result === 'string' ? event.target.result : '';
+      const commaIdx = rawDataUrl.indexOf(',');
+      if (!rawDataUrl || commaIdx === -1) {
+        setScanError(
+          language === 'ar'
+            ? 'تعذر قراءة ملف الصورة. يرجى المحاولة بصورة أخرى.'
+            : 'Could not read the selected image file. Please try another photo.'
+        );
+        return;
       }
+
+      const base64Part = rawDataUrl.slice(commaIdx + 1).trim();
+      if (!base64Part) {
+        setScanError(
+          language === 'ar'
+            ? 'بيانات الصورة فارغة. يرجى اختيار صورة صالحة.'
+            : 'Image file appears to be empty. Please choose a valid photo.'
+        );
+        return;
+      }
+
+      const normalizedDataUrl = `data:${resolvedMime};base64,${base64Part}`;
+      setCapturedImage(normalizedDataUrl);
+      stopCamera();
+      analyzeShelfImage(normalizedDataUrl);
+    };
+    reader.onerror = () => {
+      setScanError(
+        language === 'ar'
+          ? 'تعذر قراءة ملف الصورة من جهازكِ. يرجى المحاولة مرة أخرى.'
+          : 'Failed to read the selected image file from your device. Please try again.'
+      );
     };
     reader.readAsDataURL(file);
   };
 
-  // Backend shelf scanning call (requires valid image; honest unavailable error when API key missing or fails)
+  // Backend shelf scanning call (requires valid authenticated session & image; removes unused imageUrl)
   const analyzeShelfImage = async (imageDataUrl: string) => {
+    if (!effectiveAuthenticated) {
+      setScanError(
+        language === 'ar'
+          ? 'يرجى تسجيل الدخول لاستخدام ماسح رف المنتجات بالذكاء الاصطناعي.'
+          : 'Please sign in to analyze your shelf photo with AI.'
+      );
+      onOpenAuth?.();
+      return;
+    }
+
+    const mimeMatch = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\r\n\s]+)$/i.exec(
+      (imageDataUrl || '').trim()
+    );
+    const cleanedBase64 = mimeMatch ? mimeMatch[2].replace(/[\r\n\s]/g, '') : '';
+    if (!mimeMatch || !cleanedBase64) {
+      setScanError(
+        language === 'ar'
+          ? 'صيغة الصورة غير مدعومة أو فارغة. يرجى اختيار صورة JPEG أو PNG أو WebP صالحة.'
+          : 'Unsupported or empty image payload. Please choose a valid JPEG, PNG, or WebP photo.'
+      );
+      return;
+    }
+
+    const declaredMime = mimeMatch[1].toLowerCase() as SupportedUploadMime;
+    const headerBytes = decodeBase64HeaderBytes(cleanedBase64);
+    const signatureMime = headerBytes ? detectSupportedImageMimeFromBytes(headerBytes) : null;
+    if (!signatureMime || signatureMime !== declaredMime) {
+      setScanError(
+        language === 'ar'
+          ? 'توقيع ملف الصورة لا يتطابق مع النوع المعلن. يرجى اختيار صورة JPEG أو PNG أو WebP صالحة.'
+          : 'Image file signature does not match its declared format. Please choose a valid JPEG, PNG, or WebP photo.'
+      );
+      return;
+    }
+
     setIsAnalyzing(true);
     setScanResult(null);
     setScanError(null);
@@ -207,32 +558,57 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     }, 600);
 
     try {
-      const response = await fetch('/api/ai/scan-shelf', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: imageDataUrl.startsWith('data:') ? imageDataUrl : '',
-          imageUrl: imageDataUrl.startsWith('http') ? imageDataUrl : undefined,
+      const apiRes = await postAuthenticatedJson<ShelfScanResult & { messageEn?: string; messageAr?: string }>(
+        '/api/ai/scan-shelf',
+        {
+          imageBase64: imageDataUrl,
+          mimeType: declaredMime,
           language,
-        }),
-      });
+        },
+        { language }
+      );
 
       clearInterval(stepInterval);
-      const data = await response.json().catch(() => ({}));
+      const rawData = (apiRes.data ?? {}) as Partial<ShelfScanResult> & {
+        messageEn?: string;
+        messageAr?: string;
+      };
 
-      if (!response.ok) {
+      if (apiRes.authRequired) {
         setScanError(
           language === 'ar'
-            ? data.messageAr || 'عذراً، خدمة تحليل الصور بالذكاء الاصطناعي غير متاحة حالياً. يمكنكِ إضافة منتجاتكِ يدوياً من المكتبة.'
-            : data.messageEn || 'Vision AI analysis is currently unavailable. You can still add products you already own directly in your Library.'
+            ? 'يرجى تسجيل الدخول لاستخدام ماسح رف المنتجات بالذكاء الاصطناعي.'
+            : 'Please sign in to analyze your shelf photo with AI.'
+        );
+        onOpenAuth?.();
+        return;
+      }
+
+      if (!apiRes.ok) {
+        setScanError(
+          language === 'ar'
+            ? rawData.messageAr || 'عذراً، خدمة تحليل الصور بالذكاء الاصطناعي غير متاحة حالياً. يمكنكِ إضافة منتجاتكِ يدوياً من المكتبة.'
+            : rawData.messageEn || 'Vision AI analysis is currently unavailable. You can still add products you already own directly in your Library.'
         );
         return;
       }
 
-      const finalResult: ShelfScanResult = data;
+      const trustedCatalogIds = new Set(
+        (Array.isArray(products) ? products : []).map((p) => p.id)
+      );
+      const finalResult = normalizeShelfScanResult(apiRes.data, trustedCatalogIds);
+      if (!finalResult) {
+        setScanError(
+          language === 'ar'
+            ? 'تعذر قراءة نتائج تحليل الصورة من الخادم. يرجى المحاولة مرة أخرى.'
+            : 'Could not parse shelf analysis results from the server. Please try again.'
+        );
+        return;
+      }
+
       setScanResult(finalResult);
       onScanComplete?.(finalResult);
-      const indices = (finalResult.detectedItems || []).map((_, i) => i);
+      const indices = finalResult.detectedItems.map((_, i) => i);
       setSelectedIndices(indices);
       const statuses: Record<number, ProductStatus> = {};
       indices.forEach((i) => {
@@ -269,7 +645,8 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
   // Discard falsely recognized item
   const handleRemoveDetectedItem = (idx: number) => {
     if (!scanResult) return;
-    const updated = scanResult.detectedItems.filter((_, i) => i !== idx);
+    const safeDetected = Array.isArray(scanResult.detectedItems) ? scanResult.detectedItems : [];
+    const updated = safeDetected.filter((_, i) => i !== idx);
     setScanResult({
       ...scanResult,
       detectedItems: updated,
@@ -300,7 +677,8 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
   };
 
   const handleStartEditItem = (idx: number) => {
-    const item = scanResult?.detectedItems[idx];
+    const safeDetected = Array.isArray(scanResult?.detectedItems) ? scanResult.detectedItems : [];
+    const item = safeDetected[idx];
     if (!item) return;
     setEditingIdx(idx);
     setEditDraft({
@@ -312,7 +690,8 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
 
   const handleSaveEditItem = (idx: number) => {
     if (!scanResult) return;
-    const updated = scanResult.detectedItems.map((it, i) =>
+    const safeDetected = Array.isArray(scanResult.detectedItems) ? scanResult.detectedItems : [];
+    const updated = safeDetected.map((it, i) =>
       i === idx
         ? {
             ...it,
@@ -330,18 +709,13 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
   const handleConfirmSaveSelected = () => {
     if (!scanResult || selectedIndices.length === 0) return;
 
+    const safeDetected = Array.isArray(scanResult.detectedItems) ? scanResult.detectedItems : [];
+    const safeCatalog = Array.isArray(products) ? products : [];
     selectedIndices.forEach((idx) => {
-      const item = scanResult.detectedItems[idx];
+      const item = safeDetected[idx];
       if (!item) return;
       const targetStatus = itemStatuses[idx] || 'favorite';
-      const match =
-        (item.matchedProductId ? products.find((p) => p.id === item.matchedProductId) : undefined) ||
-        products.find(
-          (p) =>
-            p.name.toLowerCase().includes(item.name.toLowerCase()) ||
-            item.name.toLowerCase().includes(p.name.toLowerCase()) ||
-            p.brand.toLowerCase().includes(item.brand.toLowerCase())
-        );
+      const match = matchDetectedItemToTrustedProduct(item, safeCatalog);
       if (match) {
         onAddToLibrary?.(match.id, targetStatus);
         onMarkOwned?.(match.id);
@@ -373,9 +747,15 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     setShowConfirmModal(false);
   };
 
-  // Filter recommendations matching catalog
+  const detectedItems = Array.isArray(scanResult?.detectedItems) ? scanResult.detectedItems : [];
+  const routineGaps = Array.isArray(scanResult?.routineGaps) ? scanResult.routineGaps : [];
+  const recommendedProductIds = Array.isArray(scanResult?.recommendedProductIds)
+    ? scanResult.recommendedProductIds
+    : [];
+
+  // Filter recommendations matching trusted catalog
   const recommendedProducts = scanResult
-    ? products.filter((p) => scanResult.recommendedProductIds.includes(p.id))
+    ? (Array.isArray(products) ? products : []).filter((p) => recommendedProductIds.includes(p.id))
     : [];
 
   return (
@@ -429,14 +809,50 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
       <input
         type="file"
         ref={fileInputRef}
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp"
         onChange={handleFileUpload}
         className="hidden"
       />
       <canvas ref={canvasRef} className="hidden" />
 
+      {/* AUTHENTICATION GATE FOR GUESTS / DIRECT ENTRY POINTS */}
+      {!effectiveAuthenticated && (
+        <div
+          className={`p-6 sm:p-8 rounded-2xl border text-center space-y-4 ${
+            isDark
+              ? 'bg-[#0F172A]/85 border-[#D4AF37]/30 text-slate-200'
+              : 'bg-[#FAF9F5] border-[#E5E5DF] text-slate-800'
+          }`}
+        >
+          <div className="w-14 h-14 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] mx-auto">
+            <ShieldAlert className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5 max-w-md mx-auto">
+            <h4 className="text-base font-bold font-serif-brand font-arabic">
+              {language === 'ar'
+                ? 'تسجيل الدخول مطلوب لاستخدام ماسح الرف'
+                : 'Sign In to Scan Your Shelf'}
+            </h4>
+            <p className={`text-xs font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+              {language === 'ar'
+                ? 'سجلي الدخول لحماية خصوصيتكِ وحفظ نتائج تحليل منتجاتكِ قبل تشغيل الكاميرا أو رفع الصور.'
+                : 'Sign in first before accessing your camera or uploading a shelf photo for AI analysis.'}
+            </p>
+          </div>
+          {onOpenAuth && (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="px-6 py-2.5 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-xs sm:text-sm hover:brightness-105 cursor-pointer font-arabic shadow-md"
+            >
+              {language === 'ar' ? 'تسجيل الدخول للمتابعة' : 'Sign In to Continue'}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* STEP 1: CAMERA VIEWFINDER & CAPTURE CONTROLS */}
-      {!capturedImage && !isAnalyzing && (
+      {effectiveAuthenticated && !capturedImage && !isAnalyzing && (
         <div className="space-y-6">
           {/* Scanning Guidance & Best Practices Banner */}
           <div
@@ -668,11 +1084,11 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                   <span>{language === 'ar' ? 'اكتمل الفحص بنجاح' : 'Scan Analysis Complete'}</span>
                 </span>
                 <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                  {scanResult.detectedItems.length} {language === 'ar' ? 'مستحضر مرصود' : 'items detected'}
+                  {detectedItems.length} {language === 'ar' ? 'مستحضر مرصود' : 'items detected'}
                 </span>
               </div>
               <p className={`text-xs sm:text-sm font-medium leading-relaxed font-arabic ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
-                {scanResult.diagnosisSummary}
+                {scanResult.diagnosisSummary || ''}
               </p>
             </div>
             <div className="flex flex-col gap-2 shrink-0">
@@ -738,17 +1154,17 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => {
-                    if (selectedIndices.length === scanResult.detectedItems.length) {
+                    if (selectedIndices.length === detectedItems.length) {
                       setSelectedIndices([]);
                     } else {
-                      setSelectedIndices(scanResult.detectedItems.map((_, i) => i));
+                      setSelectedIndices(detectedItems.map((_, i) => i));
                     }
                   }}
                   className={`text-[11px] font-medium px-2.5 py-1 rounded-lg border transition-all cursor-pointer font-arabic ${
                     isDark ? 'border-slate-700 text-slate-300 hover:text-white' : 'border-slate-300 text-slate-700'
                   }`}
                 >
-                  {selectedIndices.length === scanResult.detectedItems.length
+                  {selectedIndices.length === detectedItems.length
                     ? language === 'ar' ? 'إلغاء تحديد الكل' : 'Deselect All'
                     : language === 'ar' ? 'تحديد الكل' : 'Select All'}
                 </button>
@@ -778,13 +1194,13 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
               </div>
             </div>
 
-            {scanResult.detectedItems.length === 0 ? (
+            {detectedItems.length === 0 ? (
               <div className="p-4 rounded-xl border border-slate-800 text-center text-xs text-slate-400 font-arabic">
                 {language === 'ar' ? 'لم يتم العثور على مستحضرات أو قمتِ بحذف جميع العناصر.' : 'No items remaining. All items discarded.'}
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                {scanResult.detectedItems.map((item, idx) => {
+                {detectedItems.map((item, idx) => {
                   const isChecked = selectedIndices.includes(idx);
                   const currentStatus = itemStatuses[idx] || 'favorite';
                   const isEditing = editingIdx === idx;
@@ -924,7 +1340,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
             {/* Deterministic Ingredient Layering Conflict Check */}
             {(() => {
               const selectedItems = selectedIndices
-                .map((i) => scanResult.detectedItems[i])
+                .map((i) => detectedItems[i])
                 .filter(Boolean)
                 .map((it) => ({
                   name: `${it.brand} ${it.name}`,
@@ -1017,7 +1433,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
             </div>
 
             <div className="space-y-2 mt-2">
-              {scanResult.routineGaps.map((gap, gIdx) => (
+              {routineGaps.map((gap, gIdx) => (
                 <div
                   key={`gap-${gIdx}`}
                   className={`flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 p-2.5 rounded-xl border text-xs ${
@@ -1078,12 +1494,18 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                     }`}
                   >
                     <div className="flex items-center gap-3 mb-3">
-                      <img
-                        src={prod.imageUrl}
-                        alt={prod.name}
-                        className="w-14 h-14 rounded-xl object-cover border border-slate-700/50 group-hover:scale-105 transition-transform shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
+                      {sanitizeImageUrl(prod.imageUrl) ? (
+                        <img
+                          src={sanitizeImageUrl(prod.imageUrl)}
+                          alt={prod.name}
+                          className="w-14 h-14 rounded-xl object-cover border border-slate-700/50 group-hover:scale-105 transition-transform shrink-0"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <div className="w-14 h-14 rounded-xl border border-slate-700/50 bg-[#EFEAE0]/10 flex items-center justify-center shrink-0">
+                          <Sparkles className="w-5 h-5 text-[#D4AF37]/70" />
+                        </div>
+                      )}
                       <div className="min-w-0 flex-1">
                         <span className={`text-[10px] font-bold uppercase tracking-wider block truncate ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                           {prod.brand}

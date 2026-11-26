@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { X, BookOpen, Sparkles, Loader2, ShieldAlert, Send, ArrowRight } from 'lucide-react';
 import { Product } from '../types';
 import { BEAUTY_EDUCATION_CARDS, BeautyEducationCard } from '../data/educationCards';
+import { postAuthenticatedJson } from '../services/apiClient';
+import { auth } from '../services/firebase';
 
 interface BeautyEducationModalProps {
   isOpen: boolean;
@@ -10,6 +12,8 @@ interface BeautyEducationModalProps {
   onSelectProduct: (product: Product) => void;
   initialTopic?: BeautyEducationCard['topic'];
   focusProduct?: Product | null;
+  isAuthenticated?: boolean;
+  onOpenAuth?: () => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -28,6 +32,8 @@ export const BeautyEducationModal: React.FC<BeautyEducationModalProps> = ({
   onSelectProduct,
   initialTopic = 'ingredients',
   focusProduct = null,
+  isAuthenticated,
+  onOpenAuth,
   language,
   theme,
 }) => {
@@ -36,7 +42,12 @@ export const BeautyEducationModal: React.FC<BeautyEducationModalProps> = ({
   const [question, setQuestion] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [qaResult, setQaResult] = useState<EducateApiResponse | null>(null);
+  const effectiveAuthenticated =
+    typeof isAuthenticated === 'boolean'
+      ? isAuthenticated
+      : Boolean(auth.currentUser && !auth.currentUser.isAnonymous);
 
   React.useEffect(() => {
     setActiveTopic(initialTopic);
@@ -58,28 +69,44 @@ export const BeautyEducationModal: React.FC<BeautyEducationModalProps> = ({
     e.preventDefault();
     const trimmed = question.trim();
     if (!trimmed) return;
-    setIsLoading(true);
     setErrorMsg(null);
+    setAuthNotice(null);
+
+    if (!effectiveAuthenticated) {
+      setAuthNotice(
+        language === 'ar'
+          ? 'سجلي الدخول لطرح أسئلة مخصصة على مساعد المكونات الذكي، أو تصفحي البطاقات العلمية أعلاه بحرية.'
+          : 'Sign in to ask custom AI formulation questions, or browse the evidence-based cards above freely.'
+      );
+      return;
+    }
+
+    setIsLoading(true);
     try {
-      const res = await fetch('/api/ai/educate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const apiRes = await postAuthenticatedJson<EducateApiResponse & { messageEn?: string; messageAr?: string }>(
+        '/api/ai/educate',
+        {
           topic: activeTopic,
           question: trimmed,
           productId: focusProduct?.id,
           language,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
+        },
+        { language }
+      );
+      if (apiRes.authRequired) {
+        setAuthNotice(
+          language === 'ar'
+            ? 'يرجى تسجيل الدخول لطرح أسئلة مخصصة على مساعد المكونات الذكي.'
+            : 'Please sign in to ask custom AI formulation questions.'
+        );
+      } else if (!apiRes.ok || !apiRes.data) {
         setErrorMsg(
           language === 'ar'
-            ? data?.messageAr || 'خدمة الشرح الذكي غير متوفرة حالياً. يمكنكِ الاعتماد على البطاقات العلمية أعلاه.'
-            : data?.messageEn || 'AI explanation is currently unavailable. Please refer to the verified cards above.'
+            ? apiRes.messageAr || 'خدمة الشرح الذكي غير متوفرة حالياً. يمكنكِ الاعتماد على البطاقات العلمية أعلاه.'
+            : apiRes.messageEn || 'AI explanation is currently unavailable. Please refer to the verified cards above.'
         );
       } else {
-        setQaResult(data);
+        setQaResult(apiRes.data);
       }
     } catch {
       setErrorMsg(
@@ -252,6 +279,27 @@ export const BeautyEducationModal: React.FC<BeautyEducationModalProps> = ({
               <span>{language === 'ar' ? 'اشرح لي' : 'Explain'}</span>
             </button>
           </form>
+
+          {authNotice && (
+            <div
+              className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 font-arabic ${
+                isDark
+                  ? 'bg-[#D4AF37]/10 border-[#D4AF37]/30 text-[#F3E5AB]'
+                  : 'bg-amber-50 border-[#D4AF37]/40 text-[#8C6D1F]'
+              }`}
+            >
+              <span>{authNotice}</span>
+              {onOpenAuth && (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="px-3 py-1 rounded-lg bg-[#D4AF37] text-slate-950 font-bold text-[11px] cursor-pointer hover:brightness-105"
+                >
+                  {language === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
+                </button>
+              )}
+            </div>
+          )}
 
           {errorMsg && <p className="text-xs text-rose-500 font-arabic">{errorMsg}</p>}
 

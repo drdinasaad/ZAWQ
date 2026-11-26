@@ -29,6 +29,7 @@ import {
 } from '../services/sharedLibraryService';
 import { findProductByIdOrAlias } from '../services/productIdentity';
 import { SharedLibraryProfile } from '../types';
+import { sanitizeImageUrl } from '../services/catalogSanitizer';
 
 interface PublicLibraryViewProps {
   username: string;
@@ -305,9 +306,9 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
           {/* Avatar with Gold Trim Ring */}
           <div className="relative shrink-0">
             <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full p-1 bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] shadow-xl shadow-[#D4AF37]/25 mx-auto">
-              {profile.avatarUrl ? (
+              {profile.avatarUrl?.trim() ? (
                 <img
-                  src={profile.avatarUrl}
+                  src={profile.avatarUrl.trim()}
                   alt={profile.displayName}
                   className="w-full h-full rounded-full object-cover"
                   referrerPolicy="no-referrer"
@@ -541,12 +542,21 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
                   }`}
                 >
                   <div>
-                    <div className="aspect-video w-full rounded-xl overflow-hidden mb-3 bg-slate-900 border border-slate-700/60">
-                      <img
-                        src={shelf.coverImage}
-                        alt={shelf.name}
-                        className="w-full h-full object-cover"
-                      />
+                    <div className="aspect-video w-full rounded-xl overflow-hidden mb-3 bg-slate-900 border border-slate-700/60 flex items-center justify-center">
+                      {sanitizeImageUrl(shelf.coverImage) ? (
+                        <img
+                          src={sanitizeImageUrl(shelf.coverImage)}
+                          alt={shelf.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-slate-400">
+                          <Layers className="w-7 h-7 text-[#D4AF37]/70" />
+                          <span className="text-[10px] font-medium tracking-wide uppercase text-slate-400">
+                            {language === 'ar' ? 'رف مشترك' : 'Shared Shelf'}
+                          </span>
+                        </div>
+                      )}
                     </div>
                     <h3 className="text-sm font-bold font-arabic mb-1">{shelf.name}</h3>
                     <p className={`text-xs leading-relaxed font-arabic line-clamp-2 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -559,15 +569,25 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
                       {shelfProducts.length} {language === 'ar' ? 'مستحضرات' : 'products'}
                     </span>
                     <div className="flex -space-x-1.5 overflow-hidden">
-                      {shelfProducts.slice(0, 4).map((p) => (
-                        <img
-                          key={p.id}
-                          src={p.imageUrl}
-                          alt={p.name}
-                          className="w-6 h-6 rounded-full border border-slate-900 object-cover"
-                          title={p.name}
-                        />
-                      ))}
+                      {shelfProducts.slice(0, 4).map((p) =>
+                        sanitizeImageUrl(p.imageUrl) ? (
+                          <img
+                            key={p.id}
+                            src={sanitizeImageUrl(p.imageUrl)}
+                            alt={p.name}
+                            className="w-6 h-6 rounded-full border border-slate-900 object-cover"
+                            title={p.name}
+                          />
+                        ) : (
+                          <span
+                            key={p.id}
+                            className="w-6 h-6 rounded-full border border-slate-900 bg-slate-800 flex items-center justify-center text-[9px] font-bold text-slate-300"
+                            title={p.name}
+                          >
+                            {p.brand.slice(0, 1)}
+                          </span>
+                        )
+                      )}
                     </div>
                   </div>
                 </div>
@@ -655,12 +675,19 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
                       <div className={`relative aspect-square rounded-xl overflow-hidden mb-2.5 border p-2 flex items-center justify-center ${
                         isDark ? 'bg-[#0A1128] border-slate-800' : 'bg-[#F5F5F0] border-slate-200'
                       }`}>
-                        <img
-                          src={product.imageUrl}
-                          alt={product.name}
-                          className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform duration-300"
-                          referrerPolicy="no-referrer"
-                        />
+                        {sanitizeImageUrl(product.imageUrl) ? (
+                          <img
+                            src={sanitizeImageUrl(product.imageUrl)}
+                            alt={product.name}
+                            className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform duration-300"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center p-3 text-center text-slate-400">
+                            <Sparkles className="w-7 h-7 text-[#D4AF37]/60 mb-1" />
+                            <span className="text-[10px] font-bold uppercase tracking-wider line-clamp-1">{product.brand}</span>
+                          </div>
+                        )}
                       </div>
 
                       <h3 className="text-xs font-bold line-clamp-2 mb-1 group-hover:text-[#D4AF37] transition-colors font-arabic">

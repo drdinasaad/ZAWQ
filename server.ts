@@ -1,7 +1,7 @@
-import express from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import dotenv from 'dotenv';
 import fs from 'fs';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { INITIAL_PRODUCTS } from './src/data/products';
@@ -11,7 +11,6 @@ import {
   areEquivalentProductIds,
   findProductByIdOrAlias,
   isProductIdInListOrAlias,
-  resolveCanonicalProductId,
 } from './src/services/productIdentity';
 import {
   AdvisorConversationState,
@@ -21,7 +20,6 @@ import {
   FallbackReason,
   generateAdvisorReply,
   inferPendingClarificationFromAssistant,
-  normalizeForMatch,
   PendingClarificationType,
   resolveProductMentions,
   ShelfScanContext,
@@ -35,58 +33,40 @@ import {
 import {
   getProviderStatus,
   parseQuotaOrRateLimitError,
-  resolveGroqModel,
-  resolveOpenRouterModel,
   runAdvisorProviderChain,
 } from './server/advisorProviders';
+import {
+  createFirebaseAuthMiddleware,
+  FirebaseTokenVerifier,
+} from './server/middleware/auth';
+import { createSecurityHeadersMiddleware } from './server/middleware/securityHeaders';
+import {
+  createRateLimitMiddleware,
+  getSafeClientIp,
+  InMemoryRateLimitStore,
+  parseTrustProxyHops,
+} from './server/middleware/rateLimit';
+import {
+  apiErrorHandler,
+  apiNotFoundHandler,
+  requireJsonContentType,
+} from './server/middleware/errorHandler';
+import {
+  validateAdvisorBody,
+  validateBeforeYouBuyBody,
+  validateCompareBody,
+  validateEducateBody,
+  validateRoutineBody,
+  validateScanShelfBody,
+  validateSkinAssistantBody,
+} from './server/validation/aiSchemas';
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const app = express();
-const port = process.env.PORT || 3000;
-
-app.use(express.json({ limit: '8mb' }));
-
-// Initialize server-side Gemini AI client
-const apiKey = process.env.GEMINI_API_KEY || '';
-const ai = apiKey
-  ? new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    })
-  : null;
-
 const AI_MODEL = 'gemini-4-hydrogen';
-const openrouterApiKey = (process.env.OPENROUTER_API_KEY || '').trim();
-const groqApiKey = (process.env.GROQ_API_KEY || '').trim();
-
-// Build trusted server-side catalog from static seed + canonical JSON using the shared client/server sanitizer
-function buildTrustedCatalog(): Product[] {
-  let rawRecords: RawCatalogProductRecord[] = [];
-  try {
-    const jsonPath = path.join(__dirname, 'public', 'assets', 'aistudio', 'products_images_real_updated_final_c05f38d7.json');
-    if (fs.existsSync(jsonPath)) {
-      const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
-      if (Array.isArray(parsed)) {
-        rawRecords = parsed as RawCatalogProductRecord[];
-      }
-    }
-  } catch (err) {
-    console.warn('Could not load extended JSON catalog on server:', err);
-  }
-
-  return buildTrustedCatalogFromSources(INITIAL_PRODUCTS, rawRecords);
-}
-
-const TRUSTED_CATALOG: Product[] = buildTrustedCatalog();
-const TRUSTED_CATALOG_MAP = new Map<string, Product>(TRUSTED_CATALOG.map((p) => [p.id, p]));
 
 const QUERY_ARABIC_ALIAS_MAP: Array<[RegExp, string[]]> = [
   [/لاروش|بوزيه|بوزاي/, ['la roche-posay', 'cicaplast', 'effaclar', 'hyalu', 'anthelios', 'toleriane']],
@@ -105,48 +85,6 @@ const QUERY_ARABIC_ALIAS_MAP: Array<[RegExp, string[]]> = [
   [/شعر|فروه/, ['hair', 'scalp', 'olaplex', 'mielle', 'kerastase']],
 ];
 
-function buildCatalogSummary(maxItems = 60, queryHint = ''): string {
-  const coreIds = new Set(INITIAL_PRODUCTS.map((p) => p.id));
-  const hintLower = queryHint.toLowerCase();
-  const tokens = hintLower
-    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length >= 3);
-
-  for (const [rx, aliases] of QUERY_ARABIC_ALIAS_MAP) {
-    if (rx.test(hintLower)) {
-      tokens.push(...aliases);
-    }
-  }
-  const uniqueTokens = Array.from(new Set(tokens));
-
-  const extended = TRUSTED_CATALOG.filter((p) => !coreIds.has(p.id));
-  const scoredExtended = extended
-    .map((p, index) => {
-      const hay = `${p.name} ${p.brand} ${p.category} ${p.id}`.toLowerCase();
-      let score = 0;
-      for (const tok of uniqueTokens) {
-        if (hay.includes(tok)) score += 3;
-      }
-      return { product: p, score, index };
-    })
-    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.index - b.index))
-    .map((x) => x.product);
-
-  const sorted = [
-    ...INITIAL_PRODUCTS,
-    ...scoredExtended.slice(0, Math.max(0, maxItems - INITIAL_PRODUCTS.length)),
-  ];
-
-  return sorted
-    .map((p, idx) => {
-      const priceLabel = typeof p.priceEgp === 'number' && p.priceEgp > 0 ? `Est. ${p.priceEgp} EGP` : 'Price unavailable';
-      const ingLabel = p.ingredients && p.ingredients.length > 0 ? p.ingredients.slice(0, 5).join(', ') : 'Ingredients unavailable';
-      return `${idx + 1}. id: "${p.id}" | ${p.brand} - ${p.name} (${p.category}; ${p.size || 'Standard'}; ${priceLabel}; skin: ${p.skinTypes.join('/')}; actives: ${ingLabel})`;
-    })
-    .join('\n');
-}
-
 const CONCERN_CATALOG_KEYWORDS: Record<string, string[]> = {
   pigmentation: ['vitamin c', 'arbutin', 'niacinamide', 'glow', 'ferulic', 'glycolic', 'bright', 'mela'],
   dryness_barrier: ['ceramide', 'cicaplast', 'hyaluronic', 'snail', 'baume', 'hydrat', 'panthenol', 'barrier'],
@@ -162,112 +100,34 @@ const CONCERN_CATALOG_KEYWORDS: Record<string, string[]> = {
   routine: ['cleanser', 'niacinamide', 'hyaluronic', 'ceramide', 'sun', 'spf'],
 };
 
-function buildFocusedAdvisorCatalog(params: {
-  messages: AdvisorTurn[];
-  advisorState: AdvisorConversationState;
-  ownedProductIds: string[];
-  avoidIngredients: string[];
-  lastShelfScan: ShelfScanContext | null;
-  maxItems?: number;
-}): { summary: string; itemCount: number; pinnedIds: string[] } {
-  const { messages, advisorState, ownedProductIds, avoidIngredients, lastShelfScan, maxItems = 18 } = params;
-  const pinnedSet = new Set<string>();
-
-  if (advisorState.resolvedProduct) pinnedSet.add(advisorState.resolvedProduct.id);
-  if (advisorState.previousProduct) pinnedSet.add(advisorState.previousProduct.id);
-  if (advisorState.candidateProduct) pinnedSet.add(advisorState.candidateProduct.id);
-
-  // Never drop previously discussed products while active in conversation history
-  for (const m of messages) {
-    if (Array.isArray(m.recommendedProductIds)) {
-      for (const pid of m.recommendedProductIds) {
-        if (TRUSTED_CATALOG_MAP.has(pid)) pinnedSet.add(pid);
+// Build trusted server-side catalog from static seed + canonical JSON using the shared client/server sanitizer
+function buildTrustedCatalog(): Product[] {
+  let rawRecords: RawCatalogProductRecord[] = [];
+  try {
+    const jsonPath = path.join(
+      __dirname,
+      'public',
+      'assets',
+      'aistudio',
+      'products_images_real_updated_final_c05f38d7.json'
+    );
+    if (fs.existsSync(jsonPath)) {
+      const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+      if (Array.isArray(parsed)) {
+        rawRecords = parsed as RawCatalogProductRecord[];
       }
     }
-    if (m.role === 'user') {
-      const mentioned = resolveProductMentions(m.text, TRUSTED_CATALOG);
-      for (const p of mentioned.exactProducts.slice(0, 2)) pinnedSet.add(p.id);
-      for (const p of mentioned.candidateProducts.slice(0, 2)) pinnedSet.add(p.id);
-    }
+  } catch (err) {
+    console.warn('Could not load extended JSON catalog on server:', err);
   }
 
-  for (const it of lastShelfScan?.detectedItems || []) {
-    if (it.matchedProductId && TRUSTED_CATALOG_MAP.has(it.matchedProductId)) {
-      pinnedSet.add(it.matchedProductId);
-    }
-  }
-  for (const oid of ownedProductIds.slice(0, 4)) {
-    if (TRUSTED_CATALOG_MAP.has(oid)) pinnedSet.add(oid);
-  }
-
-  const allText = messages.map((m) => m.text).join(' ').toLowerCase();
-  const tokens = allText
-    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length >= 3);
-  for (const [rx, aliases] of QUERY_ARABIC_ALIAS_MAP) {
-    if (rx.test(allText)) tokens.push(...aliases);
-  }
-  for (const brand of advisorState.detectedBrands) {
-    tokens.push(brand.toLowerCase());
-  }
-  if (advisorState.activeConcern && CONCERN_CATALOG_KEYWORDS[advisorState.activeConcern]) {
-    tokens.push(...CONCERN_CATALOG_KEYWORDS[advisorState.activeConcern]);
-  }
-  const uniqueTokens = Array.from(new Set(tokens));
-  const avoidLower = avoidIngredients.map((a) => a.toLowerCase());
-  const coreIds = new Set(INITIAL_PRODUCTS.map((p) => p.id));
-
-  const pinnedProducts = Array.from(pinnedSet)
-    .map((id) => TRUSTED_CATALOG_MAP.get(id))
-    .filter((p): p is Product => Boolean(p));
-
-  const remaining = TRUSTED_CATALOG.filter((p) => !pinnedSet.has(p.id))
-    .map((p, index) => {
-      const hay = `${p.name} ${p.brand} ${p.category} ${p.id} ${(p.ingredients || []).join(' ')}`.toLowerCase();
-      let score = coreIds.has(p.id) ? 2 : 0;
-      for (const tok of uniqueTokens) {
-        if (hay.includes(tok)) score += 4;
-      }
-      if (advisorState.skinType !== 'All') {
-        if (p.skinTypes.includes(advisorState.skinType as any)) score += 3;
-        else if (p.skinTypes.includes('All')) score += 1;
-      }
-      if (avoidLower.some((av) => hay.includes(av))) score -= 6;
-      if (typeof p.rating === 'number') score += p.rating * 0.3;
-      return { product: p, score, index };
-    })
-    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.index - b.index))
-    .map((x) => x.product);
-
-  const slotsForRemaining = Math.max(4, maxItems - pinnedProducts.length);
-  const selected = [...pinnedProducts, ...remaining.slice(0, slotsForRemaining)];
-
-  const summary = selected
-    .map((p, idx) => {
-      const priceLabel = typeof p.priceEgp === 'number' && p.priceEgp > 0 ? `Est. ${p.priceEgp} EGP` : 'Price unavailable';
-      const ingLabel = p.ingredients && p.ingredients.length > 0 ? p.ingredients.slice(0, 4).join(', ') : 'Ingredients unavailable';
-      const sizeLabel = p.size ? `; ${p.size}` : '';
-      return `${idx + 1}. id:"${p.id}" | ${p.brand} - ${p.name} (${p.category}${sizeLabel}; ${priceLabel}; skin:${p.skinTypes.join('/')}; actives:${ingLabel})`;
-    })
-    .join('\n');
-
-  return { summary, itemCount: selected.length, pinnedIds: Array.from(pinnedSet) };
+  return buildTrustedCatalogFromSources(INITIAL_PRODUCTS, rawRecords);
 }
 
-function sanitizeText(input: unknown, maxLength = 1500): string {
-  if (typeof input !== 'string') return '';
-  return input
-    .replace(/[\u0000-\u001F\u007F]/g, ' ')
-    .trim()
-    .slice(0, maxLength);
-}
-
-function validateLanguage(input: unknown): 'en' | 'ar' {
-  return input === 'ar' ? 'ar' : 'en';
-}
-
-function aiUnavailablePayload(errorCode: 'GEMINI_API_KEY_MISSING' | 'AI_SERVICE_ERROR', language: 'en' | 'ar') {
+function aiUnavailablePayload(
+  errorCode: 'GEMINI_API_KEY_MISSING' | 'AI_SERVICE_ERROR',
+  language: 'en' | 'ar'
+) {
   return {
     aiUnavailable: true,
     error: errorCode,
@@ -283,24 +143,307 @@ function aiUnavailablePayload(errorCode: 'GEMINI_API_KEY_MISSING' | 'AI_SERVICE_
   };
 }
 
-// AI Routine & Sampling Endpoint
-app.post('/api/ai/routine', async (req, res) => {
-  const language = validateLanguage(req.body?.language);
-  try {
-    const prompt = sanitizeText(req.body?.prompt, 1500);
-    if (!prompt) {
-      return res.status(400).json({ error: 'Prompt is required' });
+const asyncHandler =
+  (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
+  (req: Request, res: Response, next: NextFunction): void => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+
+export interface CreateServerAppOptions {
+  verifyIdToken?: FirebaseTokenVerifier;
+  now?: () => number;
+  rateLimitStore?: InMemoryRateLimitStore;
+  trustProxyHops?: number | false;
+  isProduction?: boolean;
+  geminiClient?: GoogleGenAI | null;
+  openrouterApiKey?: string;
+  groqApiKey?: string;
+  advisorChainRunner?: typeof runAdvisorProviderChain;
+  trustedCatalog?: Product[];
+}
+
+export function createApp(options: CreateServerAppOptions = {}) {
+  const expressApp = express();
+  const isProduction = options.isProduction ?? process.env.NODE_ENV === 'production';
+  const trustProxySetting =
+    options.trustProxyHops !== undefined ? options.trustProxyHops : parseTrustProxyHops();
+
+  expressApp.disable('x-powered-by');
+  expressApp.set('trust proxy', trustProxySetting);
+
+  // 1. Global HTTP security headers (compatible with AI Studio iframe & camera=(self))
+  expressApp.use(
+    createSecurityHeadersMiddleware({
+      isProduction,
+      trustProxyEnabled: Boolean(trustProxySetting),
+    })
+  );
+
+  // Initialize server-side Gemini AI client (unless injected for tests)
+  const apiKey = process.env.GEMINI_API_KEY || '';
+  const ai: GoogleGenAI | null =
+    options.geminiClient !== undefined
+      ? options.geminiClient
+      : apiKey
+      ? new GoogleGenAI({
+          apiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        })
+      : null;
+
+  const openrouterApiKey =
+    options.openrouterApiKey !== undefined
+      ? options.openrouterApiKey.trim()
+      : (process.env.OPENROUTER_API_KEY || '').trim();
+  const groqApiKey =
+    options.groqApiKey !== undefined
+      ? options.groqApiKey.trim()
+      : (process.env.GROQ_API_KEY || '').trim();
+  const advisorChain = options.advisorChainRunner ?? runAdvisorProviderChain;
+
+  const TRUSTED_CATALOG: Product[] = options.trustedCatalog ?? buildTrustedCatalog();
+  const TRUSTED_CATALOG_MAP = new Map<string, Product>(TRUSTED_CATALOG.map((p) => [p.id, p]));
+
+  const rateLimitStore = options.rateLimitStore ?? new InMemoryRateLimitStore();
+  const now = options.now ?? (() => Date.now());
+  const authMiddleware = createFirebaseAuthMiddleware(
+    options.verifyIdToken ? { verifyIdToken: options.verifyIdToken } : undefined
+  );
+
+  const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
+  const ONE_MINUTE_MS = 60 * 1000;
+  const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+  const ipKey = (req: Request) => getSafeClientIp(req);
+  const uidKey = (req: Request) => req.auth?.uid || 'anonymous';
+
+  const makeIpLimiter = (bucket: string, windowMs: number, max: number) =>
+    createRateLimitMiddleware({ bucketPrefix: `ip:${bucket}`, windowMs, max, keyGenerator: ipKey, store: rateLimitStore, now });
+
+  const makeUidLimiter = (bucket: string, windowMs: number, max: number) =>
+    createRateLimitMiddleware({ bucketPrefix: `uid:${bucket}`, windowMs, max, keyGenerator: uidKey, store: rateLimitStore, now });
+
+  // Quota cooldown circuit-breaker to avoid spamming 429 requests/logs once Free Tier quota is exhausted
+  let geminiQuotaCooldownUntil = 0;
+
+  function recordGeminiFailure(context: string, err: unknown): void {
+    const { isQuota, retrySeconds, safeSummary } = parseQuotaOrRateLimitError(err);
+    if (isQuota) {
+      const wasInCooldown = now() < geminiQuotaCooldownUntil;
+      geminiQuotaCooldownUntil = now() + retrySeconds * 1000;
+      if (!wasInCooldown) {
+        console.info(
+          `[AI] ${context} gemini quota_cooldown=${retrySeconds}s (${safeSummary}); using fallback.`
+        );
+      }
+      return;
+    }
+    console.info(`[AI] ${context} gemini unavailable (${safeSummary}); switching to fallback.`);
+  }
+
+  function isGeminiAvailable(): boolean {
+    if (options.geminiClient !== undefined) {
+      return Boolean(ai) && now() >= geminiQuotaCooldownUntil;
+    }
+    return Boolean(ai) && now() >= geminiQuotaCooldownUntil && getProviderStatus('gemini', Boolean(ai)).available;
+  }
+
+  function buildCatalogSummary(maxItems = 60, queryHint = ''): string {
+    const coreIds = new Set(INITIAL_PRODUCTS.map((p) => p.id));
+    const hintLower = queryHint.toLowerCase();
+    const tokens = hintLower
+      .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+
+    for (const [rx, aliases] of QUERY_ARABIC_ALIAS_MAP) {
+      if (rx.test(hintLower)) {
+        tokens.push(...aliases);
+      }
+    }
+    const uniqueTokens = Array.from(new Set(tokens));
+
+    const extended = TRUSTED_CATALOG.filter((p) => !coreIds.has(p.id));
+    const scoredExtended = extended
+      .map((p, index) => {
+        const hay = `${p.name} ${p.brand} ${p.category} ${p.id}`.toLowerCase();
+        let score = 0;
+        for (const tok of uniqueTokens) {
+          if (hay.includes(tok)) score += 3;
+        }
+        return { product: p, score, index };
+      })
+      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.index - b.index))
+      .map((x) => x.product);
+
+    const sorted = [
+      ...INITIAL_PRODUCTS,
+      ...scoredExtended.slice(0, Math.max(0, maxItems - INITIAL_PRODUCTS.length)),
+    ];
+
+    return sorted
+      .map((p, idx) => {
+        const priceLabel = typeof p.priceEgp === 'number' && p.priceEgp > 0 ? `Est. ${p.priceEgp} EGP` : 'Price unavailable';
+        const ingLabel = p.ingredients && p.ingredients.length > 0 ? p.ingredients.slice(0, 5).join(', ') : 'Ingredients unavailable';
+        return `${idx + 1}. id: "${p.id}" | ${p.brand} - ${p.name} (${p.category}; ${p.size || 'Standard'}; ${priceLabel}; skin: ${p.skinTypes.join('/')}; actives: ${ingLabel})`;
+      })
+      .join('\n');
+  }
+
+  function buildFocusedAdvisorCatalog(params: {
+    messages: AdvisorTurn[];
+    advisorState: AdvisorConversationState;
+    ownedProductIds: string[];
+    avoidIngredients: string[];
+    lastShelfScan: ShelfScanContext | null;
+    maxItems?: number;
+  }): { summary: string; itemCount: number; pinnedIds: string[] } {
+    const { messages, advisorState, ownedProductIds, avoidIngredients, lastShelfScan, maxItems = 18 } = params;
+    const pinnedSet = new Set<string>();
+
+    if (advisorState.resolvedProduct) pinnedSet.add(advisorState.resolvedProduct.id);
+    if (advisorState.previousProduct) pinnedSet.add(advisorState.previousProduct.id);
+    if (advisorState.candidateProduct) pinnedSet.add(advisorState.candidateProduct.id);
+
+    for (const m of messages) {
+      if (Array.isArray(m.recommendedProductIds)) {
+        for (const pid of m.recommendedProductIds) {
+          if (TRUSTED_CATALOG_MAP.has(pid)) pinnedSet.add(pid);
+        }
+      }
+      if (m.role === 'user') {
+        const mentioned = resolveProductMentions(m.text, TRUSTED_CATALOG);
+        for (const p of mentioned.exactProducts.slice(0, 2)) pinnedSet.add(p.id);
+        for (const p of mentioned.candidateProducts.slice(0, 2)) pinnedSet.add(p.id);
+      }
     }
 
-    if (!ai) {
-      return res.status(503).json(aiUnavailablePayload('GEMINI_API_KEY_MISSING', language));
+    for (const it of lastShelfScan?.detectedItems || []) {
+      if (it.matchedProductId && TRUSTED_CATALOG_MAP.has(it.matchedProductId)) {
+        pinnedSet.add(it.matchedProductId);
+      }
     }
-    if (!isGeminiAvailable()) {
-      return res.status(503).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
+    for (const oid of ownedProductIds.slice(0, 4)) {
+      if (TRUSTED_CATALOG_MAP.has(oid)) pinnedSet.add(oid);
     }
 
-    const catalogSummary = buildCatalogSummary();
-    const systemInstruction = `You are the Zawq (ذوق) AI Beauty Concierge for users in Egypt.
+    const allText = messages.map((m) => m.text).join(' ').toLowerCase();
+    const tokens = allText
+      .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+    for (const [rx, aliases] of QUERY_ARABIC_ALIAS_MAP) {
+      if (rx.test(allText)) tokens.push(...aliases);
+    }
+    for (const brand of advisorState.detectedBrands) {
+      tokens.push(brand.toLowerCase());
+    }
+    if (advisorState.activeConcern && CONCERN_CATALOG_KEYWORDS[advisorState.activeConcern]) {
+      tokens.push(...CONCERN_CATALOG_KEYWORDS[advisorState.activeConcern]);
+    }
+    const uniqueTokens = Array.from(new Set(tokens));
+    const avoidLower = avoidIngredients.map((a) => a.toLowerCase());
+    const coreIds = new Set(INITIAL_PRODUCTS.map((p) => p.id));
+
+    const pinnedProducts = Array.from(pinnedSet)
+      .map((id) => TRUSTED_CATALOG_MAP.get(id))
+      .filter((p): p is Product => Boolean(p));
+
+    const remaining = TRUSTED_CATALOG.filter((p) => !pinnedSet.has(p.id))
+      .map((p, index) => {
+        const hay = `${p.name} ${p.brand} ${p.category} ${p.id} ${(p.ingredients || []).join(' ')}`.toLowerCase();
+        let score = coreIds.has(p.id) ? 2 : 0;
+        for (const tok of uniqueTokens) {
+          if (hay.includes(tok)) score += 4;
+        }
+        if (advisorState.skinType !== 'All') {
+          if (p.skinTypes.includes(advisorState.skinType as any)) score += 3;
+          else if (p.skinTypes.includes('All')) score += 1;
+        }
+        if (avoidLower.some((av) => hay.includes(av))) score -= 6;
+        if (typeof p.rating === 'number') score += p.rating * 0.3;
+        return { product: p, score, index };
+      })
+      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.index - b.index))
+      .map((x) => x.product);
+
+    const slotsForRemaining = Math.max(4, maxItems - pinnedProducts.length);
+    const selected = [...pinnedProducts, ...remaining.slice(0, slotsForRemaining)];
+
+    const summary = selected
+      .map((p, idx) => {
+        const priceLabel = typeof p.priceEgp === 'number' && p.priceEgp > 0 ? `Est. ${p.priceEgp} EGP` : 'Price unavailable';
+        const ingLabel = p.ingredients && p.ingredients.length > 0 ? p.ingredients.slice(0, 4).join(', ') : 'Ingredients unavailable';
+        const sizeLabel = p.size ? `; ${p.size}` : '';
+        return `${idx + 1}. id:"${p.id}" | ${p.brand} - ${p.name} (${p.category}${sizeLabel}; ${priceLabel}; skin:${p.skinTypes.join('/')}; actives:${ingLabel})`;
+      })
+      .join('\n');
+
+    return { summary, itemCount: selected.length, pinnedIds: Array.from(pinnedSet) };
+  }
+
+  // Public Sanitized AI Readiness Status Endpoint (NO model names, provider names, key flags, or quota timers)
+  expressApp.get(
+    '/api/ai/status',
+    makeIpLimiter('status', ONE_MINUTE_MS, 60),
+    (_req, res) => {
+      const geminiPrimaryAvailable = isGeminiAvailable();
+      const openrouterAvailable =
+        options.openrouterApiKey !== undefined
+          ? Boolean(openrouterApiKey)
+          : getProviderStatus('openrouter', Boolean(openrouterApiKey)).available;
+      const groqAvailable =
+        options.groqApiKey !== undefined
+          ? Boolean(groqApiKey)
+          : getProviderStatus('groq', Boolean(groqApiKey)).available;
+
+      const fallbackLlmAvailable = openrouterAvailable || groqAvailable;
+      const status: 'ready' | 'degraded' | 'unavailable' = geminiPrimaryAvailable
+        ? 'ready'
+        : fallbackLlmAvailable
+        ? 'degraded'
+        : 'unavailable';
+
+      return res.json({
+        available: status === 'ready' || status === 'degraded',
+        status,
+      });
+    }
+  );
+
+  // 1. AI Routine & Sampling Endpoint
+  expressApp.post(
+    '/api/ai/routine',
+    makeIpLimiter('routine', FIFTEEN_MINUTES_MS, 30),
+    authMiddleware,
+    makeUidLimiter('routine', FIFTEEN_MINUTES_MS, 15),
+    express.json({ limit: '32kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      const validation = validateRoutineBody(req.body);
+      if (!validation.ok) {
+        return res.status(validation.status).json({
+          error: validation.error,
+          messageEn: validation.messageEn,
+          messageAr: validation.messageAr,
+        });
+      }
+      const { language, prompt } = validation.data;
+
+      try {
+        if (!ai) {
+          return res.status(503).json(aiUnavailablePayload('GEMINI_API_KEY_MISSING', language));
+        }
+        if (!isGeminiAvailable()) {
+          return res.status(503).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
+        }
+
+        const catalogSummary = buildCatalogSummary();
+        const systemInstruction = `You are the Zawq (ذوق) AI Beauty Concierge for users in Egypt.
 Recommend ONLY products from the trusted catalog below by their exact "id". Never invent prices, products, or IDs.
 Catalog:
 ${catalogSummary}
@@ -310,82 +453,80 @@ Instructions:
 - Recommend 2 to 3 matching product IDs strictly from the catalog above.
 - Do not make medical diagnoses or cure claims.`;
 
-    const response = await ai.models.generateContent({
-      model: AI_MODEL,
-      contents: prompt,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            text: { type: Type.STRING },
-            recommendedProductIds: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
+        const response = await ai.models.generateContent({
+          model: AI_MODEL,
+          contents: prompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                text: { type: Type.STRING },
+                recommendedProductIds: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+              },
+              required: ['text', 'recommendedProductIds'],
             },
           },
-          required: ['text', 'recommendedProductIds'],
-        },
-      },
-    });
+        });
 
-    const parsed = JSON.parse(response.text || '{}');
-    const safeIds = Array.isArray(parsed.recommendedProductIds)
-      ? parsed.recommendedProductIds
-          .filter((id: unknown): id is string => typeof id === 'string' && TRUSTED_CATALOG_MAP.has(id))
-          .slice(0, 4)
-      : [];
+        const parsed = JSON.parse(response.text || '{}');
+        const safeIds = Array.isArray(parsed.recommendedProductIds)
+          ? parsed.recommendedProductIds
+              .filter((id: unknown): id is string => typeof id === 'string' && TRUSTED_CATALOG_MAP.has(id))
+              .slice(0, 4)
+          : [];
 
-    return res.json({
-      text:
-        typeof parsed.text === 'string' && parsed.text.trim()
-          ? parsed.text.trim()
-          : language === 'ar'
-          ? 'إليكِ ترشيحات من الكتالوج الموثق.'
-          : 'Here are matching picks from our catalog:',
-      recommendedProductIds: safeIds,
-    });
-  } catch (err) {
-    recordGeminiFailure('/api/ai/routine', err);
-    return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
-  }
-});
+        return res.json({
+          text:
+            typeof parsed.text === 'string' && parsed.text.trim()
+              ? parsed.text.trim()
+              : language === 'ar'
+              ? 'إليكِ ترشيحات من الكتالوج الموثق.'
+              : 'Here are matching picks from our catalog:',
+          recommendedProductIds: safeIds,
+        });
+      } catch (err) {
+        recordGeminiFailure('/api/ai/routine', err);
+        return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
+      }
+    })
+  );
 
-// Bathroom Shelf AI Scanner Endpoint
-app.post('/api/ai/scan-shelf', async (req, res) => {
-  const language = validateLanguage(req.body?.language);
-  try {
-    const rawBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '';
-    const allowedMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
-    const mimeType = allowedMimeTypes.has(req.body?.mimeType) ? req.body.mimeType : 'image/jpeg';
+  // 2. Bathroom Shelf AI Scanner Endpoint (authenticated BEFORE parsing 8MB envelope; 6MB decoded + magic-byte checked)
+  expressApp.post(
+    '/api/ai/scan-shelf',
+    makeIpLimiter('scan-shelf', FIFTEEN_MINUTES_MS, 20),
+    authMiddleware,
+    makeUidLimiter('scan-shelf-15m', FIFTEEN_MINUTES_MS, 10),
+    makeUidLimiter('scan-shelf-daily', ONE_DAY_MS, 30),
+    express.json({ limit: '8mb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      const validation = validateScanShelfBody(req.body);
+      if (!validation.ok) {
+        return res.status(validation.status).json({
+          error: validation.error,
+          messageEn: validation.messageEn,
+          messageAr: validation.messageAr,
+        });
+      }
 
-    if (!rawBase64) {
-      return res.status(400).json({
-        error: 'IMAGE_REQUIRED',
-        messageEn: 'Please provide an uploaded or captured shelf photo for analysis.',
-        messageAr: 'يرجى التقاط أو رفع صورة لرف المنتجات لإجراء التحليل.',
-      });
-    }
+      const { language, mimeType, cleanBase64 } = validation.data;
 
-    const cleanBase64 = rawBase64.replace(/^data:image\/\w+;base64,/, '');
-    if (cleanBase64.length > 8_000_000) {
-      return res.status(413).json({
-        error: 'IMAGE_TOO_LARGE',
-        messageEn: 'Image file is too large (max ~6MB). Please use a smaller photo.',
-        messageAr: 'حجم الصورة كبير جداً. يرجى اختيار صورة أصغر حجماً.',
-      });
-    }
+      try {
+        if (!ai) {
+          return res.status(503).json(aiUnavailablePayload('GEMINI_API_KEY_MISSING', language));
+        }
+        if (!isGeminiAvailable()) {
+          return res.status(503).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
+        }
 
-    if (!ai) {
-      return res.status(503).json(aiUnavailablePayload('GEMINI_API_KEY_MISSING', language));
-    }
-    if (!isGeminiAvailable()) {
-      return res.status(503).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
-    }
-
-    const catalogSummary = buildCatalogSummary();
-    const systemInstruction = `You are the Zawq (ذوق) Shelf Vision Assistant.
+        const catalogSummary = buildCatalogSummary();
+        const systemInstruction = `You are the Zawq (ذوق) Shelf Vision Assistant.
 Analyze the skincare/beauty shelf image carefully.
 Identify ONLY products clearly visible or state uncertainty if bottles are blurry. Never fabricate brand names if unreadable.
 Identify gentle routine gaps (e.g., daily sunscreen, gentle cleanser, barrier moisturizer) and match relevant items ONLY from the trusted catalog IDs below:
@@ -393,462 +534,491 @@ ${catalogSummary}
 
 Respond in ${language === 'ar' ? 'Arabic' : 'English'}.`;
 
-    const response = await ai.models.generateContent({
-      model: AI_MODEL,
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType,
-              data: cleanBase64,
-            },
-          },
-          {
-            text: `Analyze this skincare shelf photo and return detected items, routine gaps, a concise summary, and matching trusted catalog IDs in ${
-              language === 'ar' ? 'Arabic' : 'English'
-            }.`,
-          },
-        ],
-      },
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            detectedItems: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  name: { type: Type.STRING },
-                  brand: { type: Type.STRING },
-                  category: { type: Type.STRING },
-                  activeIngredient: { type: Type.STRING },
-                },
-                required: ['name', 'brand', 'category'],
-              },
-            },
-            routineGaps: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  gap: { type: Type.STRING },
-                  reason: { type: Type.STRING },
-                  urgency: { type: Type.STRING },
-                },
-                required: ['gap', 'reason', 'urgency'],
-              },
-            },
-            diagnosisSummary: { type: Type.STRING },
-            recommendedProductIds: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-          },
-          required: ['detectedItems', 'routineGaps', 'diagnosisSummary', 'recommendedProductIds'],
-        },
-      },
-    });
-
-    const parsed = JSON.parse(response.text || '{}');
-    const safeRecommendedIds = Array.isArray(parsed.recommendedProductIds)
-      ? parsed.recommendedProductIds
-          .filter((id: unknown): id is string => typeof id === 'string' && TRUSTED_CATALOG_MAP.has(id))
-          .slice(0, 4)
-      : [];
-
-    return res.json({
-      detectedItems: Array.isArray(parsed.detectedItems) ? parsed.detectedItems : [],
-      routineGaps: Array.isArray(parsed.routineGaps)
-        ? parsed.routineGaps.map((g: any) => ({
-            gap: String(g?.gap || ''),
-            reason: String(g?.reason || ''),
-            urgency: g?.urgency === 'High' ? 'High' : 'Medium',
-          }))
-        : [],
-      diagnosisSummary: typeof parsed.diagnosisSummary === 'string' ? parsed.diagnosisSummary : '',
-      recommendedProductIds: safeRecommendedIds,
-    });
-  } catch (err) {
-    recordGeminiFailure('/api/ai/scan-shelf', err);
-    return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
-  }
-});
-
-// Before You Buy Decision Endpoint ("Should I buy this?")
-app.post('/api/ai/before-you-buy', async (req, res) => {
-  const language = validateLanguage(req.body?.language);
-  try {
-    const productId = sanitizeText(req.body?.productId, 120);
-    const product = findProductByIdOrAlias(TRUSTED_CATALOG, productId);
-    if (!product) {
-      return res.status(404).json({
-        error: 'PRODUCT_NOT_FOUND',
-        messageEn: 'Product was not found in the verified catalog.',
-        messageAr: 'المنتج غير موجود في الكتالوج الموثق.',
-      });
-    }
-
-    const rawDna = req.body?.tasteDna || {};
-    const skinType = sanitizeText(rawDna?.skinType, 40) || 'All';
-    const budgetMaxEgp =
-      typeof rawDna?.budgetMaxEgp === 'number' && Number.isFinite(rawDna.budgetMaxEgp) && rawDna.budgetMaxEgp > 0
-        ? rawDna.budgetMaxEgp
-        : null;
-    const avoidIngredients: string[] = Array.isArray(rawDna?.avoidIngredients)
-      ? rawDna.avoidIngredients.map((x: unknown) => sanitizeText(x, 60)).filter(Boolean).slice(0, 12)
-      : [];
-    const ownedIds: string[] = Array.isArray(req.body?.ownedProductIds)
-      ? req.body.ownedProductIds
-          .map((x: unknown) => findProductByIdOrAlias(TRUSTED_CATALOG, sanitizeText(x, 120))?.id)
-          .filter((id: string | undefined): id is string => Boolean(id))
-          .slice(0, 40)
-      : [];
-
-    const searchable = [
-      product.name,
-      product.brand,
-      product.description || '',
-      product.texture || '',
-      product.fragranceProfile || '',
-      ...(product.ingredients || []),
-    ]
-      .join(' ')
-      .toLowerCase();
-
-    const pros: string[] = [];
-    const limitations: string[] = [];
-    const missingInfo: string[] = [];
-
-    if (!product.ingredients || product.ingredients.length === 0) {
-      missingInfo.push(language === 'ar' ? 'قائمة المكونات غير متوفرة' : 'Full ingredient list unavailable');
-    }
-    if (typeof product.priceEgp !== 'number') {
-      missingInfo.push(language === 'ar' ? 'سعر الحجم الكامل غير متوفر' : 'Full-size price unavailable');
-    }
-    if (typeof product.samplePriceEgp !== 'number') {
-      missingInfo.push(language === 'ar' ? 'سعر العينة غير متوفر' : 'Sample price unavailable');
-    }
-    if (product.availabilityStatus === 'unavailable' && product.inStock !== true) {
-      missingInfo.push(language === 'ar' ? 'حالة التوفر بالمتاجر غير مؤكدة' : 'Live store stock unverified');
-    }
-
-    // Skin suitability check
-    if (skinType !== 'All' && product.category !== 'Fragrance') {
-      if (product.skinTypes.includes(skinType as any) || product.skinTypes.includes('All')) {
-        pros.push(
-          language === 'ar'
-            ? `مناسب لنوع بشرتكِ المختار (${skinType})`
-            : `Listed as suitable for your selected skin type (${skinType})`
-        );
-      } else {
-        limitations.push(
-          language === 'ar'
-            ? `مخصص في الكتالوج لأنواع بشرة: ${product.skinTypes.join('، ')}`
-            : `Catalog lists other skin types (${product.skinTypes.join(', ')}) rather than ${skinType}`
-        );
-      }
-    }
-
-    // Avoided ingredient check
-    const avoidedHits = avoidIngredients.filter((ing) => searchable.includes(ing.toLowerCase()));
-    if (avoidedHits.length > 0) {
-      limitations.push(
-        language === 'ar'
-          ? `يحتوي على مكون تفضلين تجنبه: ${avoidedHits.join('، ')}`
-          : `Contains ingredient/trait from your avoid list: ${avoidedHits.join(', ')}`
-      );
-    }
-
-    // Verified rating & benefits
-    if (typeof product.rating === 'number' && product.rating >= 4.4) {
-      pros.push(
-        language === 'ar'
-          ? `تقييم مرتفع مسجل (${product.rating.toFixed(1)}★${typeof product.reviewsCount === 'number' ? ` من ${product.reviewsCount} مراجعة` : ''})`
-          : `Strong catalog rating (${product.rating.toFixed(1)}★${typeof product.reviewsCount === 'number' ? ` across ${product.reviewsCount} reviews` : ''})`
-      );
-    }
-    if (Array.isArray(product.benefits) && product.benefits.length > 0) {
-      pros.push(product.benefits.slice(0, 2).map((b) => b.title).join(' · '));
-    }
-    if (Array.isArray(product.limitations) && product.limitations.length > 0) {
-      limitations.push(...product.limitations.slice(0, 2));
-    }
-
-    // Budget check (uses indicative catalog estimates clearly labeled)
-    if (budgetMaxEgp !== null && typeof product.priceEgp === 'number') {
-      if (product.priceEgp <= budgetMaxEgp) {
-        pros.push(
-          language === 'ar'
-            ? `السعر التقديري للحجم الكامل (${product.priceEgp} ج.م) ضمن ميزانيتكِ (${budgetMaxEgp} ج.م)`
-            : `Estimated full-size price (${product.priceEgp} EGP) fits within your ${budgetMaxEgp} EGP budget`
-        );
-      } else {
-        limitations.push(
-          language === 'ar'
-            ? `السعر التقديري للحجم الكامل (${product.priceEgp} ج.م) يتجاوز ميزانيتكِ المحددة (${budgetMaxEgp} ج.م)`
-            : `Estimated full-size price (${product.priceEgp} EGP) exceeds your ${budgetMaxEgp} EGP budget`
-        );
-      }
-    }
-
-    // Owned duplicate / overlapping active check
-    let duplicateWarning: string | null = null;
-    if (isProductIdInListOrAlias(ownedIds, product.id)) {
-      duplicateWarning =
-        language === 'ar'
-          ? 'هذا المنتج مسجل بالفعل ضمن مقتنياتكِ الحالية.'
-          : 'You already marked this exact product as owned in your library.';
-      limitations.push(duplicateWarning);
-    } else if (ownedIds.length > 0 && product.ingredients && product.ingredients.length > 0) {
-      const targetIngs = new Set(product.ingredients.map((i) => i.toLowerCase()));
-      for (const oid of ownedIds) {
-        const ownedProd = findProductByIdOrAlias(TRUSTED_CATALOG, oid);
-        if (!ownedProd || ownedProd.category !== product.category || !ownedProd.ingredients) continue;
-        const overlap = ownedProd.ingredients.find((i) => targetIngs.has(i.toLowerCase()));
-        if (overlap) {
-          duplicateWarning =
-            language === 'ar'
-              ? `لديكِ بالفعل "${ownedProd.name}" في نفس الفئة ويشارك مكون (${overlap}).`
-              : `You already own "${ownedProd.name}" in ${product.category} sharing ${overlap}.`;
-          limitations.push(duplicateWarning);
-          break;
-        }
-      }
-    }
-
-    // Indicative peer prices & alternatives from TRUSTED_CATALOG
-    const sameCategoryPeers = TRUSTED_CATALOG.filter(
-      (p) => !areEquivalentProductIds(p.id, product.id) && p.category === product.category
-    );
-    const alternatives = sameCategoryPeers
-      .filter((p) => {
-        const text = `${p.name} ${(p.ingredients || []).join(' ')}`.toLowerCase();
-        return !avoidIngredients.some((av) => text.includes(av.toLowerCase()));
-      })
-      .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0))
-      .slice(0, 3);
-
-    const peerPrices = sameCategoryPeers
-      .map((p) => p.priceEgp)
-      .filter((n): n is number => typeof n === 'number' && n > 0)
-      .sort((a, b) => a - b);
-    const categoryMedianEgp =
-      peerPrices.length > 0 ? peerPrices[Math.floor(peerPrices.length / 2)] : null;
-
-    let verdict: 'worth_considering' | 'consider_carefully' | 'probably_not_best_match' = 'worth_considering';
-    if (avoidedHits.length > 0 || (limitations.length >= 2 && pros.length === 0)) {
-      verdict = 'probably_not_best_match';
-    } else if (limitations.length > 0 || missingInfo.length >= 3) {
-      verdict = 'consider_carefully';
-    }
-
-    let summary =
-      verdict === 'worth_considering'
-        ? language === 'ar'
-          ? 'يبدو متوافقاً مع تفضيلاتكِ ومعطيات الكتالوج المتوفرة، وتظل العينة خياراً آمناً للاختبار أولاً.'
-          : 'Aligns well with available catalog attributes and your profile; starting with a small sample helps confirm texture and tolerance.'
-        : verdict === 'consider_carefully'
-        ? language === 'ar'
-          ? 'توجد بعض النقاط التي تستحق المراجعة (مثل الميزانية أو التشابه أو نقص بعض البيانات) قبل الشراء الكامل.'
-          : 'Worth reviewing carefully due to potential overlap, budget bounds, or missing catalog specs before buying full size.'
-        : language === 'ar'
-        ? 'قد لا يكون الخيار الأنسب حالياً لتعارضه مع قيود أو مكونات تفضلين تجنبها.'
-        : 'May not be the strongest match right now based on your avoided ingredients or skin preferences.';
-
-    let aiEnriched = false;
-    if (ai && isGeminiAvailable()) {
-      try {
-        const aiRes = await ai.models.generateContent({
+        const response = await ai.models.generateContent({
           model: AI_MODEL,
-          contents: `Evaluate "${product.brand} - ${product.name}" (${product.category}) objectively in ${
-            language === 'ar' ? 'Arabic' : 'English'
-          }. Verdict: ${verdict}. Pros: ${pros.join('; ') || 'None noted'}. Limitations: ${
-            limitations.join('; ') || 'None noted'
-          }. Missing catalog data: ${missingInfo.join('; ') || 'None'}. Write 2 concise balanced sentences without hype or medical claims.`,
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType,
+                  data: cleanBase64,
+                },
+              },
+              {
+                text: `Analyze this skincare shelf photo and return detected items, routine gaps, a concise summary, and matching trusted catalog IDs in ${
+                  language === 'ar' ? 'Arabic' : 'English'
+                }.`,
+              },
+            ],
+          },
           config: {
+            systemInstruction,
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
               properties: {
-                summary: { type: Type.STRING },
-              },
-              required: ['summary'],
-            },
-          },
-        });
-        const parsed = JSON.parse(aiRes.text || '{}');
-        if (typeof parsed.summary === 'string' && parsed.summary.trim()) {
-          summary = parsed.summary.trim();
-          aiEnriched = true;
-        }
-      } catch (aiErr) {
-        recordGeminiFailure('/api/ai/before-you-buy', aiErr);
-      }
-    }
-
-    return res.json({
-      verdict,
-      summary,
-      pros,
-      limitations,
-      duplicateWarning,
-      missingInfo,
-      priceComparison: {
-        productPriceEgp: typeof product.priceEgp === 'number' ? product.priceEgp : null,
-        samplePriceEgp: typeof product.samplePriceEgp === 'number' ? product.samplePriceEgp : null,
-        categoryMedianEgp,
-      },
-      alternativeIds: alternatives.map((a) => a.id),
-      aiEnriched,
-    });
-  } catch (err) {
-    console.error('Error in /api/ai/before-you-buy:', err);
-    return res.status(500).json({ error: 'EVALUATION_ERROR' });
-  }
-});
-
-// Smart 2-3 Product Comparison Summary Endpoint
-app.post('/api/ai/compare', async (req, res) => {
-  const language = validateLanguage(req.body?.language);
-  try {
-    const rawIds: unknown[] = Array.isArray(req.body?.productIds) ? req.body.productIds : [];
-    const resolvedItemsMap = new Map<string, Product>();
-    for (const rawId of rawIds) {
-      const cleanId = sanitizeText(rawId, 120);
-      const found = findProductByIdOrAlias(TRUSTED_CATALOG, cleanId);
-      if (found) {
-        const canonKey = resolveCanonicalProductId(found.id);
-        if (!resolvedItemsMap.has(canonKey)) {
-          resolvedItemsMap.set(canonKey, found);
-        }
-      }
-      if (resolvedItemsMap.size >= 3) break;
-    }
-
-    if (resolvedItemsMap.size < 2) {
-      return res.status(400).json({ error: 'AT_LEAST_TWO_VALID_PRODUCTS_REQUIRED' });
-    }
-
-    const items = Array.from(resolvedItemsMap.values());
-    const categories = new Set(items.map((p) => p.category));
-    const mode =
-      categories.size === 1 && categories.has('Fragrance')
-        ? 'fragrance'
-        : categories.has('Skincare') || categories.has('Haircare')
-        ? 'skincare'
-        : 'general';
-
-    let summary =
-      language === 'ar'
-        ? `مقارنة موضوعية بين ${items.map((p) => p.name).join(' و')} من حيث السعر التقديري والمكونات وملاءمة البشرة.`
-        : `Objective side-by-side comparison across ${items.map((p) => p.name).join(', ')} based on catalog specs and estimated prices.`;
-
-    const highlights = items.map((p) => ({
-      productId: p.id,
-      bestFor:
-        language === 'ar'
-          ? `${p.skinTypes.join(' / ')} · ${p.ingredients?.slice(0, 2).join('، ') || p.category}`
-          : `Best suited for ${p.skinTypes.join('/')} · ${p.ingredients?.slice(0, 2).join(', ') || p.category}`,
-    }));
-
-    let aiEnriched = false;
-    if (ai && isGeminiAvailable()) {
-      try {
-        const detailsPrompt = items
-          .map(
-            (p) =>
-              `- id "${p.id}": ${p.brand} ${p.name} (${p.category}), estimatedPrice=${p.priceEgp ?? 'unavailable'} EGP, estimatedSample=${
-                p.samplePriceEgp ?? 'unavailable'
-              } EGP, skinTypes=${p.skinTypes.join('/')}, ingredients=${(p.ingredients || []).join(', ') || 'unavailable'}`
-          )
-          .join('\n');
-
-        const aiRes = await ai.models.generateContent({
-          model: AI_MODEL,
-          contents: `Compare these ${items.length} products neutrally in ${
-            language === 'ar' ? 'Arabic' : 'English'
-          } without inventing missing prices or claims:\n${detailsPrompt}`,
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                summary: { type: Type.STRING },
-                highlights: {
+                detectedItems: {
                   type: Type.ARRAY,
                   items: {
                     type: Type.OBJECT,
                     properties: {
-                      productId: { type: Type.STRING },
-                      bestFor: { type: Type.STRING },
+                      name: { type: Type.STRING },
+                      brand: { type: Type.STRING },
+                      category: { type: Type.STRING },
+                      activeIngredient: { type: Type.STRING },
                     },
-                    required: ['productId', 'bestFor'],
+                    required: ['name', 'brand', 'category'],
                   },
                 },
+                routineGaps: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      gap: { type: Type.STRING },
+                      reason: { type: Type.STRING },
+                      urgency: { type: Type.STRING },
+                    },
+                    required: ['gap', 'reason', 'urgency'],
+                  },
+                },
+                diagnosisSummary: { type: Type.STRING },
+                recommendedProductIds: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
               },
-              required: ['summary', 'highlights'],
+              required: ['detectedItems', 'routineGaps', 'diagnosisSummary', 'recommendedProductIds'],
             },
           },
         });
-        const parsed = JSON.parse(aiRes.text || '{}');
-        if (typeof parsed.summary === 'string' && parsed.summary.trim()) {
-          summary = parsed.summary.trim();
-          aiEnriched = true;
+
+        const rawParsed: unknown = JSON.parse(response.text || '{}');
+        if (!rawParsed || typeof rawParsed !== 'object' || Array.isArray(rawParsed)) {
+          return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
         }
-        if (Array.isArray(parsed.highlights) && parsed.highlights.length > 0) {
-          for (const h of parsed.highlights) {
-            const idx = highlights.findIndex((x) => x.productId === h.productId);
-            if (idx >= 0 && typeof h.bestFor === 'string' && h.bestFor.trim()) {
-              highlights[idx].bestFor = h.bestFor.trim();
-            }
+        const parsed = rawParsed as Record<string, unknown>;
+
+        const safeRecommendedIds = Array.isArray(parsed.recommendedProductIds)
+          ? parsed.recommendedProductIds
+              .filter((id: unknown): id is string => typeof id === 'string' && TRUSTED_CATALOG_MAP.has(id))
+              .slice(0, 4)
+          : [];
+
+        const safeDetectedItems = Array.isArray(parsed.detectedItems)
+          ? parsed.detectedItems
+              .filter(
+                (item: unknown): item is Record<string, unknown> =>
+                  Boolean(item && typeof item === 'object' && !Array.isArray(item))
+              )
+              .filter((item) => {
+                const hasName = typeof item.name === 'string' && item.name.trim().length > 0;
+                const hasBrand = typeof item.brand === 'string' && item.brand.trim().length > 0;
+                return hasName || hasBrand;
+              })
+              .map((item: Record<string, unknown>) => ({
+                name:
+                  typeof item.name === 'string' && item.name.trim()
+                    ? item.name.trim().slice(0, 120)
+                    : 'Unidentified Product',
+                brand:
+                  typeof item.brand === 'string' && item.brand.trim()
+                    ? item.brand.trim().slice(0, 80)
+                    : 'Unknown Brand',
+                category:
+                  typeof item.category === 'string' && item.category.trim()
+                    ? item.category.trim().slice(0, 60)
+                    : 'Skincare',
+                ...(typeof item.activeIngredient === 'string' && item.activeIngredient.trim()
+                  ? { activeIngredient: item.activeIngredient.trim().slice(0, 100) }
+                  : {}),
+              }))
+              .slice(0, 15)
+          : [];
+
+        const safeRoutineGaps = Array.isArray(parsed.routineGaps)
+          ? parsed.routineGaps
+              .filter(
+                (g: unknown): g is Record<string, unknown> =>
+                  Boolean(g && typeof g === 'object' && !Array.isArray(g))
+              )
+              .map((g) => ({
+                gap: typeof g.gap === 'string' ? g.gap.trim().slice(0, 140) : '',
+                reason: typeof g.reason === 'string' ? g.reason.trim().slice(0, 320) : '',
+                urgency: g.urgency === 'High' ? 'High' : 'Medium',
+              }))
+              .filter((g) => g.gap.length > 0 || g.reason.length > 0)
+              .slice(0, 8)
+          : [];
+
+        return res.json({
+          detectedItems: safeDetectedItems,
+          routineGaps: safeRoutineGaps,
+          diagnosisSummary: typeof parsed.diagnosisSummary === 'string' ? parsed.diagnosisSummary : '',
+          recommendedProductIds: safeRecommendedIds,
+        });
+      } catch (err) {
+        recordGeminiFailure('/api/ai/scan-shelf', err);
+        return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
+      }
+    })
+  );
+
+  // 3. Before You Buy Decision Endpoint ("Should I buy this?")
+  expressApp.post(
+    '/api/ai/before-you-buy',
+    makeIpLimiter('before-you-buy', FIFTEEN_MINUTES_MS, 60),
+    authMiddleware,
+    makeUidLimiter('before-you-buy', FIFTEEN_MINUTES_MS, 30),
+    express.json({ limit: '32kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      const validation = validateBeforeYouBuyBody(req.body, TRUSTED_CATALOG);
+      if (!validation.ok) {
+        return res.status(validation.status).json({
+          error: validation.error,
+          messageEn: validation.messageEn,
+          messageAr: validation.messageAr,
+        });
+      }
+
+      const { language, product, tasteDna, ownedProductIds } = validation.data;
+      const { skinType, budgetMaxEgp, avoidIngredients } = tasteDna;
+
+      const searchable = [
+        product.name,
+        product.brand,
+        product.description || '',
+        product.texture || '',
+        product.fragranceProfile || '',
+        ...(product.ingredients || []),
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      const pros: string[] = [];
+      const limitations: string[] = [];
+      const missingInfo: string[] = [];
+
+      if (!product.ingredients || product.ingredients.length === 0) {
+        missingInfo.push(language === 'ar' ? 'قائمة المكونات غير متوفرة' : 'Full ingredient list unavailable');
+      }
+      if (typeof product.priceEgp !== 'number') {
+        missingInfo.push(language === 'ar' ? 'سعر الحجم الكامل غير متوفر' : 'Full-size price unavailable');
+      }
+      if (typeof product.samplePriceEgp !== 'number') {
+        missingInfo.push(language === 'ar' ? 'سعر العينة غير متوفر' : 'Sample price unavailable');
+      }
+      if (product.availabilityStatus === 'unavailable' && product.inStock !== true) {
+        missingInfo.push(language === 'ar' ? 'حالة التوفر بالمتاجر غير مؤكدة' : 'Live store stock unverified');
+      }
+
+      if (skinType !== 'All' && product.category !== 'Fragrance') {
+        if (product.skinTypes.includes(skinType as any) || product.skinTypes.includes('All')) {
+          pros.push(
+            language === 'ar'
+              ? `مناسب لنوع بشرتكِ المختار (${skinType})`
+              : `Listed as suitable for your selected skin type (${skinType})`
+          );
+        } else {
+          limitations.push(
+            language === 'ar'
+              ? `مخصص في الكتالوج لأنواع بشرة: ${product.skinTypes.join('، ')}`
+              : `Catalog lists other skin types (${product.skinTypes.join(', ')}) rather than ${skinType}`
+          );
+        }
+      }
+
+      const avoidedHits = avoidIngredients.filter((ing) => searchable.includes(ing.toLowerCase()));
+      if (avoidedHits.length > 0) {
+        limitations.push(
+          language === 'ar'
+            ? `يحتوي على مكون تفضلين تجنبه: ${avoidedHits.join('، ')}`
+            : `Contains ingredient/trait from your avoid list: ${avoidedHits.join(', ')}`
+        );
+      }
+
+      if (typeof product.rating === 'number' && product.rating >= 4.4) {
+        pros.push(
+          language === 'ar'
+            ? `تقييم مرتفع مسجل (${product.rating.toFixed(1)}★${typeof product.reviewsCount === 'number' ? ` من ${product.reviewsCount} مراجعة` : ''})`
+            : `Strong catalog rating (${product.rating.toFixed(1)}★${typeof product.reviewsCount === 'number' ? ` across ${product.reviewsCount} reviews` : ''})`
+        );
+      }
+      if (Array.isArray(product.benefits) && product.benefits.length > 0) {
+        pros.push(product.benefits.slice(0, 2).map((b) => b.title).join(' · '));
+      }
+      if (Array.isArray(product.limitations) && product.limitations.length > 0) {
+        limitations.push(...product.limitations.slice(0, 2));
+      }
+
+      if (budgetMaxEgp !== null && typeof product.priceEgp === 'number') {
+        if (product.priceEgp <= budgetMaxEgp) {
+          pros.push(
+            language === 'ar'
+              ? `السعر التقديري للحجم الكامل (${product.priceEgp} ج.م) ضمن ميزانيتكِ (${budgetMaxEgp} ج.م)`
+              : `Estimated full-size price (${product.priceEgp} EGP) fits within your ${budgetMaxEgp} EGP budget`
+          );
+        } else {
+          limitations.push(
+            language === 'ar'
+              ? `السعر التقديري للحجم الكامل (${product.priceEgp} ج.م) يتجاوز ميزانيتكِ المحددة (${budgetMaxEgp} ج.م)`
+              : `Estimated full-size price (${product.priceEgp} EGP) exceeds your ${budgetMaxEgp} EGP budget`
+          );
+        }
+      }
+
+      let duplicateWarning: string | null = null;
+      if (isProductIdInListOrAlias(ownedProductIds, product.id)) {
+        duplicateWarning =
+          language === 'ar'
+            ? 'هذا المنتج مسجل بالفعل ضمن مقتنياتكِ الحالية.'
+            : 'You already marked this exact product as owned in your library.';
+        limitations.push(duplicateWarning);
+      } else if (ownedProductIds.length > 0 && product.ingredients && product.ingredients.length > 0) {
+        const targetIngs = new Set(product.ingredients.map((i) => i.toLowerCase()));
+        for (const oid of ownedProductIds) {
+          const ownedProd = findProductByIdOrAlias(TRUSTED_CATALOG, oid);
+          if (!ownedProd || ownedProd.category !== product.category || !ownedProd.ingredients) continue;
+          const overlap = ownedProd.ingredients.find((i) => targetIngs.has(i.toLowerCase()));
+          if (overlap) {
+            duplicateWarning =
+              language === 'ar'
+                ? `لديكِ بالفعل "${ownedProd.name}" في نفس الفئة ويشارك مكون (${overlap}).`
+                : `You already own "${ownedProd.name}" in ${product.category} sharing ${overlap}.`;
+            limitations.push(duplicateWarning);
+            break;
           }
         }
-      } catch (aiErr) {
-        recordGeminiFailure('/api/ai/compare', aiErr);
       }
-    }
 
-    return res.json({
-      mode,
-      summary,
-      highlights,
-      aiEnriched,
-    });
-  } catch (err) {
-    console.error('Error in /api/ai/compare:', err);
-    return res.status(500).json({ error: 'COMPARE_ERROR' });
-  }
-});
+      const sameCategoryPeers = TRUSTED_CATALOG.filter(
+        (p) => !areEquivalentProductIds(p.id, product.id) && p.category === product.category
+      );
+      const alternatives = sameCategoryPeers
+        .filter((p) => {
+          const text = `${p.name} ${(p.ingredients || []).join(' ')}`.toLowerCase();
+          return !avoidIngredients.some((av) => text.includes(av.toLowerCase()));
+        })
+        .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0))
+        .slice(0, 3);
 
-// Phase 6: Evidence-Based Beauty Education Q&A Endpoint
-app.post('/api/ai/educate', async (req, res) => {
-  const language = validateLanguage(req.body?.language);
-  try {
-    const topic = sanitizeText(req.body?.topic, 60) || 'ingredients';
-    const question = sanitizeText(req.body?.question, 800);
-    const productId = sanitizeText(req.body?.productId, 120);
-    const focusProduct = productId ? TRUSTED_CATALOG_MAP.get(productId) : undefined;
+      const peerPrices = sameCategoryPeers
+        .map((p) => p.priceEgp)
+        .filter((n): n is number => typeof n === 'number' && n > 0)
+        .sort((a, b) => a - b);
+      const categoryMedianEgp =
+        peerPrices.length > 0 ? peerPrices[Math.floor(peerPrices.length / 2)] : null;
 
-    if (!question) {
-      return res.status(400).json({ error: 'QUESTION_REQUIRED' });
-    }
+      let verdict: 'worth_considering' | 'consider_carefully' | 'probably_not_best_match' = 'worth_considering';
+      if (avoidedHits.length > 0 || (limitations.length >= 2 && pros.length === 0)) {
+        verdict = 'probably_not_best_match';
+      } else if (limitations.length > 0 || missingInfo.length >= 3) {
+        verdict = 'consider_carefully';
+      }
 
-    if (!ai) {
-      return res.status(503).json(aiUnavailablePayload('GEMINI_API_KEY_MISSING', language));
-    }
-    if (!isGeminiAvailable()) {
-      return res.status(503).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
-    }
+      let summary =
+        verdict === 'worth_considering'
+          ? language === 'ar'
+            ? 'يبدو متوافقاً مع تفضيلاتكِ ومعطيات الكتالوج المتوفرة، وتظل العينة خياراً آمناً للاختبار أولاً.'
+            : 'Aligns well with available catalog attributes and your profile; starting with a small sample helps confirm texture and tolerance.'
+          : verdict === 'consider_carefully'
+          ? language === 'ar'
+            ? 'توجد بعض النقاط التي تستحق المراجعة (مثل الميزانية أو التشابه أو نقص بعض البيانات) قبل الشراء الكامل.'
+            : 'Worth reviewing carefully due to potential overlap, budget bounds, or missing catalog specs before buying full size.'
+          : language === 'ar'
+          ? 'قد لا يكون الخيار الأنسب حالياً لتعارضه مع قيود أو مكونات تفضلين تجنبها.'
+          : 'May not be the strongest match right now based on your avoided ingredients or skin preferences.';
 
-    const catalogSummary = buildCatalogSummary(25);
-    const focusContext = focusProduct
-      ? `\nFocused product context: id="${focusProduct.id}" | ${focusProduct.brand} ${focusProduct.name} | actives: ${(focusProduct.ingredients || []).join(', ') || 'unavailable'}`
-      : '';
+      let aiEnriched = false;
+      if (ai && isGeminiAvailable()) {
+        try {
+          const aiRes = await ai.models.generateContent({
+            model: AI_MODEL,
+            contents: `Evaluate "${product.brand} - ${product.name}" (${product.category}) objectively in ${
+              language === 'ar' ? 'Arabic' : 'English'
+            }. Verdict: ${verdict}. Pros: ${pros.join('; ') || 'None noted'}. Limitations: ${
+              limitations.join('; ') || 'None noted'
+            }. Missing catalog data: ${missingInfo.join('; ') || 'None'}. Write 2 concise balanced sentences without hype or medical claims.`,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  summary: { type: Type.STRING },
+                },
+                required: ['summary'],
+              },
+            },
+          });
+          const parsed = JSON.parse(aiRes.text || '{}');
+          if (typeof parsed.summary === 'string' && parsed.summary.trim()) {
+            summary = parsed.summary.trim();
+            aiEnriched = true;
+          }
+        } catch (aiErr) {
+          recordGeminiFailure('/api/ai/before-you-buy', aiErr);
+        }
+      }
 
-    const systemInstruction = `You are a cosmetic formulation educator for Zawq in Egypt.
+      return res.json({
+        verdict,
+        summary,
+        pros,
+        limitations,
+        duplicateWarning,
+        missingInfo,
+        priceComparison: {
+          productPriceEgp: typeof product.priceEgp === 'number' ? product.priceEgp : null,
+          samplePriceEgp: typeof product.samplePriceEgp === 'number' ? product.samplePriceEgp : null,
+          categoryMedianEgp,
+        },
+        alternativeIds: alternatives.map((a) => a.id),
+        aiEnriched,
+      });
+    })
+  );
+
+  // 4. Smart 2-3 Product Comparison Summary Endpoint
+  expressApp.post(
+    '/api/ai/compare',
+    makeIpLimiter('compare', FIFTEEN_MINUTES_MS, 60),
+    authMiddleware,
+    makeUidLimiter('compare', FIFTEEN_MINUTES_MS, 30),
+    express.json({ limit: '16kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      const validation = validateCompareBody(req.body, TRUSTED_CATALOG);
+      if (!validation.ok) {
+        return res.status(validation.status).json({
+          error: validation.error,
+          messageEn: validation.messageEn,
+          messageAr: validation.messageAr,
+        });
+      }
+
+      const { language, items } = validation.data;
+      const categories = new Set(items.map((p) => p.category));
+      const mode =
+        categories.size === 1 && categories.has('Fragrance')
+          ? 'fragrance'
+          : categories.has('Skincare') || categories.has('Haircare')
+          ? 'skincare'
+          : 'general';
+
+      let summary =
+        language === 'ar'
+          ? `مقارنة موضوعية بين ${items.map((p) => p.name).join(' و')} من حيث السعر التقديري والمكونات وملاءمة البشرة.`
+          : `Objective side-by-side comparison across ${items.map((p) => p.name).join(', ')} based on catalog specs and estimated prices.`;
+
+      const highlights = items.map((p) => ({
+        productId: p.id,
+        bestFor:
+          language === 'ar'
+            ? `${p.skinTypes.join(' / ')} · ${p.ingredients?.slice(0, 2).join('، ') || p.category}`
+            : `Best suited for ${p.skinTypes.join('/')} · ${p.ingredients?.slice(0, 2).join(', ') || p.category}`,
+      }));
+
+      let aiEnriched = false;
+      if (ai && isGeminiAvailable()) {
+        try {
+          const detailsPrompt = items
+            .map(
+              (p) =>
+                `- id "${p.id}": ${p.brand} ${p.name} (${p.category}), estimatedPrice=${p.priceEgp ?? 'unavailable'} EGP, estimatedSample=${
+                  p.samplePriceEgp ?? 'unavailable'
+                } EGP, skinTypes=${p.skinTypes.join('/')}, ingredients=${(p.ingredients || []).join(', ') || 'unavailable'}`
+            )
+            .join('\n');
+
+          const aiRes = await ai.models.generateContent({
+            model: AI_MODEL,
+            contents: `Compare these ${items.length} products neutrally in ${
+              language === 'ar' ? 'Arabic' : 'English'
+            } without inventing missing prices or claims:\n${detailsPrompt}`,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  summary: { type: Type.STRING },
+                  highlights: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        productId: { type: Type.STRING },
+                        bestFor: { type: Type.STRING },
+                      },
+                      required: ['productId', 'bestFor'],
+                    },
+                  },
+                },
+                required: ['summary', 'highlights'],
+              },
+            },
+          });
+          const parsed = JSON.parse(aiRes.text || '{}');
+          if (typeof parsed.summary === 'string' && parsed.summary.trim()) {
+            summary = parsed.summary.trim();
+            aiEnriched = true;
+          }
+          if (Array.isArray(parsed.highlights) && parsed.highlights.length > 0) {
+            for (const h of parsed.highlights) {
+              const idx = highlights.findIndex((x) => x.productId === h.productId);
+              if (idx >= 0 && typeof h.bestFor === 'string' && h.bestFor.trim()) {
+                highlights[idx].bestFor = h.bestFor.trim();
+              }
+            }
+          }
+        } catch (aiErr) {
+          recordGeminiFailure('/api/ai/compare', aiErr);
+        }
+      }
+
+      return res.json({
+        mode,
+        summary,
+        highlights,
+        aiEnriched,
+      });
+    })
+  );
+
+  // 5. Evidence-Based Beauty Education Q&A Endpoint
+  expressApp.post(
+    '/api/ai/educate',
+    makeIpLimiter('educate', FIFTEEN_MINUTES_MS, 40),
+    authMiddleware,
+    makeUidLimiter('educate', FIFTEEN_MINUTES_MS, 20),
+    express.json({ limit: '32kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      const validation = validateEducateBody(req.body, TRUSTED_CATALOG);
+      if (!validation.ok) {
+        return res.status(validation.status).json({
+          error: validation.error,
+          messageEn: validation.messageEn,
+          messageAr: validation.messageAr,
+        });
+      }
+
+      const { language, topic, question, focusProduct } = validation.data;
+
+      try {
+        if (!ai) {
+          return res.status(503).json(aiUnavailablePayload('GEMINI_API_KEY_MISSING', language));
+        }
+        if (!isGeminiAvailable()) {
+          return res.status(503).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
+        }
+
+        const catalogSummary = buildCatalogSummary(25);
+        const focusContext = focusProduct
+          ? `\nFocused product context: id="${focusProduct.id}" | ${focusProduct.brand} ${focusProduct.name} | actives: ${(focusProduct.ingredients || []).join(', ') || 'unavailable'}`
+          : '';
+
+        const systemInstruction = `You are a cosmetic formulation educator for Zawq in Egypt.
 Respond in ${language === 'ar' ? 'clear Arabic' : 'clear, friendly English'}.
 Rules:
 - Explain beauty science, ingredient mechanisms, UV filters, fragrance concentrations, or formulation textures in plain, accurate language.
@@ -857,445 +1027,309 @@ Rules:
 Catalog:
 ${catalogSummary}${focusContext}`;
 
-    const aiRes = await ai.models.generateContent({
-      model: AI_MODEL,
-      contents: `Topic: ${topic}\nUser question: ${question}`,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            answer: { type: Type.STRING },
-            keyTakeaways: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            relatedCatalogIds: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
+        const aiRes = await ai.models.generateContent({
+          model: AI_MODEL,
+          contents: `Topic: ${topic}\nUser question: ${question}`,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                answer: { type: Type.STRING },
+                keyTakeaways: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                relatedCatalogIds: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+              },
+              required: ['answer', 'keyTakeaways', 'relatedCatalogIds'],
             },
           },
-          required: ['answer', 'keyTakeaways', 'relatedCatalogIds'],
-        },
-      },
-    });
+        });
 
-    const parsed = JSON.parse(aiRes.text || '{}');
-    const safeIds: string[] = Array.isArray(parsed.relatedCatalogIds)
-      ? parsed.relatedCatalogIds
-          .map((id: unknown) => sanitizeText(id, 120))
-          .filter((id: string) => TRUSTED_CATALOG_MAP.has(id))
-          .slice(0, 3)
-      : [];
+        const parsed = JSON.parse(aiRes.text || '{}');
+        const safeIds: string[] = Array.isArray(parsed.relatedCatalogIds)
+          ? parsed.relatedCatalogIds
+              .filter((id: unknown): id is string => typeof id === 'string' && TRUSTED_CATALOG_MAP.has(id.trim()))
+              .map((id: string) => id.trim())
+              .slice(0, 3)
+          : [];
 
-    const disclaimer =
-      language === 'ar'
-        ? 'معلومات تثقيفية تجميلية فقط — استشيري طبيب الجلدية للحالات الطبية أو التحسس الشديد.'
-        : 'Cosmetic education only — consult a board-certified dermatologist for medical skin conditions.';
+        const disclaimer =
+          language === 'ar'
+            ? 'معلومات تثقيفية تجميلية فقط — استشيري طبيب الجلدية للحالات الطبية أو التحسس الشديد.'
+            : 'Cosmetic education only — consult a board-certified dermatologist for medical skin conditions.';
 
-    return res.json({
-      answer: typeof parsed.answer === 'string' ? parsed.answer.trim() : '',
-      keyTakeaways: Array.isArray(parsed.keyTakeaways)
-        ? parsed.keyTakeaways.map((s: unknown) => sanitizeText(s, 240)).filter(Boolean).slice(0, 4)
-        : [],
-      relatedCatalogIds: safeIds,
-      disclaimer,
-    });
-  } catch (err) {
-    recordGeminiFailure('/api/ai/educate', err);
-    return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
-  }
-});
+        return res.json({
+          answer: typeof parsed.answer === 'string' ? parsed.answer.trim() : '',
+          keyTakeaways: Array.isArray(parsed.keyTakeaways)
+            ? parsed.keyTakeaways
+                .filter((s: unknown): s is string => typeof s === 'string' && Boolean(s.trim()))
+                .map((s: string) => s.trim().slice(0, 240))
+                .slice(0, 4)
+            : [],
+          relatedCatalogIds: safeIds,
+          disclaimer,
+        });
+      } catch (err) {
+        recordGeminiFailure('/api/ai/educate', err);
+        return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
+      }
+    })
+  );
 
-// Phase 7: Progressive AI Skin Assistant Endpoint (Catalog-Grounded & Non-Medical)
-app.post('/api/ai/skin-assistant', async (req, res) => {
-  const language = validateLanguage(req.body?.language);
-  try {
-    const concern = sanitizeText(req.body?.concern, 200);
-    const skinType = sanitizeText(req.body?.skinType, 60) || 'All';
-    const sensitivities = Array.isArray(req.body?.sensitivities)
-      ? req.body.sensitivities.map((s: unknown) => sanitizeText(s, 80)).filter(Boolean).slice(0, 8)
-      : [];
-    const budgetMaxEgp =
-      typeof req.body?.budgetMaxEgp === 'number' && Number.isFinite(req.body.budgetMaxEgp)
-        ? Math.min(20000, Math.max(50, req.body.budgetMaxEgp))
-        : null;
-    const ownedProductIds: string[] = Array.isArray(req.body?.ownedProductIds)
-      ? req.body.ownedProductIds
-          .map((id: unknown) => sanitizeText(id, 120))
-          .filter((id: string) => TRUSTED_CATALOG_MAP.has(id))
-      : [];
-    const freeQuestion = sanitizeText(req.body?.freeQuestion, 500);
+  // 6. Legacy Progressive AI Skin Assistant Endpoint (retained + protected + rate-limited + validated)
+  expressApp.post(
+    '/api/ai/skin-assistant',
+    makeIpLimiter('skin-assistant', FIFTEEN_MINUTES_MS, 30),
+    authMiddleware,
+    makeUidLimiter('skin-assistant', FIFTEEN_MINUTES_MS, 15),
+    express.json({ limit: '32kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      const validation = validateSkinAssistantBody(req.body, TRUSTED_CATALOG);
+      if (!validation.ok) {
+        return res.status(validation.status).json({
+          error: validation.error,
+          messageEn: validation.messageEn,
+          messageAr: validation.messageAr,
+        });
+      }
 
-    if (!concern && !freeQuestion) {
-      return res.status(400).json({ error: 'CONCERN_OR_QUESTION_REQUIRED' });
-    }
+      const {
+        language,
+        concern,
+        skinType,
+        sensitivities,
+        budgetMaxEgp,
+        ownedProductIds,
+        freeQuestion,
+      } = validation.data;
 
-    if (!ai) {
-      return res.status(503).json(aiUnavailablePayload('GEMINI_API_KEY_MISSING', language));
-    }
-    if (!isGeminiAvailable()) {
-      return res.status(503).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
-    }
+      try {
+        if (!ai) {
+          return res.status(503).json(aiUnavailablePayload('GEMINI_API_KEY_MISSING', language));
+        }
+        if (!isGeminiAvailable()) {
+          return res.status(503).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
+        }
 
-    const ownedNames = ownedProductIds
-      .map((id) => TRUSTED_CATALOG_MAP.get(id))
-      .filter((p): p is Product => Boolean(p))
-      .map((p) => `${p.brand} ${p.name} (id: ${p.id})`)
-      .join(', ');
+        const ownedNames = ownedProductIds
+          .map((id) => TRUSTED_CATALOG_MAP.get(id))
+          .filter((p): p is Product => Boolean(p))
+          .map((p) => `${p.brand} ${p.name} (id: ${p.id})`)
+          .join(', ');
 
-    const catalogSummary = buildCatalogSummary(35);
-    const systemInstruction = `You are the Zawq (ذوق) Cosmetic Skin Routine Assistant in Egypt.
+        const catalogSummary = buildCatalogSummary(35);
+        const systemInstruction = `You are the Zawq (ذوق) Cosmetic Skin Routine Assistant in Egypt.
 Rules:
 - Respond in ${language === 'ar' ? 'Arabic' : 'English'}.
 - Build a gentle cosmetic AM/PM guidance plan strictly referencing ONLY verified catalog product IDs below.
 - Respect user sensitivities/ingredients to avoid (${sensitivities.join(', ') || 'none listed'}) and budget ceiling (${
-      budgetMaxEgp ? `${budgetMaxEgp} EGP` : 'flexible'
-    }).
+          budgetMaxEgp ? `${budgetMaxEgp} EGP` : 'flexible'
+        }).
 - Factor in already owned products (${ownedNames || 'none reported'}) so the user avoids redundant purchases.
 - NEVER diagnose diseases, prescribe medication, or recommend exceeding safe exfoliant usage.
 Trusted Catalog:
 ${catalogSummary}`;
 
-    const userPrompt = `Primary cosmetic focus: ${concern || 'General skincare balance'}
+        const userPrompt = `Primary cosmetic focus: ${concern || 'General skincare balance'}
 Skin type: ${skinType}
 Sensitivities/avoid: ${sensitivities.join(', ') || 'None specified'}
 Budget ceiling: ${budgetMaxEgp ? `${budgetMaxEgp} EGP` : 'No cap specified'}
 Owned items: ${ownedNames || 'None'}
 Additional note: ${freeQuestion || 'None'}`;
 
-    const aiRes = await ai.models.generateContent({
-      model: AI_MODEL,
-      contents: userPrompt,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            summary: { type: Type.STRING },
-            amSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
-            pmSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
-            cautions: { type: Type.ARRAY, items: { type: Type.STRING } },
-            recommendedProductIds: { type: Type.ARRAY, items: { type: Type.STRING } },
-          },
-          required: ['summary', 'amSteps', 'pmSteps', 'cautions', 'recommendedProductIds'],
-        },
-      },
-    });
-
-    const parsed = JSON.parse(aiRes.text || '{}');
-    const validIds: string[] = Array.isArray(parsed.recommendedProductIds)
-      ? parsed.recommendedProductIds
-          .map((id: unknown) => sanitizeText(id, 120))
-          .filter((id: string) => TRUSTED_CATALOG_MAP.has(id))
-          .slice(0, 4)
-      : [];
-
-    const recommendedProducts = validIds
-      .map((id) => TRUSTED_CATALOG_MAP.get(id))
-      .filter((p): p is Product => Boolean(p));
-
-    return res.json({
-      summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : '',
-      amSteps: Array.isArray(parsed.amSteps) ? parsed.amSteps.slice(0, 4) : [],
-      pmSteps: Array.isArray(parsed.pmSteps) ? parsed.pmSteps.slice(0, 4) : [],
-      cautions: Array.isArray(parsed.cautions) ? parsed.cautions.slice(0, 4) : [],
-      recommendedProducts,
-      disclaimer:
-        language === 'ar'
-          ? 'توجيه تجميلي للعناية اليومية فقط — لا يُعد تشخيصاً طبياً. راجعي طبيب الجلدية لأي التهاب حاد أو أعراض مقلقة.'
-          : 'Cosmetic skincare guidance only — not a medical diagnosis. Consult a dermatologist for persistent or severe skin symptoms.',
-    });
-  } catch (err) {
-    recordGeminiFailure('/api/ai/skin-assistant', err);
-    return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
-  }
-});
-
-// Quota cooldown circuit-breaker to avoid spamming 429 requests/logs once Free Tier quota is exhausted
-let geminiQuotaCooldownUntil = 0;
-
-function recordGeminiFailure(context: string, err: unknown): void {
-  const { isQuota, retrySeconds, safeSummary } = parseQuotaOrRateLimitError(err);
-  if (isQuota) {
-    const wasInCooldown = Date.now() < geminiQuotaCooldownUntil;
-    geminiQuotaCooldownUntil = Date.now() + retrySeconds * 1000;
-    if (!wasInCooldown) {
-      console.info(
-        `[AI] ${context} gemini quota_cooldown=${retrySeconds}s (${safeSummary}); using fallback.`
-      );
-    }
-    return;
-  }
-  console.info(`[AI] ${context} gemini unavailable (${safeSummary}); switching to fallback.`);
-}
-
-function isGeminiAvailable(): boolean {
-  return Boolean(ai) && Date.now() >= geminiQuotaCooldownUntil && getProviderStatus('gemini', Boolean(ai)).available;
-}
-
-const VALID_PENDING_CLARIFICATIONS = new Set<string>([
-  'general_subject',
-  'product_disambiguation',
-  'product_name',
-  'product_goal',
-  'shine_subject',
-  'facial_shine_detail',
-  'gaps_area',
-  'acne_type',
-  'routine_skintype',
-  'hair_area',
-  'shelf_item',
-]);
-
-// Unified Beauty Advisor Availability Status Endpoint (Boolean availability only — never exposes secret values)
-app.get('/api/ai/status', (_req, res) => {
-  const geminiSt = getProviderStatus('gemini', Boolean(ai));
-  const legacyQuotaActive = Boolean(ai) && Date.now() < geminiQuotaCooldownUntil;
-  const geminiQuotaActive = legacyQuotaActive || geminiSt.quotaExhausted;
-  const geminiAvailable = Boolean(ai) && !geminiQuotaActive && !geminiSt.transientCooldown;
-
-  const openrouterSt = getProviderStatus('openrouter', Boolean(openrouterApiKey));
-  const groqSt = getProviderStatus('groq', Boolean(groqApiKey));
-
-  const fallbackLlmAvailable = openrouterSt.available || groqSt.available;
-  const anyLlmConfigured = Boolean(ai || openrouterSt.configured || groqSt.configured);
-  const anyLlmAvailable = geminiAvailable || fallbackLlmAvailable;
-
-  const retryAfterSeconds = geminiQuotaActive
-    ? Math.max(
-        legacyQuotaActive ? Math.ceil((geminiQuotaCooldownUntil - Date.now()) / 1000) : 0,
-        geminiSt.retryAfterSeconds
-      )
-    : 0;
-
-  const fallbackReason: FallbackReason = !anyLlmConfigured
-    ? 'unavailable'
-    : !anyLlmAvailable && geminiQuotaActive
-    ? 'quota_exhausted'
-    : !anyLlmAvailable
-    ? 'unavailable'
-    : null;
-
-  return res.json({
-    aiConfigured: anyLlmConfigured,
-    aiAvailable: anyLlmAvailable,
-    geminiConfigured: Boolean(ai),
-    geminiAvailable,
-    openrouterConfigured: openrouterSt.configured,
-    openrouterAvailable: openrouterSt.available,
-    openrouterModel: resolveOpenRouterModel(process.env.OPENROUTER_ADVISOR_MODEL),
-    groqConfigured: groqSt.configured,
-    groqAvailable: groqSt.available,
-    groqModel: resolveGroqModel(process.env.GROQ_ADVISOR_MODEL),
-    fallbackLlmAvailable,
-    quotaExhausted: geminiQuotaActive,
-    retryAfterSeconds,
-    fallbackReason,
-    model: AI_MODEL,
-  });
-});
-
-// Unified Multi-Turn Conversational Beauty Advisor Endpoint
-app.post('/api/ai/advisor', async (req, res) => {
-  const uiLanguage = validateLanguage(req.body?.language);
-  try {
-    const rawMessages: unknown[] = Array.isArray(req.body?.messages) ? req.body.messages : [];
-    const messages: AdvisorTurn[] = rawMessages
-      .slice(-16)
-      .map((m: any): AdvisorTurn => ({
-        role: m?.role === 'assistant' ? 'assistant' : 'user',
-        text: sanitizeText(m?.text, 1500),
-        topic: typeof m?.topic === 'string' ? sanitizeText(m.topic, 60) : undefined,
-        needsClarification: typeof m?.needsClarification === 'boolean' ? m.needsClarification : undefined,
-        pendingClarification:
-          typeof m?.pendingClarification === 'string' && VALID_PENDING_CLARIFICATIONS.has(m.pendingClarification)
-            ? (m.pendingClarification as PendingClarificationType)
-            : undefined,
-        recommendedProductIds: Array.isArray(m?.recommendedProductIds)
-          ? m.recommendedProductIds
-              .map((pid: unknown) => sanitizeText(pid, 120))
-              .filter((pid: string) => TRUSTED_CATALOG_MAP.has(pid))
-              .slice(0, 4)
-          : undefined,
-      }))
-      .filter((m) => m.text.length > 0);
-
-    if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
-      return res.status(400).json({ error: 'USER_MESSAGE_REQUIRED' });
-    }
-
-    const latestUserText = messages[messages.length - 1].text;
-    const replyLang = detectTextLanguage(latestUserText, uiLanguage);
-
-    const rawDna = req.body?.tasteDna || {};
-    const skinType = sanitizeText(rawDna?.skinType, 40) || 'All';
-    const avoidIngredients: string[] = Array.isArray(rawDna?.avoidIngredients)
-      ? rawDna.avoidIngredients.map((x: unknown) => sanitizeText(x, 60)).filter(Boolean).slice(0, 12)
-      : [];
-    const skinConcerns: string[] = Array.isArray(rawDna?.skinConcerns)
-      ? rawDna.skinConcerns.map((x: unknown) => sanitizeText(x, 60)).filter(Boolean).slice(0, 8)
-      : [];
-    const budgetMaxEgp =
-      typeof rawDna?.budgetMaxEgp === 'number' && Number.isFinite(rawDna.budgetMaxEgp) && rawDna.budgetMaxEgp > 0
-        ? Math.min(25000, Math.max(50, rawDna.budgetMaxEgp))
-        : null;
-
-    const ownedProductIds: string[] = Array.isArray(req.body?.ownedProductIds)
-      ? req.body.ownedProductIds
-          .map((id: unknown) => sanitizeText(id, 120))
-          .filter((id: string) => TRUSTED_CATALOG_MAP.has(id))
-          .slice(0, 50)
-      : [];
-
-    const rawScan = req.body?.lastShelfScan;
-    const sanitizedRoutineGaps = Array.isArray(rawScan?.routineGaps)
-      ? rawScan.routineGaps
-          .slice(0, 6)
-          .map((g: any) => ({
-            gap: sanitizeText(g?.gap, 120),
-            reason: sanitizeText(g?.reason, 220),
-            urgency: g?.urgency === 'High' ? 'High' : 'Medium',
-          }))
-          .filter((g: { gap: string }) => g.gap.length > 0)
-      : [];
-    const sanitizedDiagnosisSummary = sanitizeText(rawScan?.diagnosisSummary, 400) || undefined;
-    const lastShelfScan: ShelfScanContext | null =
-      rawScan &&
-      ((Array.isArray(rawScan.detectedItems) && rawScan.detectedItems.length > 0) ||
-        sanitizedRoutineGaps.length > 0 ||
-        Boolean(sanitizedDiagnosisSummary))
-        ? {
-            detectedItems: Array.isArray(rawScan.detectedItems)
-              ? rawScan.detectedItems.slice(0, 15).map((it: any) => ({
-                  name: sanitizeText(it?.name, 120),
-                  brand: sanitizeText(it?.brand, 80),
-                  category: sanitizeText(it?.category, 60),
-                  activeIngredient: sanitizeText(it?.activeIngredient, 100) || undefined,
-                  matchedProductId: sanitizeText(it?.matchedProductId, 120) || undefined,
-                }))
-              : [],
-            routineGaps: sanitizedRoutineGaps.length > 0 ? sanitizedRoutineGaps : undefined,
-            diagnosisSummary: sanitizedDiagnosisSummary,
-          }
-        : null;
-
-    // Deterministic medical red-flag escalation
-    if (hasMedicalRedFlags(latestUserText)) {
-      const notice = getMedicalRedFlagNotice(replyLang);
-      return res.json({
-        reply: notice.message,
-        detectedLanguage: replyLang,
-        recommendedProducts: [],
-        conflictNotices: [],
-        redFlag: true,
-        redFlagTitle: notice.title,
-        needsClarification: false,
-        topic: 'medical_safety',
-        pendingClarification: null,
-        source: 'advisor_engine',
-        fallbackReason: null,
-      });
-    }
-
-    const advisorState = extractConversationState({
-      messages,
-      catalog: TRUSTED_CATALOG,
-      tasteDna: {
-        skinType: skinType as any,
-        avoidIngredients,
-        skinConcerns,
-        budgetMaxEgp,
-      },
-      ownedProductIds,
-      lastShelfScan,
-    });
-
-    // Deterministic active-ingredient conflict check across prompt + resolved product + owned products + shelf scan
-    const ownedProds = ownedProductIds
-      .map((id) => TRUSTED_CATALOG_MAP.get(id))
-      .filter((p): p is Product => Boolean(p));
-    const conflictNotices = analyzeActiveConflicts({
-      items: [
-        { name: latestUserText, ingredients: [latestUserText] },
-        ...(advisorState.resolvedProduct
-          ? [
-              {
-                name: `${advisorState.resolvedProduct.brand} ${advisorState.resolvedProduct.name}`,
-                ingredients: advisorState.resolvedProduct.ingredients,
+        const aiRes = await ai.models.generateContent({
+          model: AI_MODEL,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                summary: { type: Type.STRING },
+                amSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+                pmSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+                cautions: { type: Type.ARRAY, items: { type: Type.STRING } },
+                recommendedProductIds: { type: Type.ARRAY, items: { type: Type.STRING } },
               },
-            ]
-          : []),
-        ...ownedProds.map((p) => ({ name: `${p.brand} ${p.name}`, ingredients: p.ingredients })),
-        ...(lastShelfScan?.detectedItems || []).map((it) => ({
-          name: `${it.brand} ${it.name}`,
-          ingredients: it.activeIngredient ? [it.activeIngredient] : [],
-        })),
-      ],
-      skinType: advisorState.skinType,
-      avoidIngredients,
-    });
+              required: ['summary', 'amSteps', 'pmSteps', 'cautions', 'recommendedProductIds'],
+            },
+          },
+        });
 
-    const ownedNames = ownedProds.map((p) => `${p.brand} ${p.name} (id: ${p.id})`).join(', ');
-    const scanParts: string[] = [];
-    if (lastShelfScan?.detectedItems && lastShelfScan.detectedItems.length > 0) {
-      scanParts.push(
-        `Detected shelf items: ${lastShelfScan.detectedItems
-          .map((it) => `${it.brand} ${it.name}${it.activeIngredient ? ` [${it.activeIngredient}]` : ''}`)
-          .join('; ')}`
-      );
-    }
-    if (lastShelfScan?.routineGaps && lastShelfScan.routineGaps.length > 0) {
-      scanParts.push(
-        `Identified routine gaps: ${lastShelfScan.routineGaps
-          .map((g) => `${g.gap} (${g.urgency}): ${g.reason}`)
-          .join('; ')}`
-      );
-    }
-    if (lastShelfScan?.diagnosisSummary) {
-      scanParts.push(`Shelf scan summary: ${lastShelfScan.diagnosisSummary}`);
-    }
-    const scanContextStr = scanParts.length > 0 ? `\n${scanParts.join('\n')}` : '';
+        const parsed = JSON.parse(aiRes.text || '{}');
+        const validIds: string[] = Array.isArray(parsed.recommendedProductIds)
+          ? parsed.recommendedProductIds
+              .filter((id: unknown): id is string => typeof id === 'string' && TRUSTED_CATALOG_MAP.has(id.trim()))
+              .map((id: string) => id.trim())
+              .slice(0, 4)
+          : [];
 
-    const focusedCatalog = buildFocusedAdvisorCatalog({
-      messages,
-      advisorState,
-      ownedProductIds,
-      avoidIngredients,
-      lastShelfScan,
-      maxItems: 18,
-    });
+        const recommendedProducts = validIds
+          .map((id) => TRUSTED_CATALOG_MAP.get(id))
+          .filter((p): p is Product => Boolean(p));
 
-    const stateSummaryLines = [
-      `- Identified subject: ${advisorState.subject || 'Not narrowed yet'}`,
-      `- Active concern: ${advisorState.activeConcern || 'None yet'}`,
-      `- Confirmed product in conversation: ${
-        advisorState.resolvedProduct
-          ? `${advisorState.resolvedProduct.brand} ${advisorState.resolvedProduct.name} (id: ${advisorState.resolvedProduct.id})`
-          : 'None confirmed yet'
-      }`,
-      advisorState.previousProduct
-        ? `- Previously discussed product (for comparison/swap): ${advisorState.previousProduct.brand} ${advisorState.previousProduct.name} (id: ${advisorState.previousProduct.id})`
-        : null,
-      advisorState.detectedBrands.length > 0
-        ? `- Mentioned brands: ${advisorState.detectedBrands.join(', ')}`
-        : null,
-      advisorState.candidateProduct
-        ? `- Possible phonetic/uncertain product candidate: ${advisorState.candidateProduct.brand} ${advisorState.candidateProduct.name} (id: ${advisorState.candidateProduct.id})`
-        : null,
-      advisorState.hasFlaking ? '- User reported flaking/peeling' : null,
-      advisorState.hairArea ? `- Hair/scalp focus area: ${advisorState.hairArea}` : null,
-      advisorState.afterWashing ? '- User timing detail: Appears right after washing (consider barrier stripping / rebound oiliness)' : null,
-      advisorState.shineZone ? `- Facial zone detail: ${advisorState.shineZone}` : null,
-      `- Last pending clarification type: ${advisorState.lastPendingClarification || 'None'}`,
-      `- Already asked topics (DO NOT REPEAT): ${advisorState.askedTopics.join(', ') || 'None'}`,
-    ]
-      .filter(Boolean)
-      .join('\n');
+        return res.json({
+          summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : '',
+          amSteps: Array.isArray(parsed.amSteps) ? parsed.amSteps.slice(0, 4) : [],
+          pmSteps: Array.isArray(parsed.pmSteps) ? parsed.pmSteps.slice(0, 4) : [],
+          cautions: Array.isArray(parsed.cautions) ? parsed.cautions.slice(0, 4) : [],
+          recommendedProducts,
+          disclaimer:
+            language === 'ar'
+              ? 'توجيه تجميلي للعناية اليومية فقط — لا يُعد تشخيصاً طبياً. راجعي طبيب الجلدية لأي التهاب حاد أو أعراض مقلقة.'
+              : 'Cosmetic skincare guidance only — not a medical diagnosis. Consult a dermatologist for persistent or severe skin symptoms.',
+        });
+      } catch (err) {
+        recordGeminiFailure('/api/ai/skin-assistant', err);
+        return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
+      }
+    })
+  );
 
-    const systemInstruction = `You are "خبيرة زوق | Zawq Beauty Advisor", a calm, knowledgeable, natural cosmetic skincare and haircare advisor in Egypt.
+  // 7. Unified Multi-Turn Conversational Beauty Advisor Endpoint
+  expressApp.post(
+    '/api/ai/advisor',
+    makeIpLimiter('advisor', FIFTEEN_MINUTES_MS, 60),
+    authMiddleware,
+    makeUidLimiter('advisor', FIFTEEN_MINUTES_MS, 30),
+    express.json({ limit: '128kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      const validation = validateAdvisorBody(req.body, TRUSTED_CATALOG);
+      if (!validation.ok) {
+        return res.status(validation.status).json({
+          error: validation.error,
+          messageEn: validation.messageEn,
+          messageAr: validation.messageAr,
+        });
+      }
+
+      const { uiLanguage, messages, tasteDna, ownedProductIds, lastShelfScan } = validation.data;
+      const { skinType, avoidIngredients, skinConcerns, budgetMaxEgp } = tasteDna;
+
+      const latestUserText = messages[messages.length - 1].text;
+      const replyLang = detectTextLanguage(latestUserText, uiLanguage);
+
+      if (hasMedicalRedFlags(latestUserText)) {
+        const notice = getMedicalRedFlagNotice(replyLang);
+        return res.json({
+          reply: notice.message,
+          detectedLanguage: replyLang,
+          recommendedProducts: [],
+          conflictNotices: [],
+          redFlag: true,
+          redFlagTitle: notice.title,
+          needsClarification: false,
+          topic: 'medical_safety',
+          pendingClarification: null,
+          source: 'advisor_engine',
+          fallbackReason: null,
+        });
+      }
+
+      const advisorState = extractConversationState({
+        messages,
+        catalog: TRUSTED_CATALOG,
+        tasteDna: {
+          skinType: skinType as any,
+          avoidIngredients,
+          skinConcerns,
+          budgetMaxEgp,
+        },
+        ownedProductIds,
+        lastShelfScan,
+      });
+
+      const ownedProds = ownedProductIds
+        .map((id) => TRUSTED_CATALOG_MAP.get(id))
+        .filter((p): p is Product => Boolean(p));
+      const conflictNotices = analyzeActiveConflicts({
+        items: [
+          { name: latestUserText, ingredients: [latestUserText] },
+          ...(advisorState.resolvedProduct
+            ? [
+                {
+                  name: `${advisorState.resolvedProduct.brand} ${advisorState.resolvedProduct.name}`,
+                  ingredients: advisorState.resolvedProduct.ingredients,
+                },
+              ]
+            : []),
+          ...ownedProds.map((p) => ({ name: `${p.brand} ${p.name}`, ingredients: p.ingredients })),
+          ...(lastShelfScan?.detectedItems || []).map((it) => ({
+            name: `${it.brand} ${it.name}`,
+            ingredients: it.activeIngredient ? [it.activeIngredient] : [],
+          })),
+        ],
+        skinType: advisorState.skinType,
+        avoidIngredients,
+      });
+
+      const ownedNames = ownedProds.map((p) => `${p.brand} ${p.name} (id: ${p.id})`).join(', ');
+      const scanParts: string[] = [];
+      if (lastShelfScan?.detectedItems && lastShelfScan.detectedItems.length > 0) {
+        scanParts.push(
+          `Detected shelf items: ${lastShelfScan.detectedItems
+            .map((it) => `${it.brand} ${it.name}${it.activeIngredient ? ` [${it.activeIngredient}]` : ''}`)
+            .join('; ')}`
+        );
+      }
+      if (lastShelfScan?.routineGaps && lastShelfScan.routineGaps.length > 0) {
+        scanParts.push(
+          `Identified routine gaps: ${lastShelfScan.routineGaps
+            .map((g) => `${g.gap} (${g.urgency}): ${g.reason}`)
+            .join('; ')}`
+        );
+      }
+      if (lastShelfScan?.diagnosisSummary) {
+        scanParts.push(`Shelf scan summary: ${lastShelfScan.diagnosisSummary}`);
+      }
+      const scanContextStr = scanParts.length > 0 ? `\n${scanParts.join('\n')}` : '';
+
+      const focusedCatalog = buildFocusedAdvisorCatalog({
+        messages,
+        advisorState,
+        ownedProductIds,
+        avoidIngredients,
+        lastShelfScan,
+        maxItems: 18,
+      });
+
+      const stateSummaryLines = [
+        `- Identified subject: ${advisorState.subject || 'Not narrowed yet'}`,
+        `- Active concern: ${advisorState.activeConcern || 'None yet'}`,
+        `- Confirmed product in conversation: ${
+          advisorState.resolvedProduct
+            ? `${advisorState.resolvedProduct.brand} ${advisorState.resolvedProduct.name} (id: ${advisorState.resolvedProduct.id})`
+            : 'None confirmed yet'
+        }`,
+        advisorState.previousProduct
+          ? `- Previously discussed product (for comparison/swap): ${advisorState.previousProduct.brand} ${advisorState.previousProduct.name} (id: ${advisorState.previousProduct.id})`
+          : null,
+        advisorState.detectedBrands.length > 0
+          ? `- Mentioned brands: ${advisorState.detectedBrands.join(', ')}`
+          : null,
+        advisorState.candidateProduct
+          ? `- Possible phonetic/uncertain product candidate: ${advisorState.candidateProduct.brand} ${advisorState.candidateProduct.name} (id: ${advisorState.candidateProduct.id})`
+          : null,
+        advisorState.hasFlaking ? '- User reported flaking/peeling' : null,
+        advisorState.hairArea ? `- Hair/scalp focus area: ${advisorState.hairArea}` : null,
+        advisorState.afterWashing ? '- User timing detail: Appears right after washing (consider barrier stripping / rebound oiliness)' : null,
+        advisorState.shineZone ? `- Facial zone detail: ${advisorState.shineZone}` : null,
+        `- Last pending clarification type: ${advisorState.lastPendingClarification || 'None'}`,
+        `- Already asked topics (DO NOT REPEAT): ${advisorState.askedTopics.join(', ') || 'None'}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const systemInstruction = `You are "خبيرة زوق | Zawq Beauty Advisor", a calm, knowledgeable, natural cosmetic skincare and haircare advisor in Egypt.
 
 CRITICAL CONVERSATIONAL RULES:
 1. Read the FULL multi-turn conversation history together with EXTRACTED CONVERSATION STATE below.
@@ -1326,97 +1360,112 @@ ${focusedCatalog.summary}
 
 Respond naturally and concisely in ${replyLang === 'ar' ? 'Arabic (warm Egyptian/clear Arabic matching the user tone)' : 'English'}.`;
 
-    const structuredContents = messages.map((m) => ({
-      role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
-      parts: [{ text: m.text }],
-    }));
+      const structuredContents = messages.map((m) => ({
+        role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
+        parts: [{ text: m.text }],
+      }));
 
-    const lastAssistantText = [...messages].reverse().find((m) => m.role === 'assistant')?.text || '';
-    const geminiBypassedForLegacyCooldown = Boolean(ai) && Date.now() < geminiQuotaCooldownUntil;
+      const lastAssistantText = [...messages].reverse().find((m) => m.role === 'assistant')?.text || '';
+      const geminiBypassedForLegacyCooldown = Boolean(ai) && now() < geminiQuotaCooldownUntil;
 
-    const chainResult = await runAdvisorProviderChain({
-      geminiClient: geminiBypassedForLegacyCooldown ? null : ai,
-      geminiModel: AI_MODEL,
-      openrouterApiKey,
-      openrouterModel: process.env.OPENROUTER_ADVISOR_MODEL,
-      groqApiKey,
-      groqModel: process.env.GROQ_ADVISOR_MODEL,
-      systemInstruction,
-      structuredContents,
-      trustedCatalogMap: TRUSTED_CATALOG_MAP,
-      advisorState,
-      lastAssistantText,
-      replyLang,
-      budgetMaxEgp,
-      appUrl: process.env.APP_URL,
-    });
-
-    if (chainResult.handled && chainResult.output && chainResult.source) {
-      return res.json({
-        reply: chainResult.output.reply,
-        detectedLanguage: replyLang,
-        recommendedProducts: chainResult.output.recommendedProducts,
-        conflictNotices,
-        redFlag: false,
-        needsClarification: chainResult.output.needsClarification,
-        topic: chainResult.output.topic,
-        pendingClarification: chainResult.output.pendingClarification,
-        source: chainResult.source,
-        fallbackReason: chainResult.safetyRefusal ? null : chainResult.fallbackReason,
-      });
-    }
-
-    const fallbackReason: FallbackReason = chainResult.fallbackReason ?? 'unavailable';
-
-    // Guided conversational engine when Gemini is unavailable, timed out, or in quota cooldown
-    const engineResult = generateAdvisorReply({
-      messages,
-      language: uiLanguage,
-      catalog: TRUSTED_CATALOG,
-      tasteDna: {
-        skinType: skinType as any,
-        avoidIngredients,
-        skinConcerns,
+      const chainResult = await advisorChain({
+        geminiClient: geminiBypassedForLegacyCooldown ? null : ai,
+        geminiModel: AI_MODEL,
+        openrouterApiKey,
+        openrouterModel: process.env.OPENROUTER_ADVISOR_MODEL,
+        groqApiKey,
+        groqModel: process.env.GROQ_ADVISOR_MODEL,
+        systemInstruction,
+        structuredContents,
+        trustedCatalogMap: TRUSTED_CATALOG_MAP,
+        advisorState,
+        lastAssistantText,
+        replyLang,
         budgetMaxEgp,
-      },
-      ownedProductIds,
-      lastShelfScan,
-    });
+        appUrl: process.env.APP_URL,
+      });
 
-    return res.json({
-      ...engineResult,
-      pendingClarification:
-        engineResult.pendingClarification ??
-        inferPendingClarificationFromAssistant(
-          engineResult.reply,
-          engineResult.topic,
-          undefined,
-          engineResult.needsClarification
-        ),
-      fallbackReason: engineResult.redFlag ? null : (fallbackReason ?? 'unavailable'),
-    });
-  } catch (err) {
-    console.error('Error in /api/ai/advisor:', err);
-    return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', uiLanguage));
-  }
-});
+      if (chainResult.handled && chainResult.output && chainResult.source) {
+        return res.json({
+          reply: chainResult.output.reply,
+          detectedLanguage: replyLang,
+          recommendedProducts: chainResult.output.recommendedProducts,
+          conflictNotices,
+          redFlag: false,
+          needsClarification: chainResult.output.needsClarification,
+          topic: chainResult.output.topic,
+          pendingClarification: chainResult.output.pendingClarification,
+          source: chainResult.source,
+          fallbackReason: chainResult.safetyRefusal ? null : chainResult.fallbackReason,
+        });
+      }
 
-// Vite dev server middleware integration
-if (process.env.NODE_ENV !== 'production') {
-  const { createServer: createViteServer } = await import('vite');
-  const vite = await createViteServer({
-    server: { middlewareMode: true },
-    appType: 'spa',
-  });
-  app.use(vite.middlewares);
-} else {
-  // Production static file serving
-  app.use(express.static(path.join(__dirname, 'dist')));
-  app.get('*', (req, res) => {
-    res.sendFile(path.join(__dirname, 'dist', 'index.html'));
-  });
+      const fallbackReason: FallbackReason = chainResult.fallbackReason ?? 'unavailable';
+
+      const engineResult = generateAdvisorReply({
+        messages,
+        language: uiLanguage,
+        catalog: TRUSTED_CATALOG,
+        tasteDna: {
+          skinType: skinType as any,
+          avoidIngredients,
+          skinConcerns,
+          budgetMaxEgp,
+        },
+        ownedProductIds,
+        lastShelfScan,
+      });
+
+      return res.json({
+        ...engineResult,
+        pendingClarification:
+          engineResult.pendingClarification ??
+          inferPendingClarificationFromAssistant(
+            engineResult.reply,
+            engineResult.topic,
+            undefined,
+            engineResult.needsClarification
+          ),
+        fallbackReason: engineResult.redFlag ? null : (fallbackReason ?? 'unavailable'),
+      });
+    })
+  );
+
+  // Unknown /api/* routes return JSON 404 (never Vite or SPA index.html)
+  expressApp.use('/api', apiNotFoundHandler);
+
+  // Sanitized JSON error handling for /api/* routes (400, 413, 415, 429, 500)
+  expressApp.use('/api', apiErrorHandler);
+
+  return expressApp;
 }
 
-app.listen(port, () => {
-  console.log(`Zawq app listening on port ${port}`);
-});
+export const app = createApp();
+
+const isDirectExecution =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectExecution && process.env.NODE_ENV !== 'test') {
+  const port = process.env.PORT || 3000;
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(path.join(__dirname, 'dist')));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+    });
+  }
+
+  app.use(apiErrorHandler);
+
+  app.listen(port, () => {
+    console.log(`Zawq app listening on port ${port}`);
+  });
+}

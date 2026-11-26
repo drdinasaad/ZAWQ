@@ -22,6 +22,9 @@ import {
   deduplicateCatalogProducts,
   findRankByIdOrAlias,
 } from '../services/productIdentity';
+import { postAuthenticatedJson } from '../services/apiClient';
+import { buildDeterministicCompareSummary } from '../services/compareLocal';
+import { auth } from '../services/firebase';
 
 interface CompareModalProps {
   isOpen: boolean;
@@ -33,6 +36,8 @@ interface CompareModalProps {
   onRemoveProductAt: (index: number) => void;
   onToggleWishlist: (productId: string) => void;
   userRanks: Record<string, ProductStatus>;
+  isAuthenticated?: boolean;
+  onOpenAuth?: () => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -54,6 +59,8 @@ export const CompareModal: React.FC<CompareModalProps> = ({
   onRemoveProductAt,
   onToggleWishlist,
   userRanks,
+  isAuthenticated,
+  onOpenAuth,
   language,
   theme,
 }) => {
@@ -61,6 +68,11 @@ export const CompareModal: React.FC<CompareModalProps> = ({
   const [selectingSlot, setSelectingSlot] = useState<number | 'add' | null>(null);
   const [compareSummary, setCompareSummary] = useState<CompareSummaryPayload | null>(null);
   const [isLoadingSummary, setIsLoadingSummary] = useState(false);
+  const [showAiSignInPrompt, setShowAiSignInPrompt] = useState(false);
+  const effectiveAuthenticated =
+    typeof isAuthenticated === 'boolean'
+      ? isAuthenticated
+      : Boolean(auth.currentUser && !auth.currentUser.isAnonymous);
 
   const dedupedAllProducts = useMemo(
     () => deduplicateCatalogProducts(allProducts),
@@ -81,26 +93,44 @@ export const CompareModal: React.FC<CompareModalProps> = ({
   useEffect(() => {
     if (!isOpen || items.length < 2) return;
     let cancelled = false;
+    const deterministicSummary = buildDeterministicCompareSummary(items, language);
+
+    if (!effectiveAuthenticated) {
+      setCompareSummary(deterministicSummary);
+      setShowAiSignInPrompt(true);
+      setIsLoadingSummary(false);
+      return;
+    }
+
+    setShowAiSignInPrompt(false);
     setIsLoadingSummary(true);
-    fetch('/api/ai/compare', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ productIds: items.map((i) => i.id), language }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data && data.summary) {
-          setCompareSummary(data);
+    postAuthenticatedJson<CompareSummaryPayload>(
+      '/api/ai/compare',
+      { productIds: items.map((i) => i.id), language },
+      { language }
+    )
+      .then((apiRes) => {
+        if (cancelled) return;
+        if (apiRes.ok && apiRes.data && apiRes.data.summary) {
+          setCompareSummary(apiRes.data);
+          setShowAiSignInPrompt(false);
+        } else {
+          setCompareSummary(deterministicSummary);
+          if (apiRes.authRequired) {
+            setShowAiSignInPrompt(true);
+          }
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setCompareSummary(deterministicSummary);
+      })
       .finally(() => {
         if (!cancelled) setIsLoadingSummary(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [isOpen, itemIdsKey, language]);
+  }, [isOpen, itemIdsKey, language, effectiveAuthenticated]);
 
   if (!isOpen || items.length === 0) return null;
 
@@ -218,6 +248,28 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                     </div>
                   );
                 })}
+              </div>
+            )}
+            {showAiSignInPrompt && (
+              <div
+                className={`mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] font-arabic ${
+                  isDark ? 'border-slate-800 text-slate-300' : 'border-[#D4AF37]/25 text-slate-700'
+                }`}
+              >
+                <span>
+                  {language === 'ar'
+                    ? 'يتم عرض مقارنة الكتالوج القياسية. سجلي الدخول للحصول على تحليل مقارن بالذكاء الاصطناعي.'
+                    : 'Showing catalog specification summary. Sign in for AI-generated comparison insights.'}
+                </span>
+                {onOpenAuth && (
+                  <button
+                    type="button"
+                    onClick={onOpenAuth}
+                    className="px-2.5 py-1 rounded-lg bg-[#D4AF37] text-slate-950 font-bold text-[11px] cursor-pointer hover:brightness-105"
+                  >
+                    {language === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
+                  </button>
+                )}
               </div>
             )}
           </div>

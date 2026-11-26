@@ -22,7 +22,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   const [sample2ml, setSample2ml] = useState(true);
   const [sample2mlPrice, setSample2mlPrice] = useState('60');
   const [amazonUrl, setAmazonUrl] = useState('');
-  const [imageUrl, setImageUrl] = useState('/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg');
+  const [imageUrl, setImageUrl] = useState('/assets/images/product_ordinary_niacinamide_1792766348241.jpg');
   const [formError, setFormError] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -55,7 +55,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     const trimmedImageUrl = imageUrl.trim();
     const cleanImageUrl = sanitizeImageUrl(trimmedImageUrl);
     if (trimmedImageUrl && !cleanImageUrl) {
-      setFormError('Please enter a valid HTTPS image URL or local /src/assets/ image path.');
+      setFormError('Please enter a valid HTTPS image URL or local /assets/ image path.');
       return;
     }
 
@@ -200,27 +200,27 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                     setImageUrl(e.target.value);
                     if (formError) setFormError(null);
                   }}
-                  placeholder="/src/assets/images/... or https://"
+                  placeholder="/assets/images/... or https://"
                   className="w-full py-2 px-3 rounded-xl border border-slate-200 focus:outline-none focus:border-[#D4AF37] text-[11px]"
                 />
                 <div className="flex gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setImageUrl('/src/assets/images/product_effaclar_blue_serum_1792766347482.jpg')}
+                    onClick={() => setImageUrl('/assets/images/product_effaclar_blue_serum_1792766347482.jpg')}
                     className="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 hover:bg-slate-200"
                   >
                     Blue Serum
                   </button>
                   <button
                     type="button"
-                    onClick={() => setImageUrl('/src/assets/images/product_ordinary_niacinamide_1792766348241.jpg')}
+                    onClick={() => setImageUrl('/assets/images/product_ordinary_niacinamide_1792766348241.jpg')}
                     className="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 hover:bg-slate-200"
                   >
                     Niacinamide
                   </button>
                   <button
                     type="button"
-                    onClick={() => setImageUrl('/src/assets/images/product_glow_serum_dropper_1792766349258.jpg')}
+                    onClick={() => setImageUrl('/assets/images/product_glow_serum_dropper_1792766349258.jpg')}
                     className="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 hover:bg-slate-200"
                   >
                     Glow Dropper
