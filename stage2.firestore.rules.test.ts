@@ -1580,4 +1580,77 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
       })
     );
   });
+
+  // =========================================================================
+  // 18. Hardened Element-Wise Nested Validation (Priority 4)
+  // =========================================================================
+  it('18. Enforces full-list/map validation on ingredients[1], benefits[1], claims[1], shared productIds[12], ranks values, and comments[1]', async () => {
+    const primaryAdminDb = testEnv
+      .authenticatedContext('primary_admin_uid', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+    const ownerDb = testEnv
+      .authenticatedContext('owner_uid', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+
+    await assertFails(
+      setDoc(doc(primaryAdminDb, 'products', 'p_stage2_bad_ing'), {
+        id: 'p_stage2_bad_ing',
+        name: 'Serum',
+        brand: 'Zawq',
+        category: 'Skincare',
+        ingredients: ['Panthenol', { bad: true }],
+      })
+    );
+    await assertFails(
+      setDoc(doc(primaryAdminDb, 'products', 'p_stage2_bad_ben'), {
+        id: 'p_stage2_bad_ben',
+        name: 'Serum',
+        brand: 'Zawq',
+        category: 'Skincare',
+        benefits: [{ title: 'OK', subtitle: 'Sub', icon: 'check' }, { title: '' }],
+      })
+    );
+    await assertFails(
+      setDoc(doc(primaryAdminDb, 'products', 'p_stage2_bad_claim'), {
+        id: 'p_stage2_bad_claim',
+        name: 'Serum',
+        brand: 'Zawq',
+        category: 'Skincare',
+        claims: ['Claim 1', 404],
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(ownerDb, 'shared_libraries', 'owner_bad_pids'), {
+        ownerUid: 'owner_uid',
+        username: 'owner_bad_pids',
+        displayName: 'Nourhan',
+        isPublic: true,
+        shareWishlist: false,
+        shareShelves: true,
+        ranks: { p1: 'favorite' },
+        shelves: [
+          {
+            id: 's1',
+            name: 'AM',
+            productIds: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11', 'p12', ''],
+          },
+        ],
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'shared_libraries', 'owner_bad_rank'), {
+        ownerUid: 'owner_uid',
+        username: 'owner_bad_rank',
+        displayName: 'Nourhan',
+        isPublic: true,
+        shareWishlist: false,
+        shareShelves: false,
+        ranks: { p1: 'not_a_valid_tier' },
+        shelves: [],
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
 });

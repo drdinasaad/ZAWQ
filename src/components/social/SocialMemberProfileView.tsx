@@ -66,9 +66,16 @@ export const SocialMemberProfileView: React.FC<SocialMemberProfileViewProps> = (
   const [isEditingBio, setIsEditingBio] = useState(false);
   const [bioDraft, setBioDraft] = useState(ownSavedBio || (isAr ? member.bioAr : member.bioEn));
 
-  const memberPosts = allPosts.filter(
-    (p) => normalizeAuthorKey(p.userName) === normalizeAuthorKey(member.name)
-  );
+  const memberPosts = allPosts.filter((p) => {
+    if (member.uid) {
+      return p.authorUid === member.uid;
+    }
+    return (
+      !p.isFirestoreBacked &&
+      !p.authorUid &&
+      normalizeAuthorKey(p.userName) === normalizeAuthorKey(member.name)
+    );
+  });
 
   const wishlistProducts = products.filter(
     (prod) => findRankByIdOrAlias(userRanks, prod.id) === 'wishlist'

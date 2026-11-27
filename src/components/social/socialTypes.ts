@@ -32,6 +32,7 @@ export interface ClubShelfProduct {
 
 export interface ClubChatMessage {
   id: string;
+  curatedMemberId?: string;
   userName: string;
   userAvatar: string;
   isCurrentUser?: boolean;
@@ -41,6 +42,7 @@ export interface ClubChatMessage {
 
 export interface ClubMemberSummary {
   id: string;
+  curatedMemberId?: string;
   name: string;
   nameAr: string;
   handle: string;
@@ -86,6 +88,8 @@ export interface ClubNotification {
 }
 
 export interface SocialMemberProfile {
+  uid?: string;
+  isCurated?: boolean;
   key: string;
   name: string;
   nameAr: string;
@@ -105,6 +109,8 @@ export interface SocialMemberProfile {
 
 export const CURATED_SOCIAL_MEMBERS: Record<string, SocialMemberProfile> = {
   'mona ahmed': {
+    uid: 'curated-mona-ahmed',
+    isCurated: true,
     key: 'mona ahmed',
     name: 'Mona Ahmed',
     nameAr: 'منى أحمد',
@@ -122,6 +128,8 @@ export const CURATED_SOCIAL_MEMBERS: Record<string, SocialMemberProfile> = {
     publicLibrarySlug: 'dina',
   },
   'sama karim': {
+    uid: 'curated-sama-karim',
+    isCurated: true,
     key: 'sama karim',
     name: 'Sama Karim',
     nameAr: 'سما كريم',
@@ -139,6 +147,8 @@ export const CURATED_SOCIAL_MEMBERS: Record<string, SocialMemberProfile> = {
     publicLibrarySlug: 'sarah_a',
   },
   'nour el-din': {
+    uid: 'curated-nour-eldin',
+    isCurated: true,
     key: 'nour el-din',
     name: 'Nour El-Din',
     nameAr: 'نور الدين',
@@ -155,6 +165,8 @@ export const CURATED_SOCIAL_MEMBERS: Record<string, SocialMemberProfile> = {
     followingBase: 140,
   },
   'heba adel': {
+    uid: 'curated-heba-adel',
+    isCurated: true,
     key: 'heba adel',
     name: 'Heba Adel',
     nameAr: 'هبة عادل',
@@ -171,6 +183,8 @@ export const CURATED_SOCIAL_MEMBERS: Record<string, SocialMemberProfile> = {
     followingBase: 192,
   },
   'rana salah': {
+    uid: 'curated-rana-salah',
+    isCurated: true,
     key: 'rana salah',
     name: 'Rana Salah',
     nameAr: 'رنا صلاح',
@@ -187,6 +201,8 @@ export const CURATED_SOCIAL_MEMBERS: Record<string, SocialMemberProfile> = {
     followingBase: 165,
   },
   'dr. salma': {
+    uid: 'curated-dr-salma',
+    isCurated: true,
     key: 'dr. salma',
     name: 'Dr. Salma',
     nameAr: 'د. سلمى',
@@ -205,9 +221,19 @@ export const CURATED_SOCIAL_MEMBERS: Record<string, SocialMemberProfile> = {
   },
 };
 
+export const CURATED_SOCIAL_MEMBERS_BY_UID: Record<string, SocialMemberProfile> = Object.values(
+  CURATED_SOCIAL_MEMBERS
+).reduce<Record<string, SocialMemberProfile>>((acc, member) => {
+  if (member.uid) {
+    acc[member.uid] = member;
+  }
+  return acc;
+}, {});
+
 export const FRIENDS_STRIP_LIST = [
   {
     id: 'mona ahmed',
+    curatedMemberId: 'curated-mona-ahmed',
     shortNameEn: 'Mona',
     shortNameAr: 'منى',
     fullName: 'Mona Ahmed',
@@ -216,6 +242,7 @@ export const FRIENDS_STRIP_LIST = [
   },
   {
     id: 'sama karim',
+    curatedMemberId: 'curated-sama-karim',
     shortNameEn: 'Sama',
     shortNameAr: 'سما',
     fullName: 'Sama Karim',
@@ -224,6 +251,7 @@ export const FRIENDS_STRIP_LIST = [
   },
   {
     id: 'nour el-din',
+    curatedMemberId: 'curated-nour-eldin',
     shortNameEn: 'Nour',
     shortNameAr: 'نور',
     fullName: 'Nour El-Din',
@@ -232,6 +260,7 @@ export const FRIENDS_STRIP_LIST = [
   },
   {
     id: 'heba adel',
+    curatedMemberId: 'curated-heba-adel',
     shortNameEn: 'Heba',
     shortNameAr: 'هبة',
     fullName: 'Heba Adel',
@@ -240,6 +269,7 @@ export const FRIENDS_STRIP_LIST = [
   },
   {
     id: 'rana salah',
+    curatedMemberId: 'curated-rana-salah',
     shortNameEn: 'Rana',
     shortNameAr: 'رنا',
     fullName: 'Rana Salah',
@@ -265,6 +295,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
     featuredMembers: [
       {
         id: 'm1',
+        curatedMemberId: 'curated-nour-eldin',
         name: 'Nour El-Din',
         nameAr: 'نور الدين',
         handle: '@nour_scents',
@@ -276,6 +307,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
       },
       {
         id: 'm2',
+        curatedMemberId: 'curated-rana-salah',
         name: 'Rana Salah',
         nameAr: 'رنا صلاح',
         handle: '@ranasalah_glow',
@@ -287,6 +319,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
       },
       {
         id: 'm3',
+        curatedMemberId: 'curated-mona-ahmed',
         name: 'Mona Ahmed',
         nameAr: 'منى أحمد',
         handle: '@mona_barrier',
@@ -300,6 +333,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
     chatMessages: [
       {
         id: 'cm1',
+        curatedMemberId: 'curated-rana-salah',
         userName: 'Rana Salah',
         userAvatar: CURATED_SOCIAL_MEMBERS['rana salah'].avatar,
         text: 'مبسوطة إني لقيت النادي ده! حد جرب عطر Khamrah أو بدائل الفانيلا الدافئة في الصيف؟',
@@ -315,6 +349,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
       },
       {
         id: 'cm3',
+        curatedMemberId: 'curated-nour-eldin',
         userName: 'Nour El-Din',
         userAvatar: CURATED_SOCIAL_MEMBERS['nour el-din'].avatar,
         text: 'للنهار جربوا Lattafa Yara Candy أو عطور المسك الأبيض، فوحانها لطيف ومش تقيل.',
@@ -362,6 +397,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
     featuredMembers: [
       {
         id: 'sm1',
+        curatedMemberId: 'curated-dr-salma',
         name: 'Dr. Salma',
         nameAr: 'د. سلمى',
         handle: '@dr_salma_derm',
@@ -373,6 +409,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
       },
       {
         id: 'sm2',
+        curatedMemberId: 'curated-sama-karim',
         name: 'Sama Karim',
         nameAr: 'سما كريم',
         handle: '@sama_glow',
@@ -386,6 +423,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
     chatMessages: [
       {
         id: 'sc1',
+        curatedMemberId: 'curated-dr-salma',
         userName: 'Dr. Salma',
         userAvatar: CURATED_SOCIAL_MEMBERS['dr. salma'].avatar,
         text: 'دائماً ابدأوا باختبار التحسس على مساحة صغيرة قبل إدخال مكونات نشطة جديدة في الروتين.',
@@ -393,6 +431,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
       },
       {
         id: 'sc2',
+        curatedMemberId: 'curated-sama-karim',
         userName: 'Sama Karim',
         userAvatar: CURATED_SOCIAL_MEMBERS['sama karim'].avatar,
         text: 'بالضبط! أنا بدأت النياسيناميد يوم بعد يوم الأول وبشرتي اتعودت عليه بدون أي احمرار.',
@@ -440,6 +479,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
     featuredMembers: [
       {
         id: 'mm1',
+        curatedMemberId: 'curated-heba-adel',
         name: 'Heba Adel',
         nameAr: 'هبة عادل',
         handle: '@heba_clean',
@@ -453,6 +493,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
     chatMessages: [
       {
         id: 'mc1',
+        curatedMemberId: 'curated-heba-adel',
         userName: 'Heba Adel',
         userAvatar: CURATED_SOCIAL_MEMBERS['heba adel'].avatar,
         text: 'مين جربت تينت الشفاه والخدود الثابت في الحر؟ شاركونا درجاتكم المفضلة!',
@@ -494,6 +535,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
     featuredMembers: [
       {
         id: 'ssm1',
+        curatedMemberId: 'curated-mona-ahmed',
         name: 'Mona Ahmed',
         nameAr: 'منى أحمد',
         handle: '@mona_barrier',
@@ -507,6 +549,7 @@ export const INITIAL_CLUBS: BeautyClub[] = [
     chatMessages: [
       {
         id: 'ssc1',
+        curatedMemberId: 'curated-mona-ahmed',
         userName: 'Mona Ahmed',
         userAvatar: CURATED_SOCIAL_MEMBERS['mona ahmed'].avatar,
         text: 'أهلاً بيكم في مساحة البشرة الحساسة. شاركوا المنتجات اللي هدّت الاحمرار من غير تحسس.',
@@ -651,12 +694,46 @@ export function resolveMemberProfile(
   fallbackAvatar?: string,
   fallbackCity?: string,
   fallbackTag?: string,
-  isVerified?: boolean
+  isVerified?: boolean,
+  authorUid?: string
 ): SocialMemberProfile {
   const key = normalizeAuthorKey(authorName);
+  const cleanUid = typeof authorUid === 'string' && authorUid.trim() ? authorUid.trim() : undefined;
+
+  if (cleanUid) {
+    const curatedByUid = CURATED_SOCIAL_MEMBERS_BY_UID[cleanUid];
+    if (curatedByUid) {
+      if (isVerified === false && curatedByUid.isVerified) {
+        return { ...curatedByUid, isVerified: false };
+      }
+      return curatedByUid;
+    }
+
+    // Authenticated / external UID: NEVER map to a curated persona by display name collision.
+    return {
+      uid: cleanUid,
+      isCurated: false,
+      key: cleanUid,
+      name: authorName || 'Zawq Member',
+      nameAr: authorName || 'عضوة ذوق',
+      handle: `@${(authorName || 'member').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'member'}`,
+      avatar: fallbackAvatar || '',
+      cityEn: fallbackCity || 'Cairo, Egypt',
+      cityAr: fallbackCity || 'القاهرة، مصر',
+      skinTypeEn: fallbackTag || 'Beauty Community Member',
+      skinTypeAr: fallbackTag || 'عضوة في مجتمع ذوق',
+      bioEn: 'Sharing authentic product impressions and personal routine notes on Zawq.',
+      bioAr: 'أشارك تجاربي الشخصية وملاحظاتي الصادقة حول مستحضرات التجميل على منصة ذوق.',
+      isVerified: Boolean(isVerified),
+      followersBase: 48,
+      followingBase: 32,
+    };
+  }
+
   const curated = CURATED_SOCIAL_MEMBERS[key];
-  if (curated) return curated;
+  if (curated && isVerified !== false) return curated;
   return {
+    isCurated: false,
     key,
     name: authorName || 'Zawq Member',
     nameAr: authorName || 'عضوة ذوق',

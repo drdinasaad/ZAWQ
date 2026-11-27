@@ -64,54 +64,88 @@ service cloud.firestore {
         && (arr.size() <= 11 || (arr[11] is string && arr[11].size() <= maxItemLen));
     }
 
-    function isStringListUpTo20(arr) {
+    function isStringListUpTo20Len(arr, maxItemLen) {
       return arr is list
         && arr.size() <= 20
-        && (arr.size() <= 0 || arr[0] is string)
-        && (arr.size() <= 1 || arr[1] is string)
-        && (arr.size() <= 2 || arr[2] is string)
-        && (arr.size() <= 3 || arr[3] is string)
-        && (arr.size() <= 4 || arr[4] is string)
-        && (arr.size() <= 5 || arr[5] is string)
-        && (arr.size() <= 6 || arr[6] is string)
-        && (arr.size() <= 7 || arr[7] is string)
-        && (arr.size() <= 8 || arr[8] is string)
-        && (arr.size() <= 9 || arr[9] is string)
-        && (arr.size() <= 10 || arr[10] is string)
-        && (arr.size() <= 11 || arr[11] is string)
-        && (arr.size() <= 12 || arr[12] is string)
-        && (arr.size() <= 13 || arr[13] is string)
-        && (arr.size() <= 14 || arr[14] is string)
-        && (arr.size() <= 15 || arr[15] is string)
-        && (arr.size() <= 16 || arr[16] is string)
-        && (arr.size() <= 17 || arr[17] is string)
-        && (arr.size() <= 18 || arr[18] is string)
-        && (arr.size() <= 19 || arr[19] is string);
+        && isStringListUpTo10(arr.size() <= 10 ? arr : arr[0:10], maxItemLen)
+        && (arr.size() <= 10 || isStringListUpTo10(arr[10:arr.size()], maxItemLen));
+    }
+
+    function isStringListUpTo60(arr, maxItemLen) {
+      return arr is list
+        && arr.size() <= 60
+        && isStringListUpTo20Len(arr.size() <= 20 ? arr : arr[0:20], maxItemLen)
+        && (arr.size() <= 20 || isStringListUpTo20Len(arr.size() <= 40 ? arr[20:arr.size()] : arr[20:40], maxItemLen))
+        && (arr.size() <= 40 || isStringListUpTo20Len(arr[40:arr.size()], maxItemLen));
+    }
+
+    function isValidIdListUpTo10(arr) {
+      return arr is list
+        && arr.size() <= 10
+        && (arr.size() <= 0 || isValidId(arr[0]))
+        && (arr.size() <= 1 || isValidId(arr[1]))
+        && (arr.size() <= 2 || isValidId(arr[2]))
+        && (arr.size() <= 3 || isValidId(arr[3]))
+        && (arr.size() <= 4 || isValidId(arr[4]))
+        && (arr.size() <= 5 || isValidId(arr[5]))
+        && (arr.size() <= 6 || isValidId(arr[6]))
+        && (arr.size() <= 7 || isValidId(arr[7]))
+        && (arr.size() <= 8 || isValidId(arr[8]))
+        && (arr.size() <= 9 || isValidId(arr[9]));
+    }
+
+    function isValidIdListUpTo50(arr) {
+      return arr is list
+        && arr.size() <= 50
+        && isValidIdListUpTo10(arr.size() <= 10 ? arr : arr[0:10])
+        && (arr.size() <= 10 || isValidIdListUpTo10(arr.size() <= 20 ? arr[10:arr.size()] : arr[10:20]))
+        && (arr.size() <= 20 || isValidIdListUpTo10(arr.size() <= 30 ? arr[20:arr.size()] : arr[20:30]))
+        && (arr.size() <= 30 || isValidIdListUpTo10(arr.size() <= 40 ? arr[30:arr.size()] : arr[30:40]))
+        && (arr.size() <= 40 || isValidIdListUpTo10(arr[40:arr.size()]));
+    }
+
+    function isValidIdListUpTo100(arr) {
+      return arr is list
+        && arr.size() <= 100
+        && isValidIdListUpTo50(arr.size() <= 50 ? arr : arr[0:50])
+        && (arr.size() <= 50 || isValidIdListUpTo50(arr[50:arr.size()]));
+    }
+
+    function isValidBenefitItem(item) {
+      return (item is string && item.size() >= 1 && item.size() <= 240)
+        || (
+          item is map
+          && item.keys().hasAll(['title', 'subtitle', 'icon'])
+          && item.keys().hasOnly(['title', 'subtitle', 'icon'])
+          && item.title is string && item.title.size() >= 1 && item.title.size() <= 120
+          && item.subtitle is string && item.subtitle.size() <= 240
+          && item.icon is string && item.icon.size() <= 64
+        );
     }
 
     function isBenefitListUpTo20(arr) {
       return arr is list
         && arr.size() <= 20
-        && (arr.size() <= 0 || arr[0] is string || arr[0] is map)
-        && (arr.size() <= 1 || arr[1] is string || arr[1] is map)
-        && (arr.size() <= 2 || arr[2] is string || arr[2] is map)
-        && (arr.size() <= 3 || arr[3] is string || arr[3] is map)
-        && (arr.size() <= 4 || arr[4] is string || arr[4] is map)
-        && (arr.size() <= 5 || arr[5] is string || arr[5] is map)
-        && (arr.size() <= 6 || arr[6] is string || arr[6] is map)
-        && (arr.size() <= 7 || arr[7] is string || arr[7] is map)
-        && (arr.size() <= 8 || arr[8] is string || arr[8] is map)
-        && (arr.size() <= 9 || arr[9] is string || arr[9] is map)
-        && (arr.size() <= 10 || arr[10] is string || arr[10] is map)
-        && (arr.size() <= 11 || arr[11] is string || arr[11] is map)
-        && (arr.size() <= 12 || arr[12] is string || arr[12] is map)
-        && (arr.size() <= 13 || arr[13] is string || arr[13] is map)
-        && (arr.size() <= 14 || arr[14] is string || arr[14] is map)
-        && (arr.size() <= 15 || arr[15] is string || arr[15] is map)
-        && (arr.size() <= 16 || arr[16] is string || arr[16] is map)
-        && (arr.size() <= 17 || arr[17] is string || arr[17] is map)
-        && (arr.size() <= 18 || arr[18] is string || arr[18] is map)
-        && (arr.size() <= 19 || arr[19] is string || arr[19] is map);
+        && (arr.size() <= 0 || isValidBenefitItem(arr[0]))
+        && (arr.size() <= 1 || isValidBenefitItem(arr[1]))
+        && (arr.size() <= 2 || isValidBenefitItem(arr[2]))
+        && (arr.size() <= 3 || isValidBenefitItem(arr[3]))
+        && (arr.size() <= 4 || isValidBenefitItem(arr[4]))
+        && (arr.size() <= 5 || isValidBenefitItem(arr[5]))
+        && (arr.size() <= 6 || isValidBenefitItem(arr[6]))
+        && (arr.size() <= 7 || isValidBenefitItem(arr[7]))
+        && (arr.size() <= 8 || isValidBenefitItem(arr[8]))
+        && (arr.size() <= 9 || isValidBenefitItem(arr[9]))
+        && (arr.size() <= 10 || isValidBenefitItem(arr[10]))
+        && (arr.size() <= 11 || isValidBenefitItem(arr[11]))
+        && (arr.size() <= 12 || isValidBenefitItem(arr[12]))
+        && (arr.size() <= 13 || isValidBenefitItem(arr[13]))
+        && (arr.size() <= 14 || isValidBenefitItem(arr[14]))
+        && (arr.size() <= 15 || isValidBenefitItem(arr[15]))
+        && (arr.size() <= 16 || isValidBenefitItem(arr[16]))
+        && (arr.size() <= 17 || isValidBenefitItem(arr[17]))
+        && (arr.size() <= 18 || isValidBenefitItem(arr[18]))
+        && (arr.size() <= 19 || isValidBenefitItem(arr[19]));
     }
 
     function isValidSharedShelfEntry(shelf) {
@@ -122,8 +156,7 @@ service cloud.firestore {
         && shelf.name is string && shelf.name.size() >= 1 && shelf.name.size() <= 80
         && (!('description' in shelf) || (shelf.description is string && shelf.description.size() <= 300))
         && (!('coverImage' in shelf) || (shelf.coverImage is string && shelf.coverImage.size() <= 500))
-        && shelf.productIds is list && shelf.productIds.size() <= 100
-        && (shelf.productIds.size() == 0 || shelf.productIds[0] is string)
+        && isValidIdListUpTo100(shelf.productIds)
         && (!('createdAt' in shelf) || (shelf.createdAt is string && shelf.createdAt.size() <= 64));
     }
 
@@ -155,6 +188,60 @@ service cloud.firestore {
         && (shelves.size() <= 22 || isValidSharedShelfEntry(shelves[22]))
         && (shelves.size() <= 23 || isValidSharedShelfEntry(shelves[23]))
         && (shelves.size() <= 24 || isValidSharedShelfEntry(shelves[24]));
+    }
+
+    function isValidLegacyComment(c) {
+      return c is map
+        && c.keys().hasAll(['id', 'text'])
+        && c.keys().hasOnly([
+          'id', 'postId', 'authorUid', 'userName', 'userAvatar', 'text',
+          'timestamp', 'createdAtMs', 'isEdited', 'isAuthor', 'likesCount', 'isLiked', 'replies'
+        ])
+        && c.id is string && c.id.size() >= 1 && c.id.size() <= 128
+        && c.text is string && c.text.size() >= 1 && c.text.size() <= 1000
+        && (!('postId' in c) || (c.postId is string && c.postId.size() <= 128))
+        && (!('authorUid' in c) || (c.authorUid is string && c.authorUid.size() <= 128))
+        && (!('userName' in c) || (c.userName is string && c.userName.size() <= 80))
+        && (!('userAvatar' in c) || (c.userAvatar is string && c.userAvatar.size() <= 500))
+        && (!('timestamp' in c) || (c.timestamp is string && c.timestamp.size() <= 64))
+        && (!('createdAtMs' in c) || (c.createdAtMs is number && c.createdAtMs >= 0))
+        && (!('isEdited' in c) || c.isEdited is bool)
+        && (!('isAuthor' in c) || c.isAuthor is bool)
+        && (!('likesCount' in c) || (c.likesCount is number && c.likesCount >= 0))
+        && (!('isLiked' in c) || c.isLiked is bool)
+        && (!('replies' in c) || (c.replies is list && c.replies.size() <= 50));
+    }
+
+    function isValidLegacyCommentsUpTo10(arr) {
+      return arr is list
+        && arr.size() <= 10
+        && (arr.size() <= 0 || isValidLegacyComment(arr[0]))
+        && (arr.size() <= 1 || isValidLegacyComment(arr[1]))
+        && (arr.size() <= 2 || isValidLegacyComment(arr[2]))
+        && (arr.size() <= 3 || isValidLegacyComment(arr[3]))
+        && (arr.size() <= 4 || isValidLegacyComment(arr[4]))
+        && (arr.size() <= 5 || isValidLegacyComment(arr[5]))
+        && (arr.size() <= 6 || isValidLegacyComment(arr[6]))
+        && (arr.size() <= 7 || isValidLegacyComment(arr[7]))
+        && (arr.size() <= 8 || isValidLegacyComment(arr[8]))
+        && (arr.size() <= 9 || isValidLegacyComment(arr[9]));
+    }
+
+    function isValidLegacyCommentsUpTo50(arr) {
+      return arr is list
+        && arr.size() <= 50
+        && isValidLegacyCommentsUpTo10(arr.size() <= 10 ? arr : arr[0:10])
+        && (arr.size() <= 10 || isValidLegacyCommentsUpTo10(arr.size() <= 20 ? arr[10:arr.size()] : arr[10:20]))
+        && (arr.size() <= 20 || isValidLegacyCommentsUpTo10(arr.size() <= 30 ? arr[20:arr.size()] : arr[20:30]))
+        && (arr.size() <= 30 || isValidLegacyCommentsUpTo10(arr.size() <= 40 ? arr[30:arr.size()] : arr[30:40]))
+        && (arr.size() <= 40 || isValidLegacyCommentsUpTo10(arr[40:arr.size()]));
+    }
+
+    function isValidLegacyCommentsUpTo100(arr) {
+      return arr is list
+        && arr.size() <= 100
+        && isValidLegacyCommentsUpTo50(arr.size() <= 50 ? arr : arr[0:50])
+        && (arr.size() <= 50 || isValidLegacyCommentsUpTo50(arr[50:arr.size()]));
     }
 
     // 3. Entity Validation Blueprints (No existing()/diff() inside create/shared validators)
@@ -503,9 +590,9 @@ service cloud.firestore {
         && (!('skinTypes' in data) || isStringListUpTo10(data.skinTypes, 40))
         && (!('galleryUrls' in data) || isStringListUpTo10(data.galleryUrls, 600))
         && (!('benefits' in data) || isBenefitListUpTo20(data.benefits))
-        && (!('ingredients' in data) || (data.ingredients is list && data.ingredients.size() <= 60 && (data.ingredients.size() == 0 || data.ingredients[0] is string)))
-        && (!('claims' in data) || isStringListUpTo20(data.claims))
-        && (!('limitations' in data) || isStringListUpTo20(data.limitations))
+        && (!('ingredients' in data) || isStringListUpTo60(data.ingredients, 120))
+        && (!('claims' in data) || isStringListUpTo20Len(data.claims, 300))
+        && (!('limitations' in data) || isStringListUpTo20Len(data.limitations, 300))
         && (!('availabilityStatus' in data) || data.availabilityStatus in ['in_stock', 'out_of_stock', 'unavailable']);
     }
 
@@ -541,12 +628,17 @@ service cloud.firestore {
         && data.isPublic is bool
         && data.shareWishlist is bool
         && data.shareShelves is bool
-        // CEL limitation: Firestore rules cannot iterate arbitrary map values in data.ranks;
-        // ranks keys/statuses are further validated by client read/write normalization.
         && data.ranks is map && data.ranks.size() <= 500
+        && data.ranks.values().hasOnly(['favorite', 'recommend', 'maybe', 'skip', 'wishlist', 'unranked'])
         && isValidSharedShelvesList(data.shelves)
         && (!('ecoPoints' in data) || (data.ecoPoints is number && data.ecoPoints >= 0))
         && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedImageUrl(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (val.size() == 0 || val.matches('^(https://|/assets/).+'));
     }
 
     function isValidFeedPostShape(data) {
@@ -565,14 +657,26 @@ service cloud.firestore {
         && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128
         && data.tier in ['favorite', 'recommend', 'maybe', 'skip']
         && data.likesCount is number && data.likesCount >= 0
-        && data.comments is list && data.comments.size() <= 100 && (data.comments.size() == 0 || data.comments[0] is map)
-        && (!('userAvatar' in data) || (data.userAvatar is string && data.userAvatar.size() <= 500))
+        && isValidLegacyCommentsUpTo100(data.comments)
+        && (!('userAvatar' in data) || isValidFeedImageUrl(data.userAvatar, 500))
         && (!('userCity' in data) || (data.userCity is string && data.userCity.size() <= 80))
         && (!('userTag' in data) || (data.userTag is string && data.userTag.size() <= 80))
         && (!('isVerified' in data) || data.isVerified is bool)
+        && (!('timestamp' in data) || (data.timestamp is string && data.timestamp.size() <= 64))
+        && (!('productName' in data) || (data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 200))
+        && (!('productBrand' in data) || (data.productBrand is string && data.productBrand.size() >= 1 && data.productBrand.size() <= 120))
+        && (!('productImage' in data) || isValidFeedImageUrl(data.productImage, 600))
+        && (!('beforeImage' in data) || data.beforeImage == null || isValidFeedImageUrl(data.beforeImage, 600))
+        && (!('afterImage' in data) || data.afterImage == null || isValidFeedImageUrl(data.afterImage, 600))
+        && (!('benefitTag' in data) || (data.benefitTag is string && data.benefitTag.size() <= 120))
+        && (!('rating' in data) || data.rating == null || (data.rating is number && data.rating >= 0 && data.rating <= 5))
+        && (!('samplePriceEgp' in data) || data.samplePriceEgp == null || (data.samplePriceEgp is number && data.samplePriceEgp >= 0 && data.samplePriceEgp <= 100000))
         && (!('isLiked' in data) || data.isLiked is bool)
         && (!('isFollowed' in data) || data.isFollowed is bool)
         && (!('showTranslation' in data) || data.showTranslation is bool)
+        && (!('usageDuration' in data) || data.usageDuration == null || data.usageDuration in ['< 1 week', '1-4 weeks', '1-3 months', '3+ months'])
+        && (!('reviewerSkinType' in data) || data.reviewerSkinType == null || data.reviewerSkinType in ['Oily', 'Dry', 'Sensitive', 'Combination', 'All'])
+        && (!('acquisitionType' in data) || data.acquisitionType == null || data.acquisitionType in ['self_purchased', 'sample', 'gifted'])
         && (!('isSponsored' in data) || data.isSponsored is bool)
         && (!('reviewTextEn' in data) || (data.reviewTextEn is string && data.reviewTextEn.size() <= 2000))
         && (!('reviewTextAr' in data) || (data.reviewTextAr is string && data.reviewTextAr.size() <= 2000))
@@ -586,7 +690,7 @@ service cloud.firestore {
         && data.id == postId
         && data.keys().hasAll(['authorUid', 'createdAt', 'updatedAt'])
         && isValidId(data.authorUid)
-        && data.authorUid == request.auth.uid
+        && (data.authorUid == request.auth.uid || isAdmin())
         && data.likesCount == 0
         && (!('isLiked' in data) || data.isLiked == false)
         && data.comments.size() == 0
@@ -1253,6 +1357,11 @@ service cloud.firestore {
             && existing().authorUid == request.auth.uid
             && incoming().authorUid == existing().authorUid
             && incoming().createdAt == existing().createdAt
+            && (
+              !('isVerified' in existing())
+              || existing().isVerified == false
+              || !incoming().diff(existing()).affectedKeys().hasAny(['userName', 'userAvatar'])
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'userName', 'userAvatar', 'userCity', 'userTag', 'tier', 'rating',
               'reviewTextEn', 'reviewTextAr', 'likedAspects', 'dislikedAspects',
@@ -1292,6 +1401,14 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/feed_posts/$(postId))
           && isValidFeedComment(incoming(), postId, commentId)
           && incoming().authorUid == request.auth.uid
+          && (
+            !('isAuthor' in incoming())
+            || incoming().isAuthor == false
+            || (
+              'authorUid' in get(/databases/$(database)/documents/feed_posts/$(postId)).data
+              && get(/databases/$(database)/documents/feed_posts/$(postId)).data.authorUid == request.auth.uid
+            )
+          )
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isVerified()

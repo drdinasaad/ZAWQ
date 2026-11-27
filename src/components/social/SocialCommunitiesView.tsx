@@ -321,6 +321,16 @@ export const CommunityChatRoom: React.FC<CommunityChatRoomProps> = ({
                 ? 'أنتِ'
                 : 'You'
               : msg.userName;
+            const curatedUid =
+              !isOwnMessage && msg.curatedMemberId ? msg.curatedMemberId : undefined;
+            const resolvedChatMember = resolveMemberProfile(
+              msg.userName,
+              msg.userAvatar,
+              undefined,
+              undefined,
+              curatedUid ? undefined : false,
+              curatedUid
+            );
 
             return (
               <div
@@ -333,11 +343,7 @@ export const CommunityChatRoom: React.FC<CommunityChatRoomProps> = ({
                 {!isOwnMessage && (
                   <button
                     type="button"
-                    onClick={() =>
-                      onOpenMemberProfile(
-                        resolveMemberProfile(msg.userName, msg.userAvatar)
-                      )
-                    }
+                    onClick={() => onOpenMemberProfile(resolvedChatMember)}
                     className="shrink-0 cursor-pointer rounded-full focus:outline-none"
                     aria-label={msg.userName}
                   >
@@ -368,11 +374,7 @@ export const CommunityChatRoom: React.FC<CommunityChatRoomProps> = ({
                     ) : (
                       <button
                         type="button"
-                        onClick={() =>
-                          onOpenMemberProfile(
-                            resolveMemberProfile(msg.userName, msg.userAvatar)
-                          )
-                        }
+                        onClick={() => onOpenMemberProfile(resolvedChatMember)}
                         className="font-bold text-[#8C6D1F] hover:underline cursor-pointer font-arabic"
                       >
                         {senderLabel}
@@ -877,7 +879,16 @@ export const SocialClubRoom: React.FC<SocialClubRoomProps> = ({
                     key={m.id}
                     type="button"
                     onClick={() =>
-                      onOpenMemberProfile(resolveMemberProfile(m.name, m.avatar, isAr ? m.cityAr : m.cityEn))
+                      onOpenMemberProfile(
+                        resolveMemberProfile(
+                          m.name,
+                          m.avatar,
+                          isAr ? m.cityAr : m.cityEn,
+                          undefined,
+                          m.curatedMemberId ? undefined : false,
+                          m.curatedMemberId
+                        )
+                      )
                     }
                     className="flex items-center gap-3 p-3 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] hover:border-[#D4AF37] text-start transition-colors cursor-pointer"
                   >

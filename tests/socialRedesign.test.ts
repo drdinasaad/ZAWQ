@@ -6,7 +6,12 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { INITIAL_PRODUCTS } from '../src/data/products';
-import { INITIAL_FEED_POSTS, FeedPost, mapDocToFeedPost } from '../src/services/feedService';
+import {
+  INITIAL_FEED_POSTS,
+  FeedPost,
+  deriveCommentIsAuthor,
+  mapDocToFeedPost,
+} from '../src/services/feedService';
 import { SocialPostCard } from '../src/components/social/SocialPostCard';
 import { SocialMemberProfileView } from '../src/components/social/SocialMemberProfileView';
 import {
@@ -24,6 +29,7 @@ import {
 import { SocialNotificationsModal } from '../src/components/SocialNotificationsModal';
 import {
   CURATED_SOCIAL_MEMBERS,
+  CURATED_SOCIAL_MEMBERS_BY_UID,
   FRIENDS_STRIP_LIST,
   INITIAL_CLUBS,
   loadSocialUserState,
@@ -621,4 +627,172 @@ test('Social 7: mapDocToFeedPost never defaults isVerified to true, sanitizes UR
   );
   assert.match(feedServiceSource, /syncNewPostToFirestore[\s\S]*isVerified:\s*false,/);
 });
+
+test('Social 8: emailVerified does not confer curator isVerified badge and curated name collision cannot spoof isVerified=false', () => {
+  // Unverified Firestore post sharing a curated member name must NOT inherit curated isVerified: true
+  const spoofedMona = resolveMemberProfile('Mona Ahmed', '', '', '', false);
+  assert.equal(spoofedMona.isVerified, false);
+  assert.equal(spoofedMona.handle, '@mona_ahmed');
+  assert.notEqual(spoofedMona.handle, '@mona_barrier');
+
+  // Explicit true still yields verified badge for verified post / curated fallback
+  const verifiedMona = resolveMemberProfile('Mona Ahmed', '', '', '', true);
+  assert.equal(verifiedMona.isVerified, true);
+  assert.equal(verifiedMona.handle, '@mona_barrier');
+
+  // CommunityFeed ownMemberModel must not equate userProfile.emailVerified with curator isVerified
+  const communityFeedSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/CommunityFeed.tsx'),
+    'utf8'
+  );
+  assert.equal(communityFeedSource.includes('isVerified: Boolean(userProfile.emailVerified)'), false);
+  assert.ok(communityFeedSource.includes('p.authorUid === userProfile.uid && p.isVerified === true'));
+
+  // CommentsModal and CommunityChatRoom must pass explicit verification context to resolveMemberProfile
+  const socialModalsSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/social/SocialModals.tsx'),
+    'utf8'
+  );
+  assert.ok(socialModalsSource.includes('comment.authorUid === post.authorUid'));
+
+  const chatViewSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/social/SocialCommunitiesView.tsx'),
+    'utf8'
+  );
+  assert.ok(chatViewSource.includes('msg.curatedMemberId'));
+  assert.equal(chatViewSource.includes('fm.name === msg.userName && fm.avatar === msg.userAvatar'), false);
+});
+
+test('Social 9: comment Author badge & curated verification cannot be spoofed via client flags or display-name collision', () => {
+  // 1. Author badge is strictly derived from matching post/comment UIDs
+  assert.equal(deriveCommentIsAuthor('uid-author', 'uid-author'), true);
+  assert.equal(deriveCommentIsAuthor('uid-author', 'uid-other'), false);
+  assert.equal(deriveCommentIsAuthor('uid-author', undefined), false);
+  assert.equal(deriveCommentIsAuthor(undefined, 'uid-other'), false);
+
+  // 2. mapDocToFeedPost ignores client-spoofed isAuthor: true on legacy comments without matching post authorUid
+  const mappedPost = mapDocToFeedPost('post-spoof-comment', {
+    authorUid: 'real-post-author',
+    userName: 'Real Author',
+    comments: [
+      { id: 'c1', authorUid: 'attacker-uid', userName: 'Attacker', text: 'Fake author badge', isAuthor: true },
+      { id: 'c2', authorUid: undefined, userName: 'MissingUid', text: 'No UID', isAuthor: true },
+      { id: 'c3', authorUid: 'real-post-author', userName: 'Real Author', text: 'Own follow-up', isAuthor: false },
+    ],
+  });
+  assert.equal(mappedPost.comments[0].isAuthor, false);
+  assert.equal(mappedPost.comments[1].isAuthor, false);
+  assert.equal(mappedPost.comments[2].isAuthor, true);
+
+  // 3. Curated profile lookup with non-curated authorUid blocks display-name collision spoofing
+  const impersonatorMona = resolveMemberProfile('Mona Ahmed', '', '', '', false, 'attacker-uid-123');
+  assert.equal(impersonatorMona.isVerified, false);
+  assert.equal(impersonatorMona.isCurated, false);
+  assert.notEqual(impersonatorMona.handle, '@mona_barrier');
+  assert.equal(impersonatorMona.publicLibrarySlug, undefined);
+
+  // Genuine curated UID resolves to Mona's curated profile
+  const realMona = resolveMemberProfile('Mona Ahmed', '', '', '', undefined, 'curated-mona-ahmed');
+  assert.equal(realMona.isVerified, true);
+  assert.equal(realMona.isCurated, true);
+  assert.equal(realMona.handle, '@mona_barrier');
+  assert.equal(realMona.publicLibrarySlug, 'dina');
+  assert.ok(CURATED_SOCIAL_MEMBERS_BY_UID['curated-mona-ahmed']);
+
+  // 4. CommentsModal never grants verified badge or Author pill to commenters using post.isVerified / client comment.isAuthor
+  const verifiedPostWithAttackerComment: FeedPost = {
+    ...INITIAL_FEED_POSTS[0],
+    authorUid: 'curated-mona-ahmed',
+    isVerified: true,
+    comments: [
+      {
+        id: 'c-attacker',
+        authorUid: 'attacker-uid',
+        userName: 'Attacker Commenter',
+        userAvatar: 'https://cdn.example.com/a.jpg',
+        text: 'Spoof attempt on verified post',
+        timestamp: 'now',
+        isAuthor: true,
+      },
+    ],
+  };
+  const commentsHtml = renderToStaticMarkup(
+    React.createElement(CommentsModal, {
+      isOpen: true,
+      post: verifiedPostWithAttackerComment,
+      sortedComments: verifiedPostWithAttackerComment.comments,
+      commentSortBy: 'newest',
+      commentInput: '',
+      isSubmitting: false,
+      replyingTo: null,
+      editingCommentId: null,
+      editingCommentText: '',
+      collapsedThreads: {},
+      activeAuthorName: 'Viewer',
+      activeAuthorAvatar: '',
+      currentUid: 'viewer-uid',
+      language: 'en',
+      onClose: () => {},
+      onChangeSort: () => {},
+      onChangeInput: () => {},
+      onSubmitComment: () => {},
+      onTogglePostLike: () => {},
+      onToggleCommentLike: () => {},
+      onStartReply: () => {},
+      onCancelReply: () => {},
+      onToggleThreadCollapse: () => {},
+      onStartEditComment: () => {},
+      onChangeEditText: () => {},
+      onSaveEditComment: () => {},
+      onCancelEditComment: () => {},
+      onDeleteComment: () => {},
+      onOpenMemberProfile: () => {},
+    })
+  );
+  assert.ok(commentsHtml.includes('Attacker Commenter'));
+  assert.equal(commentsHtml.includes('>Author<'), false);
+
+  // 5. SocialMemberProfileView filters posts by authoritative UID when member.uid is set
+  const curatedMonaProfile = resolveMemberProfile('Mona Ahmed', '', '', '', true, 'curated-mona-ahmed');
+  const impersonatedPost: FeedPost = {
+    ...INITIAL_FEED_POSTS[0],
+    id: 'impersonated-firestore-post',
+    authorUid: 'attacker-uid-999',
+    userName: 'Mona Ahmed',
+    reviewTextEn: 'IMPERSONATOR_UNIQUE_REVIEW_MARKER',
+    isVerified: false,
+  };
+  const realMonaPost: FeedPost = {
+    ...INITIAL_FEED_POSTS[0],
+    id: 'real-mona-firestore-post',
+    authorUid: 'curated-mona-ahmed',
+    userName: 'Mona Ahmed',
+    reviewTextEn: 'REAL_CURATED_MONA_REVIEW_MARKER',
+    isVerified: true,
+  };
+  const monaProfileHtml = renderToStaticMarkup(
+    React.createElement(SocialMemberProfileView, {
+      mode: 'member',
+      member: curatedMonaProfile,
+      allPosts: [impersonatedPost, realMonaPost],
+      products: INITIAL_PRODUCTS,
+      userRanks: {},
+      isFollowing: false,
+      followedCount: 1,
+      ownSavedBio: '',
+      isAuthenticated: false,
+      language: 'en',
+      isOuterDark: true,
+      onBack: () => {},
+      onToggleFollow: () => {},
+      onOpenPostDetail: () => {},
+      onOpenProductDetail: () => {},
+      onOpenCreatePost: () => {},
+      onSaveBio: () => {},
+    })
+  );
+  assert.ok(monaProfileHtml.includes('REAL_CURATED_MONA_REVIEW_MARKER'));
+  assert.equal(monaProfileHtml.includes('IMPERSONATOR_UNIQUE_REVIEW_MARKER'), false);
+});
+
 

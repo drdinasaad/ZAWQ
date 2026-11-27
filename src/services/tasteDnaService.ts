@@ -16,7 +16,7 @@ import {
   resolveCanonicalProductId,
 } from './productIdentity';
 import { classifyCatalogProductPrice } from './catalogSanitizer';
-import { normalizeBudgetMaxEgp } from '../shared/budgetValidation';
+import { normalizeBudgetMaxEgp, validateBudgetMaxEgp } from '../shared/budgetValidation';
 
 export interface TasteInteractionLog {
   productId: string;
@@ -164,6 +164,10 @@ export function loadTasteDNA(
   try {
     const parsed = readScopedJson<Partial<TasteDNAProfile> | null>(scope, STORAGE_KEY, null, storage);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return DEFAULT_TASTE_DNA;
+    const budgetCheck = validateBudgetMaxEgp(parsed.budgetMaxEgp);
+    if (!budgetCheck.ok) {
+      console.warn('Ignoring corrupted stored budgetMaxEgp in Taste DNA:', budgetCheck.reason);
+    }
     return {
       ...DEFAULT_TASTE_DNA,
       ...parsed,
@@ -178,7 +182,7 @@ export function loadTasteDNA(
       favoriteBrands: sanitizeStringArray(parsed.favoriteBrands, 30, 80),
       avoidIngredients: sanitizeStringArray(parsed.avoidIngredients, 20, 80),
       dislikedTraits: sanitizeStringArray(parsed.dislikedTraits, 20, 80),
-      budgetMaxEgp: normalizeBudgetMaxEgp(parsed.budgetMaxEgp),
+      budgetMaxEgp: budgetCheck.ok ? budgetCheck.value : DEFAULT_TASTE_DNA.budgetMaxEgp,
       onboardingCompleted: Boolean(parsed.onboardingCompleted),
       onboardingDismissed: Boolean(parsed.onboardingDismissed),
       interactionSignals: {

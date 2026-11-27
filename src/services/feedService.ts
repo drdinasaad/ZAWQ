@@ -88,6 +88,7 @@ export interface FeedPost {
 export const INITIAL_FEED_POSTS: FeedPost[] = [
   {
     id: 'post-1',
+    authorUid: 'curated-mona-ahmed',
     userName: 'Mona Ahmed',
     userAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
     userCity: 'Cairo, Egypt',
@@ -131,6 +132,7 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
         replies: [
           {
             id: 'c1-1',
+            authorUid: 'curated-mona-ahmed',
             userName: 'Mona Ahmed',
             userAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
             text: 'Not at all! I used only a pea-sized amount over damp skin.',
@@ -167,6 +169,7 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
         replies: [
           {
             id: 'c2-1',
+            authorUid: 'curated-mona-ahmed',
             userName: 'Mona Ahmed',
             userAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
             text: 'Yes! It is the classic dermatological sandwich buffer method with Retinoids.',
@@ -183,6 +186,7 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
   },
   {
     id: 'post-2',
+    authorUid: 'curated-sama-karim',
     userName: 'Sama Karim',
     userAvatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=120&auto=format&fit=crop&q=80',
     userCity: 'Alexandria',
@@ -226,6 +230,7 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
         replies: [
           {
             id: 'c3-1',
+            authorUid: 'curated-sama-karim',
             userName: 'Sama Karim',
             userAvatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=120&auto=format&fit=crop&q=80',
             text: 'Yes! Starting slowly every other night protects your skin barrier and lets it adjust.',
@@ -242,6 +247,7 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
   },
   {
     id: 'post-3',
+    authorUid: 'curated-nour-eldin',
     userName: 'Nour El-Din',
     userAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&auto=format&fit=crop&q=80',
     userCity: 'Giza, Egypt',
@@ -321,7 +327,16 @@ export function formatRelativeTimestamp(value: unknown, fallback = 'Recent'): st
 
 const VALID_FEED_TIERS = new Set<FeedPost['tier']>(['favorite', 'recommend', 'maybe', 'skip']);
 
-function sanitizeLegacyCommentsList(raw: unknown): FeedComment[] {
+export function deriveCommentIsAuthor(
+  postAuthorUid: string | null | undefined,
+  commentAuthorUid: string | null | undefined
+): boolean {
+  const cleanPostUid = typeof postAuthorUid === 'string' ? postAuthorUid.trim() : '';
+  const cleanCommentUid = typeof commentAuthorUid === 'string' ? commentAuthorUid.trim() : '';
+  return Boolean(cleanPostUid && cleanCommentUid && cleanPostUid === cleanCommentUid);
+}
+
+function sanitizeLegacyCommentsList(raw: unknown, postAuthorUid?: string): FeedComment[] {
   if (!Array.isArray(raw)) return [];
   const cleaned: FeedComment[] = [];
   for (const item of raw.slice(0, 50)) {
@@ -330,17 +345,18 @@ function sanitizeLegacyCommentsList(raw: unknown): FeedComment[] {
     if (typeof c.id !== 'string' || !c.id.trim() || typeof c.text !== 'string' || !c.text.trim()) {
       continue;
     }
+    const commentAuthorUid = typeof c.authorUid === 'string' ? c.authorUid.slice(0, 128) : undefined;
     cleaned.push({
       id: c.id.trim().slice(0, 128),
       ...(typeof c.postId === 'string' ? { postId: c.postId.slice(0, 128) } : {}),
-      ...(typeof c.authorUid === 'string' ? { authorUid: c.authorUid.slice(0, 128) } : {}),
+      ...(commentAuthorUid ? { authorUid: commentAuthorUid } : {}),
       userName: typeof c.userName === 'string' && c.userName.trim() ? c.userName.slice(0, 80) : 'Beauty Lover',
       userAvatar: sanitizeImageUrl(typeof c.userAvatar === 'string' ? c.userAvatar : ''),
       text: c.text.slice(0, 1000),
       timestamp: typeof c.timestamp === 'string' && c.timestamp.trim() ? c.timestamp.slice(0, 64) : 'Recent',
       ...(typeof c.createdAtMs === 'number' && Number.isFinite(c.createdAtMs) ? { createdAtMs: c.createdAtMs } : {}),
       isEdited: Boolean(c.isEdited),
-      isAuthor: Boolean(c.isAuthor),
+      isAuthor: deriveCommentIsAuthor(postAuthorUid, commentAuthorUid),
       likesCount: typeof c.likesCount === 'number' && Number.isFinite(c.likesCount) && c.likesCount >= 0 ? c.likesCount : 0,
       isLiked: Boolean(c.isLiked),
     });
@@ -356,7 +372,8 @@ export function mapDocToFeedPost(id: string, data: DocumentData): FeedPost {
     typeof data.likesCount === 'number' && Number.isFinite(data.likesCount) && data.likesCount >= 0
       ? data.likesCount
       : 0;
-  const legacyComments = sanitizeLegacyCommentsList(data.comments);
+  const postAuthorUid = typeof data.authorUid === 'string' ? data.authorUid : undefined;
+  const legacyComments = sanitizeLegacyCommentsList(data.comments, postAuthorUid);
   const createdAtLabel =
     typeof data.timestamp === 'string' && data.timestamp.trim()
       ? data.timestamp
@@ -469,7 +486,7 @@ export async function seedInitialPostsAsAdmin(): Promise<{
 
       const cleanPayload: Record<string, unknown> = {
         id: post.id,
-        authorUid: currentUser.uid,
+        authorUid: post.authorUid || currentUser.uid,
         userName: post.userName,
         userAvatar: post.userAvatar,
         userCity: post.userCity,
@@ -623,7 +640,8 @@ export function buildCommentTree(flatComments: FeedComment[]): FeedComment[] {
  */
 export function subscribeToPostComments(
   postId: string,
-  onUpdate: (comments: FeedComment[]) => void
+  onUpdate: (comments: FeedComment[]) => void,
+  postAuthorUid?: string
 ): () => void {
   if (!isValidFirestoreDocId(postId)) {
     return () => {};
@@ -636,20 +654,21 @@ export function subscribeToPostComments(
         const data = docSnap.data();
         const createdMs = toEpochMs(data.createdAt);
         const updatedMs = toEpochMs(data.updatedAt);
+        const commentAuthorUid = typeof data.authorUid === 'string' ? data.authorUid : undefined;
         flat.push({
           id: docSnap.id,
           postId,
-          authorUid: typeof data.authorUid === 'string' ? data.authorUid : undefined,
+          authorUid: commentAuthorUid,
           userName: typeof data.userName === 'string' ? data.userName : 'Member',
           userAvatar:
             typeof data.userAvatar === 'string' && data.userAvatar
-              ? data.userAvatar
+              ? sanitizeImageUrl(data.userAvatar) || 'https://placehold.co/120x120/0A1128/D4AF37?text=Z'
               : 'https://placehold.co/120x120/0A1128/D4AF37?text=Z',
           text: typeof data.text === 'string' ? data.text : '',
           timestamp: formatRelativeTimestamp(data.createdAt, 'Just now'),
           createdAtMs: createdMs,
           isEdited: Boolean(updatedMs && createdMs && updatedMs - createdMs > 2000),
-          isAuthor: Boolean(data.isAuthor),
+          isAuthor: deriveCommentIsAuthor(postAuthorUid, commentAuthorUid),
           parentId: typeof data.parentId === 'string' ? data.parentId : null,
           rootParentId: typeof data.rootParentId === 'string' ? data.rootParentId : null,
           replyToUserName: typeof data.replyToUserName === 'string' ? data.replyToUserName : null,
@@ -767,7 +786,6 @@ export async function createFeedCommentInFirestore(
     parentId?: string | null;
     rootParentId?: string | null;
     replyToUserName?: string | null;
-    isAuthor?: boolean;
   }
 ): Promise<{ ok: boolean; error?: string }> {
   const currentUser = auth.currentUser;
@@ -794,12 +812,13 @@ export async function createFeedCommentInFirestore(
       authorUid: currentUser.uid,
       userName: (params.userName || 'Zawq Member').trim().slice(0, 80),
       text: trimmedText,
-      isAuthor: Boolean(params.isAuthor),
+      isAuthor: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    if (params.userAvatar && typeof params.userAvatar === 'string') {
-      payload.userAvatar = params.userAvatar.slice(0, 500);
+    const safeAvatar = params.userAvatar ? sanitizeImageUrl(params.userAvatar) : '';
+    if (safeAvatar) {
+      payload.userAvatar = safeAvatar.slice(0, 500);
     }
     if (params.parentId && isValidFirestoreDocId(params.parentId)) {
       payload.parentId = params.parentId;
@@ -949,11 +968,24 @@ export async function syncNewPostToFirestore(post: FeedPost): Promise<{ ok: bool
         k !== 'baseLikesCount' &&
         k !== 'legacyComments' &&
         k !== 'isFirestoreBacked' &&
-        k !== 'isVerified'
+        k !== 'isVerified' &&
+        k !== 'userAvatar' &&
+        k !== 'productImage' &&
+        k !== 'beforeImage' &&
+        k !== 'afterImage'
       ) {
         cleanPayload[k] = v;
       }
     }
+    const cleanAvatar = sanitizeImageUrl(post.userAvatar);
+    if (cleanAvatar) cleanPayload.userAvatar = cleanAvatar.slice(0, 500);
+    const cleanProductImage = sanitizeImageUrl(post.productImage);
+    if (cleanProductImage) cleanPayload.productImage = cleanProductImage.slice(0, 600);
+    const cleanBeforeImage = sanitizeImageUrl(post.beforeImage);
+    if (cleanBeforeImage) cleanPayload.beforeImage = cleanBeforeImage.slice(0, 600);
+    const cleanAfterImage = sanitizeImageUrl(post.afterImage);
+    if (cleanAfterImage) cleanPayload.afterImage = cleanAfterImage.slice(0, 600);
+
     await setDoc(doc(db, COLLECTION_NAME, post.id), {
       ...cleanPayload,
       authorUid: currentUser.uid,

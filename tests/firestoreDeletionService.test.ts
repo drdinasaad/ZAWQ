@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import {
+  clearPendingAuthDeletionMarker,
   clearUidScopedStorage,
   createFirebaseDeletionBackend,
   deleteAccountWithAuthOrderSafely,
@@ -12,8 +15,11 @@ import {
   deleteUserAccountDataSafely,
   DeletionDocRef,
   FirestoreDeletionBackend,
+  getPendingAuthDeletionKey,
+  hasPendingAuthDeletionMarker,
   MAX_DELETION_BATCH_SIZE,
   resumePendingDeletions,
+  setPendingAuthDeletionMarker,
 } from '../src/services/firestoreDeletionService';
 import {
   createMemoryStorage,
@@ -147,6 +153,44 @@ class RuleEnforcingMemoryFirestore {
           if (matches.length >= pageSize) break;
         }
         return matches;
+      },
+
+      queryWhereEq: async (collectionPath, field, value, pageSize) => {
+        const prefix = `${collectionPath.join('/')}/`;
+        const matches = [];
+        for (const [docPath, docData] of this.docs.entries()) {
+          if (!docPath.startsWith(prefix)) continue;
+          const rest = docPath.slice(prefix.length);
+          if (rest.includes('/')) continue;
+          if (docData[field] !== value) continue;
+          matches.push({
+            id: rest,
+            ref: { path: docPath } as DeletionDocRef,
+            data: { ...docData },
+          });
+          if (matches.length >= pageSize) break;
+        }
+        return matches;
+      },
+
+      listCollectionPage: async (collectionPath, pageSize, cursor) => {
+        const prefix = `${collectionPath.join('/')}/`;
+        const allMatches = [];
+        for (const [docPath, docData] of this.docs.entries()) {
+          if (!docPath.startsWith(prefix)) continue;
+          const rest = docPath.slice(prefix.length);
+          if (rest.includes('/')) continue;
+          allMatches.push({
+            id: rest,
+            ref: { path: docPath } as DeletionDocRef,
+            data: { ...docData },
+          });
+        }
+        const startIdx = typeof cursor === 'number' ? cursor : 0;
+        const pageDocs = allMatches.slice(startIdx, startIdx + pageSize);
+        const nextIdx = startIdx + pageDocs.length;
+        const nextCursor = pageDocs.length === pageSize && nextIdx < allMatches.length ? nextIdx : null;
+        return { docs: pageDocs, nextCursor };
       },
 
       markDeleting: async (pathSegments, options) => {
@@ -434,3 +478,159 @@ test('Deletion Service 4: deleteAccountWithAuthOrderSafely NEVER calls Auth dele
   const badUidRes = await deleteUserAccountDataSafely(backend, '');
   assert.equal(badUidRes.ok, false);
 });
+
+test('Deletion Service 5: AuthContext, userProfileService, and ProfileView wire re-auth, resumePendingDeletions, and confirmed UI deletion safely', () => {
+  const authCtxSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/contexts/AuthContext.tsx'), 'utf8');
+  assert.ok(authCtxSrc.includes('deleteAccount:'));
+  assert.ok(authCtxSrc.includes('reauthenticateWithCredential'));
+  assert.ok(authCtxSrc.includes('reauthenticateWithPopup'));
+  assert.ok(authCtxSrc.includes('deleteAccountWithAuthOrderSafely'));
+  assert.ok(authCtxSrc.includes('resumePendingDeletions'));
+  const reauthIdx = authCtxSrc.indexOf('reauthenticateWithCredential');
+  const cleanupIdx = authCtxSrc.indexOf('deleteAccountWithAuthOrderSafely(');
+  assert.ok(reauthIdx > 0 && cleanupIdx > reauthIdx, 'Re-authentication must precede Firestore cleanup');
+
+  const profileSvcSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/services/userProfileService.ts'), 'utf8');
+  assert.ok(profileSvcSrc.includes("'deletingAt' in existing"));
+  assert.ok(profileSvcSrc.includes('hasPendingAuthDeletionMarker'));
+
+  const profileViewSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ProfileView.tsx'), 'utf8');
+  assert.ok(profileViewSrc.includes('Delete Account Permanently'));
+  assert.ok(profileViewSrc.includes('Confirm Permanent Deletion'));
+  assert.ok(profileViewSrc.includes('completePendingAccountDeletion'));
+  assert.equal(profileViewSrc.includes('window.confirm('), false);
+  assert.equal(profileViewSrc.includes('window.alert('), false);
+});
+
+test('Deletion Service 6: cleans ALL owned shared_libraries slugs and accessible public feed_posts, comments, and likes before Auth deletion', async () => {
+  const store = new RuleEnforcingMemoryFirestore();
+  const storage = createMemoryStorage();
+  const uid = 'uid-public-cleanup';
+  const otherUid = 'uid-stranger';
+
+  store.seed(`users/${uid}`, { uid });
+  store.seed(`users/${uid}/library/p1`, { productId: 'p1', category: 'favorite' });
+
+  // User changed username in the past -> owns 2 shared_libraries slugs; stranger owns 1
+  store.seed('shared_libraries/old_slug', { ownerUid: uid, username: 'old_slug' });
+  store.seed('shared_libraries/new_slug', { ownerUid: uid, username: 'new_slug' });
+  store.seed('shared_libraries/stranger_slug', { ownerUid: otherUid, username: 'stranger_slug' });
+
+  // User authored post_1 and commented/liked on stranger's post_2
+  store.seed('feed_posts/post_1', { id: 'post_1', authorUid: uid, userName: 'User' });
+  store.seed(`feed_posts/post_1/likes/${uid}`, { uid, postId: 'post_1' });
+  store.seed('feed_posts/post_2', { id: 'post_2', authorUid: otherUid, userName: 'Stranger' });
+  store.seed(`feed_posts/post_2/likes/${uid}`, { uid, postId: 'post_2' });
+  store.seed('feed_posts/post_2/likes/other_liker', { uid: 'other_liker', postId: 'post_2' });
+  store.seed('feed_posts/post_2/comments/c_owned', { id: 'c_owned', authorUid: uid, text: 'Mine' });
+  store.seed('feed_posts/post_2/comments/c_other', { id: 'c_other', authorUid: otherUid, text: 'Theirs' });
+  store.seed(`feed_posts/post_2/comments/c_other/likes/${uid}`, { uid, postId: 'post_2', commentId: 'c_other' });
+
+  let authDeleted = false;
+  const res = await deleteAccountWithAuthOrderSafely({
+    dbOrBackend: store.asBackend(),
+    authUser: {
+      uid,
+      delete: async () => {
+        authDeleted = true;
+      },
+    },
+    options: {
+      pageSize: 1,
+      storage,
+      // Deliberately omit sharedLibraryUsername to verify ownerUid query cleans all slugs
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(authDeleted, true);
+  assert.equal(res.dataCleanup.sharedLibraryDeleted, true);
+  assert.equal(res.dataCleanup.deletedSharedLibrariesCount, 2);
+  assert.equal(store.getRaw('shared_libraries/old_slug'), null);
+  assert.equal(store.getRaw('shared_libraries/new_slug'), null);
+  assert.ok(store.getRaw('shared_libraries/stranger_slug'));
+
+  // Own public post, own comments, own post likes, and own comment likes deleted; stranger's remain intact
+  assert.equal(store.getRaw('feed_posts/post_1'), null);
+  assert.equal(store.getRaw(`feed_posts/post_1/likes/${uid}`), null);
+  assert.equal(store.getRaw(`feed_posts/post_2/likes/${uid}`), null);
+  assert.equal(store.getRaw('feed_posts/post_2/comments/c_owned'), null);
+  assert.equal(store.getRaw(`feed_posts/post_2/comments/c_other/likes/${uid}`), null);
+  assert.ok(store.getRaw('feed_posts/post_2'));
+  assert.ok(store.getRaw('feed_posts/post_2/likes/other_liker'));
+  assert.ok(store.getRaw('feed_posts/post_2/comments/c_other'));
+  assert.equal(hasPendingAuthDeletionMarker(uid, storage), false);
+});
+
+test('Deletion Service 7: pending-auth-deletion marker survives clearUidScopedStorage, prevents resurrection across reload, and clears after Auth deletion', async () => {
+  const store = new RuleEnforcingMemoryFirestore();
+  const storage = createMemoryStorage();
+  const uid = 'uid-auth-retry';
+
+  store.seed(`users/${uid}`, { uid });
+  writeScopedJson(resolveUserScope(uid), USER_SCOPED_KEYS.USER_RANKS, { p1: 'favorite' }, storage);
+
+  // Attempt deletion where Firestore cleanup succeeds but Auth delete fails (requires-recent-login)
+  const partialRes = await deleteAccountWithAuthOrderSafely({
+    dbOrBackend: store.asBackend(),
+    authUser: {
+      uid,
+      delete: async () => {
+        const err = new Error('Requires recent login') as Error & { code: string };
+        err.code = 'auth/requires-recent-login';
+        throw err;
+      },
+    },
+    options: { storage },
+  });
+
+  assert.equal(partialRes.ok, false);
+  assert.equal(partialRes.dataCleanup.ok, true);
+  assert.equal(partialRes.requiresRecentLogin, true);
+  assert.equal(store.getRaw(`users/${uid}`), null);
+  // Scoped ranks cleared, yet non-scoped pending-auth-deletion marker survived
+  assert.equal(storage.getItem(getScopedKey(resolveUserScope(uid), USER_SCOPED_KEYS.USER_RANKS)), null);
+  assert.equal(hasPendingAuthDeletionMarker(uid, storage), true);
+  assert.ok(storage.getItem(getPendingAuthDeletionKey(uid)));
+
+  // Simulated reload: resumePendingDeletions sees marker even with /users/{uid} already deleted
+  const resumed = await resumePendingDeletions(store.asBackend(), uid, { storage });
+  assert.equal(resumed.ok, true);
+  assert.equal(resumed.userAccountResumed, true);
+  assert.equal(resumed.pendingAuthDeletion, true);
+
+  // Completing deletion clears marker cleanly
+  const retryRes = await deleteAccountWithAuthOrderSafely({
+    dbOrBackend: store.asBackend(),
+    authUser: {
+      uid,
+      delete: async () => {},
+    },
+    options: { storage },
+  });
+  assert.equal(retryRes.ok, true);
+  assert.equal(retryRes.authDeleted, true);
+  assert.equal(hasPendingAuthDeletionMarker(uid, storage), false);
+
+  // Helper smoke check
+  setPendingAuthDeletionMarker('temp-uid', storage);
+  assert.equal(hasPendingAuthDeletionMarker('temp-uid', storage), true);
+  clearPendingAuthDeletionMarker('temp-uid', storage);
+  assert.equal(hasPendingAuthDeletionMarker('temp-uid', storage), false);
+});
+
+test('Deletion Service 8: AuthContext, ProfileView, and App surface pendingDeletionState and fail explicitly for unsupported auth providers', () => {
+  const authCtxSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/contexts/AuthContext.tsx'), 'utf8');
+  assert.ok(authCtxSrc.includes('pendingDeletionState'));
+  assert.ok(authCtxSrc.includes('reauth_unsupported_provider'));
+  assert.equal(authCtxSrc.includes("console.warn('Pending deletion resume skipped:'"), false);
+
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('pendingDeletionState'));
+  assert.ok(appSrc.includes('completePendingAccountDeletion'));
+
+  const profileViewSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ProfileView.tsx'), 'utf8');
+  assert.ok(profileViewSrc.includes('hasSupportedReauthProvider'));
+  assert.ok(profileViewSrc.includes("providerId === 'google.com'"));
+});
+

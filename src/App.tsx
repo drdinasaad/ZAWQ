@@ -258,12 +258,17 @@ export default function App() {
     authLoading,
     isEmailVerified,
     profileSyncedToFirestore,
+    pendingDeletionState,
     retryProfileSync,
     userProfile,
     isAuthenticated,
     updateProfileSettings,
+    completePendingAccountDeletion,
     logout,
   } = useAuth();
+  const [pendingDeletePassword, setPendingDeletePassword] = useState('');
+  const [pendingDeleteBusy, setPendingDeleteBusy] = useState(false);
+  const [pendingDeleteError, setPendingDeleteError] = useState<string | null>(null);
   const activeUid = firebaseUser?.uid ?? null;
   const activeScope: StorageScope = resolveUserScope(activeUid);
   const activeScopeRef = useRef<StorageScope>(activeScope);
@@ -3041,6 +3046,112 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* PENDING ACCOUNT DELETION RECOVERY OVERLAY */}
+      {isAuthenticated && pendingDeletionState.status !== 'none' && currentTab !== 'profile' && (() => {
+        const hasPasswordProvider = Boolean(
+          firebaseUser?.providerData?.some((p) => p?.providerId === 'password')
+        );
+        const hasGoogleProvider = Boolean(
+          firebaseUser?.providerData?.some((p) => p?.providerId === 'google.com')
+        );
+        const hasSupportedProvider = hasPasswordProvider || hasGoogleProvider;
+        const passwordReady = !hasPasswordProvider || pendingDeletePassword.length > 0;
+        return (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <div
+              className={`w-full max-w-md rounded-3xl border p-6 space-y-4 shadow-2xl ${
+                isDark ? 'bg-[#0F172A] border-rose-500/40 text-white' : 'bg-white border-rose-200 text-slate-900'
+              }`}
+              dir={language === 'ar' ? 'rtl' : 'ltr'}
+            >
+              <h3 className="text-base font-bold text-rose-500">
+                {pendingDeletionState.status === 'auth_pending'
+                  ? language === 'ar'
+                    ? 'إتمام حذف حساب المصادقة'
+                    : 'Complete Pending Account Deletion'
+                  : language === 'ar'
+                  ? 'استكمال تنظيف بيانات الحساب'
+                  : 'Resume Interrupted Account Deletion'}
+              </h3>
+              <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                {pendingDeletionState.status === 'auth_pending'
+                  ? language === 'ar'
+                    ? 'تم مسح بياناتكِ المحفوظة بالفعل. أعيدي تأكيد هويتكِ لإزالة حساب تسجيل الدخول نهائياً دون إعادة إنشاء الملف الشخصي.'
+                    : 'Your account data has already been deleted. Re-authenticate below to finish deleting your sign-in account cleanly.'
+                  : language === 'ar'
+                  ? 'توقفت عملية حذف الحساب قبل اكتمالها. أعيدي المحاولة أدناه لاستكمال المسح بأمان.'
+                  : 'Your previous account deletion did not complete. Re-authenticate below to safely finish removing your data and account.'}
+              </p>
+              {(pendingDeleteError || pendingDeletionState.error) && (
+                <p className="text-xs text-rose-400">
+                  {pendingDeleteError || pendingDeletionState.error}
+                </p>
+              )}
+              {hasPasswordProvider && (
+                <input
+                  type="password"
+                  value={pendingDeletePassword}
+                  onChange={(e) => setPendingDeletePassword(e.target.value)}
+                  placeholder={language === 'ar' ? 'كلمة المرور الحالية' : 'Current password'}
+                  autoComplete="current-password"
+                  dir="ltr"
+                  className={`w-full text-xs px-3 py-2.5 rounded-xl border focus:outline-none focus:border-rose-500 ${
+                    isDark ? 'bg-[#090F24] border-slate-700 text-white' : 'bg-[#FAF9F5] border-slate-300 text-slate-900'
+                  }`}
+                />
+              )}
+              {!hasSupportedProvider && (
+                <p className="text-xs text-amber-500">
+                  {language === 'ar'
+                    ? 'إعادة التحقق داخل التطبيق تدعم حسابات البريد الإلكتروني وGoogle فقط.'
+                    : 'In-app re-authentication only supports Email/Password and Google accounts.'}
+                </p>
+              )}
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => logout()}
+                  className={`px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                    isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-slate-700'
+                  }`}
+                >
+                  {language === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}
+                </button>
+                <button
+                  type="button"
+                  disabled={pendingDeleteBusy || !passwordReady || !hasSupportedProvider}
+                  onClick={async () => {
+                    setPendingDeleteBusy(true);
+                    setPendingDeleteError(null);
+                    try {
+                      const res = await completePendingAccountDeletion({
+                        currentPassword: hasPasswordProvider ? pendingDeletePassword : undefined,
+                      });
+                      if (!res.ok) {
+                        setPendingDeleteError(res.error || 'Could not complete deletion.');
+                      } else {
+                        setPendingDeletePassword('');
+                      }
+                    } finally {
+                      setPendingDeleteBusy(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold text-xs cursor-pointer disabled:opacity-40 hover:bg-rose-700"
+                >
+                  {pendingDeleteBusy
+                    ? language === 'ar'
+                      ? 'جارٍ الإتمام...'
+                      : 'Completing...'
+                    : language === 'ar'
+                    ? 'إتمام الحذف الآن'
+                    : 'Finish Deletion'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* TOAST NOTIFICATION */}
       {toast && (

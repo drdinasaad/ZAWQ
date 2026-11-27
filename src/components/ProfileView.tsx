@@ -157,12 +157,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 }) => {
   const isDark = theme === 'dark';
   const {
+    firebaseUser,
     isAuthenticated,
     isEmailVerified,
     profileSyncPendingRules,
+    pendingDeletionState,
     resendVerificationEmail,
     refreshAuthUser,
     logout,
+    deleteAccount,
+    completePendingAccountDeletion,
     updateProfileSettings,
   } = useAuth();
   const activeScope = resolveUserScope(userProfile.uid);
@@ -185,6 +189,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [editBio, setEditBio] = useState(userProfile.bio || '');
   const [editUsername, setEditUsername] = useState(userProfile.username || '');
   const [profileSaveStatus, setProfileSaveStatus] = useState<string | null>(null);
+  const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
+  const [deleteConfirmPhrase, setDeleteConfirmPhrase] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     setReminderPrefs(loadReminderPrefs(activeScope));
@@ -1681,6 +1690,245 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 )}
               </div>
             </div>
+
+            {/* 7. Account Deletion Danger Zone (Bottom-Up Firestore Cleanup -> Auth Delete) */}
+            {isAuthenticated && (() => {
+              const hasPasswordProvider = Boolean(
+                firebaseUser?.providerData?.some((p) => p?.providerId === 'password')
+              );
+              const hasGoogleProvider = Boolean(
+                firebaseUser?.providerData?.some((p) => p?.providerId === 'google.com')
+              );
+              const hasSupportedReauthProvider = hasPasswordProvider || hasGoogleProvider;
+              const normalizedPhrase = deleteConfirmPhrase.trim().toUpperCase();
+              const phraseValid = normalizedPhrase === 'DELETE' || deleteConfirmPhrase.trim() === 'حذف';
+              const passwordReady = !hasPasswordProvider || deletePassword.length > 0;
+              const hasPendingDeletion = pendingDeletionState.status !== 'none';
+
+              return (
+                <div className={`${cardClass} border-rose-500/30 space-y-2.5`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Trash2 className="w-4 h-4 text-rose-500" />
+                      <span className="text-xs font-bold text-rose-500">
+                        {language === 'ar' ? 'حذف الحساب نهائياً' : 'Delete Account Permanently'}
+                      </span>
+                    </div>
+                    {!showDeleteAccountConfirm && !hasPendingDeletion && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowDeleteAccountConfirm(true);
+                          setDeleteError(null);
+                        }}
+                        className="px-3 py-1 rounded-xl border border-rose-500/40 text-rose-500 hover:bg-rose-500/10 text-xs font-semibold cursor-pointer"
+                      >
+                        {language === 'ar' ? 'حذف الحساب' : 'Delete Account'}
+                      </button>
+                    )}
+                  </div>
+
+                  <p className={`text-[11px] leading-relaxed ${subClass}`}>
+                    {language === 'ar'
+                      ? 'سيؤدي حذف الحساب إلى مسح ملفكِ الشخصي ورفوفكِ ومكتبتكِ وملاحظاتكِ وبصمة ذوقكِ والروابط المشاركة والمنشورات والتعليقات والإعجابات المملوكة لكِ أولاً قبل إزالة حساب المصادقة نهائياً.'
+                      : 'Deleting your account permanently removes your profile, shelves, library rankings, notes, Taste DNA, owned shared libraries, authored community posts, and your own comments/likes before removing your authentication account.'}
+                  </p>
+
+                  {hasPendingDeletion && (
+                    <div className="space-y-2 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30">
+                      <div className="flex items-start gap-1.5 text-[11px] text-rose-500 font-semibold">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          {pendingDeletionState.status === 'auth_pending'
+                            ? language === 'ar'
+                              ? 'تم مسح بيانات حسابكِ، وتبقى خطوة إزالة حساب المصادقة نهائياً.'
+                              : 'Your Firestore data has been removed. Re-authenticate below to finish deleting your authentication account.'
+                            : language === 'ar'
+                            ? 'توجد عملية حذف غير مكتملة لبيانات الحساب. أعيدي المحاولة أدناه لإتمام التنظيف.'
+                            : 'An account deletion cleanup was interrupted. Re-authenticate below to safely finish removing your data and account.'}
+                        </span>
+                      </div>
+                      {pendingDeletionState.error && (
+                        <p className="text-[11px] text-rose-400">{pendingDeletionState.error}</p>
+                      )}
+                      {hasPasswordProvider && (
+                        <input
+                          type="password"
+                          value={deletePassword}
+                          onChange={(e) => setDeletePassword(e.target.value)}
+                          placeholder={language === 'ar' ? 'كلمة المرور الحالية لإتمام الحذف' : 'Current password to finish deletion'}
+                          autoComplete="current-password"
+                          dir="ltr"
+                          className={`w-full text-xs px-3 py-2 rounded-xl border focus:outline-none focus:border-rose-500 ${
+                            isDark ? 'bg-[#0D1630] border-slate-700 text-white' : 'bg-white border-[#E5DFD3] text-[#0A1128]'
+                          }`}
+                        />
+                      )}
+                      {!hasSupportedReauthProvider && (
+                        <p className="text-[11px] text-amber-500">
+                          {language === 'ar'
+                            ? 'إعادة التحقق داخل التطبيق تدعم حسابات البريد الإلكتروني وGoogle فقط. يرجى تسجيل الخروج ثم تسجيل الدخول مجدداً قبل إتمام الحذف.'
+                            : 'In-app re-authentication only supports Email/Password and Google accounts. Please sign out and sign back in cleanly before completing deletion.'}
+                        </p>
+                      )}
+                      {deleteError && (
+                        <p className="text-[11px] text-rose-500">{deleteError}</p>
+                      )}
+                      <button
+                        type="button"
+                        disabled={deleteBusy || !passwordReady || !hasSupportedReauthProvider}
+                        onClick={async () => {
+                          setDeleteBusy(true);
+                          setDeleteError(null);
+                          try {
+                            const res = await completePendingAccountDeletion({
+                              currentPassword: hasPasswordProvider ? deletePassword : undefined,
+                            });
+                            if (!res.ok) {
+                              setDeleteError(
+                                res.error ||
+                                  (language === 'ar'
+                                    ? 'تعذر إتمام حذف الحساب. يمكنكِ المحاولة مجدداً.'
+                                    : 'Could not complete pending account deletion. You can safely retry.')
+                              );
+                            } else {
+                              setDeleteConfirmPhrase('');
+                              setDeletePassword('');
+                            }
+                          } finally {
+                            setDeleteBusy(false);
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-rose-600 text-white font-bold text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-rose-700"
+                      >
+                        {deleteBusy
+                          ? language === 'ar'
+                            ? 'جارٍ الإتمام...'
+                            : 'Completing...'
+                          : language === 'ar'
+                          ? 'إتمام حذف الحساب المعلق'
+                          : 'Complete Pending Deletion'}
+                      </button>
+                    </div>
+                  )}
+
+                  {showDeleteAccountConfirm && !hasPendingDeletion && (
+                    <div className="space-y-2.5 pt-1 border-t border-rose-500/20">
+                      <div>
+                        <label className={`block text-[11px] mb-1 ${subClass}`}>
+                          {language === 'ar'
+                            ? 'اكتبي DELETE أو حذف للتأكيد'
+                            : 'Type DELETE to confirm'}
+                        </label>
+                        <input
+                          type="text"
+                          value={deleteConfirmPhrase}
+                          onChange={(e) => setDeleteConfirmPhrase(e.target.value)}
+                          placeholder={language === 'ar' ? 'DELETE أو حذف' : 'DELETE'}
+                          dir="ltr"
+                          className={`w-full text-xs px-3 py-2 rounded-xl border focus:outline-none focus:border-rose-500 ${
+                            isDark ? 'bg-[#0D1630] border-slate-700 text-white' : 'bg-white border-[#E5DFD3] text-[#0A1128]'
+                          }`}
+                        />
+                      </div>
+
+                      {hasPasswordProvider ? (
+                        <div>
+                          <label className={`block text-[11px] mb-1 ${subClass}`}>
+                            {language === 'ar'
+                              ? 'كلمة المرور الحالية (لإعادة التحقق الأمني)'
+                              : 'Current Password (required to re-authenticate)'}
+                          </label>
+                          <input
+                            type="password"
+                            value={deletePassword}
+                            onChange={(e) => setDeletePassword(e.target.value)}
+                            autoComplete="current-password"
+                            dir="ltr"
+                            className={`w-full text-xs px-3 py-2 rounded-xl border focus:outline-none focus:border-rose-500 ${
+                              isDark ? 'bg-[#0D1630] border-slate-700 text-white' : 'bg-white border-[#E5DFD3] text-[#0A1128]'
+                            }`}
+                          />
+                        </div>
+                      ) : hasGoogleProvider ? (
+                        <p className={`text-[11px] ${subClass}`}>
+                          {language === 'ar'
+                            ? 'سيُطلب منكِ إعادة تأكيد تسجيل الدخول عبر Google قبل إتمام الحذف.'
+                            : 'You will be asked to re-confirm via Google sign-in before deletion completes.'}
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-amber-500">
+                          {language === 'ar'
+                            ? 'إعادة التحقق داخل التطبيق تدعم حسابات البريد الإلكتروني وGoogle فقط. يرجى التواصل مع الدعم أو تسجيل الدخول بطريقة مدعومة لحذف الحساب.'
+                            : 'In-app re-authentication only supports Email/Password and Google accounts. Unsupported auth providers cannot delete the account directly from this screen.'}
+                        </p>
+                      )}
+
+                      {deleteError && (
+                        <div className="flex items-start gap-1.5 text-[11px] text-rose-500">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>{deleteError}</span>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={deleteBusy}
+                          onClick={() => {
+                            setShowDeleteAccountConfirm(false);
+                            setDeleteConfirmPhrase('');
+                            setDeletePassword('');
+                            setDeleteError(null);
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                            isDark ? 'bg-slate-800 text-slate-300' : 'bg-white border border-[#E5DFD3] text-slate-700'
+                          }`}
+                        >
+                          {language === 'ar' ? 'إلغاء' : 'Cancel'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deleteBusy || !phraseValid || !passwordReady || !hasSupportedReauthProvider}
+                          onClick={async () => {
+                            setDeleteBusy(true);
+                            setDeleteError(null);
+                            try {
+                              const res = await deleteAccount({
+                                currentPassword: hasPasswordProvider ? deletePassword : undefined,
+                              });
+                              if (!res.ok) {
+                                setDeleteError(
+                                  res.error ||
+                                    (language === 'ar'
+                                      ? 'تعذر إتمام حذف الحساب. يمكنكِ المحاولة مجدداً.'
+                                      : 'Could not complete account deletion. You can safely retry.')
+                                );
+                              } else {
+                                setShowDeleteAccountConfirm(false);
+                                setDeleteConfirmPhrase('');
+                                setDeletePassword('');
+                              }
+                            } finally {
+                              setDeleteBusy(false);
+                            }
+                          }}
+                          className="px-3.5 py-1.5 rounded-xl bg-rose-600 text-white font-bold text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-rose-700"
+                        >
+                          {deleteBusy
+                            ? language === 'ar'
+                              ? 'جارٍ الحذف...'
+                              : 'Deleting...'
+                            : language === 'ar'
+                            ? 'تأكيد حذف الحساب نهائياً'
+                            : 'Confirm Permanent Deletion'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
           );
         })()}

@@ -64,54 +64,88 @@ service cloud.firestore {
         && (arr.size() <= 11 || (arr[11] is string && arr[11].size() <= maxItemLen));
     }
 
-    function isStringListUpTo20(arr) {
+    function isStringListUpTo20Len(arr, maxItemLen) {
       return arr is list
         && arr.size() <= 20
-        && (arr.size() <= 0 || arr[0] is string)
-        && (arr.size() <= 1 || arr[1] is string)
-        && (arr.size() <= 2 || arr[2] is string)
-        && (arr.size() <= 3 || arr[3] is string)
-        && (arr.size() <= 4 || arr[4] is string)
-        && (arr.size() <= 5 || arr[5] is string)
-        && (arr.size() <= 6 || arr[6] is string)
-        && (arr.size() <= 7 || arr[7] is string)
-        && (arr.size() <= 8 || arr[8] is string)
-        && (arr.size() <= 9 || arr[9] is string)
-        && (arr.size() <= 10 || arr[10] is string)
-        && (arr.size() <= 11 || arr[11] is string)
-        && (arr.size() <= 12 || arr[12] is string)
-        && (arr.size() <= 13 || arr[13] is string)
-        && (arr.size() <= 14 || arr[14] is string)
-        && (arr.size() <= 15 || arr[15] is string)
-        && (arr.size() <= 16 || arr[16] is string)
-        && (arr.size() <= 17 || arr[17] is string)
-        && (arr.size() <= 18 || arr[18] is string)
-        && (arr.size() <= 19 || arr[19] is string);
+        && isStringListUpTo10(arr.size() <= 10 ? arr : arr[0:10], maxItemLen)
+        && (arr.size() <= 10 || isStringListUpTo10(arr[10:arr.size()], maxItemLen));
+    }
+
+    function isStringListUpTo60(arr, maxItemLen) {
+      return arr is list
+        && arr.size() <= 60
+        && isStringListUpTo20Len(arr.size() <= 20 ? arr : arr[0:20], maxItemLen)
+        && (arr.size() <= 20 || isStringListUpTo20Len(arr.size() <= 40 ? arr[20:arr.size()] : arr[20:40], maxItemLen))
+        && (arr.size() <= 40 || isStringListUpTo20Len(arr[40:arr.size()], maxItemLen));
+    }
+
+    function isValidIdListUpTo10(arr) {
+      return arr is list
+        && arr.size() <= 10
+        && (arr.size() <= 0 || isValidId(arr[0]))
+        && (arr.size() <= 1 || isValidId(arr[1]))
+        && (arr.size() <= 2 || isValidId(arr[2]))
+        && (arr.size() <= 3 || isValidId(arr[3]))
+        && (arr.size() <= 4 || isValidId(arr[4]))
+        && (arr.size() <= 5 || isValidId(arr[5]))
+        && (arr.size() <= 6 || isValidId(arr[6]))
+        && (arr.size() <= 7 || isValidId(arr[7]))
+        && (arr.size() <= 8 || isValidId(arr[8]))
+        && (arr.size() <= 9 || isValidId(arr[9]));
+    }
+
+    function isValidIdListUpTo50(arr) {
+      return arr is list
+        && arr.size() <= 50
+        && isValidIdListUpTo10(arr.size() <= 10 ? arr : arr[0:10])
+        && (arr.size() <= 10 || isValidIdListUpTo10(arr.size() <= 20 ? arr[10:arr.size()] : arr[10:20]))
+        && (arr.size() <= 20 || isValidIdListUpTo10(arr.size() <= 30 ? arr[20:arr.size()] : arr[20:30]))
+        && (arr.size() <= 30 || isValidIdListUpTo10(arr.size() <= 40 ? arr[30:arr.size()] : arr[30:40]))
+        && (arr.size() <= 40 || isValidIdListUpTo10(arr[40:arr.size()]));
+    }
+
+    function isValidIdListUpTo100(arr) {
+      return arr is list
+        && arr.size() <= 100
+        && isValidIdListUpTo50(arr.size() <= 50 ? arr : arr[0:50])
+        && (arr.size() <= 50 || isValidIdListUpTo50(arr[50:arr.size()]));
+    }
+
+    function isValidBenefitItem(item) {
+      return (item is string && item.size() >= 1 && item.size() <= 240)
+        || (
+          item is map
+          && item.keys().hasAll(['title', 'subtitle', 'icon'])
+          && item.keys().hasOnly(['title', 'subtitle', 'icon'])
+          && item.title is string && item.title.size() >= 1 && item.title.size() <= 120
+          && item.subtitle is string && item.subtitle.size() <= 240
+          && item.icon is string && item.icon.size() <= 64
+        );
     }
 
     function isBenefitListUpTo20(arr) {
       return arr is list
         && arr.size() <= 20
-        && (arr.size() <= 0 || arr[0] is string || arr[0] is map)
-        && (arr.size() <= 1 || arr[1] is string || arr[1] is map)
-        && (arr.size() <= 2 || arr[2] is string || arr[2] is map)
-        && (arr.size() <= 3 || arr[3] is string || arr[3] is map)
-        && (arr.size() <= 4 || arr[4] is string || arr[4] is map)
-        && (arr.size() <= 5 || arr[5] is string || arr[5] is map)
-        && (arr.size() <= 6 || arr[6] is string || arr[6] is map)
-        && (arr.size() <= 7 || arr[7] is string || arr[7] is map)
-        && (arr.size() <= 8 || arr[8] is string || arr[8] is map)
-        && (arr.size() <= 9 || arr[9] is string || arr[9] is map)
-        && (arr.size() <= 10 || arr[10] is string || arr[10] is map)
-        && (arr.size() <= 11 || arr[11] is string || arr[11] is map)
-        && (arr.size() <= 12 || arr[12] is string || arr[12] is map)
-        && (arr.size() <= 13 || arr[13] is string || arr[13] is map)
-        && (arr.size() <= 14 || arr[14] is string || arr[14] is map)
-        && (arr.size() <= 15 || arr[15] is string || arr[15] is map)
-        && (arr.size() <= 16 || arr[16] is string || arr[16] is map)
-        && (arr.size() <= 17 || arr[17] is string || arr[17] is map)
-        && (arr.size() <= 18 || arr[18] is string || arr[18] is map)
-        && (arr.size() <= 19 || arr[19] is string || arr[19] is map);
+        && (arr.size() <= 0 || isValidBenefitItem(arr[0]))
+        && (arr.size() <= 1 || isValidBenefitItem(arr[1]))
+        && (arr.size() <= 2 || isValidBenefitItem(arr[2]))
+        && (arr.size() <= 3 || isValidBenefitItem(arr[3]))
+        && (arr.size() <= 4 || isValidBenefitItem(arr[4]))
+        && (arr.size() <= 5 || isValidBenefitItem(arr[5]))
+        && (arr.size() <= 6 || isValidBenefitItem(arr[6]))
+        && (arr.size() <= 7 || isValidBenefitItem(arr[7]))
+        && (arr.size() <= 8 || isValidBenefitItem(arr[8]))
+        && (arr.size() <= 9 || isValidBenefitItem(arr[9]))
+        && (arr.size() <= 10 || isValidBenefitItem(arr[10]))
+        && (arr.size() <= 11 || isValidBenefitItem(arr[11]))
+        && (arr.size() <= 12 || isValidBenefitItem(arr[12]))
+        && (arr.size() <= 13 || isValidBenefitItem(arr[13]))
+        && (arr.size() <= 14 || isValidBenefitItem(arr[14]))
+        && (arr.size() <= 15 || isValidBenefitItem(arr[15]))
+        && (arr.size() <= 16 || isValidBenefitItem(arr[16]))
+        && (arr.size() <= 17 || isValidBenefitItem(arr[17]))
+        && (arr.size() <= 18 || isValidBenefitItem(arr[18]))
+        && (arr.size() <= 19 || isValidBenefitItem(arr[19]));
     }
 
     function isValidSharedShelfEntry(shelf) {
@@ -122,8 +156,7 @@ service cloud.firestore {
         && shelf.name is string && shelf.name.size() >= 1 && shelf.name.size() <= 80
         && (!('description' in shelf) || (shelf.description is string && shelf.description.size() <= 300))
         && (!('coverImage' in shelf) || (shelf.coverImage is string && shelf.coverImage.size() <= 500))
-        && shelf.productIds is list && shelf.productIds.size() <= 100
-        && (shelf.productIds.size() == 0 || shelf.productIds[0] is string)
+        && isValidIdListUpTo100(shelf.productIds)
         && (!('createdAt' in shelf) || (shelf.createdAt is string && shelf.createdAt.size() <= 64));
     }
 
@@ -155,6 +188,60 @@ service cloud.firestore {
         && (shelves.size() <= 22 || isValidSharedShelfEntry(shelves[22]))
         && (shelves.size() <= 23 || isValidSharedShelfEntry(shelves[23]))
         && (shelves.size() <= 24 || isValidSharedShelfEntry(shelves[24]));
+    }
+
+    function isValidLegacyComment(c) {
+      return c is map
+        && c.keys().hasAll(['id', 'text'])
+        && c.keys().hasOnly([
+          'id', 'postId', 'authorUid', 'userName', 'userAvatar', 'text',
+          'timestamp', 'createdAtMs', 'isEdited', 'isAuthor', 'likesCount', 'isLiked', 'replies'
+        ])
+        && c.id is string && c.id.size() >= 1 && c.id.size() <= 128
+        && c.text is string && c.text.size() >= 1 && c.text.size() <= 1000
+        && (!('postId' in c) || (c.postId is string && c.postId.size() <= 128))
+        && (!('authorUid' in c) || (c.authorUid is string && c.authorUid.size() <= 128))
+        && (!('userName' in c) || (c.userName is string && c.userName.size() <= 80))
+        && (!('userAvatar' in c) || (c.userAvatar is string && c.userAvatar.size() <= 500))
+        && (!('timestamp' in c) || (c.timestamp is string && c.timestamp.size() <= 64))
+        && (!('createdAtMs' in c) || (c.createdAtMs is number && c.createdAtMs >= 0))
+        && (!('isEdited' in c) || c.isEdited is bool)
+        && (!('isAuthor' in c) || c.isAuthor is bool)
+        && (!('likesCount' in c) || (c.likesCount is number && c.likesCount >= 0))
+        && (!('isLiked' in c) || c.isLiked is bool)
+        && (!('replies' in c) || (c.replies is list && c.replies.size() <= 50));
+    }
+
+    function isValidLegacyCommentsUpTo10(arr) {
+      return arr is list
+        && arr.size() <= 10
+        && (arr.size() <= 0 || isValidLegacyComment(arr[0]))
+        && (arr.size() <= 1 || isValidLegacyComment(arr[1]))
+        && (arr.size() <= 2 || isValidLegacyComment(arr[2]))
+        && (arr.size() <= 3 || isValidLegacyComment(arr[3]))
+        && (arr.size() <= 4 || isValidLegacyComment(arr[4]))
+        && (arr.size() <= 5 || isValidLegacyComment(arr[5]))
+        && (arr.size() <= 6 || isValidLegacyComment(arr[6]))
+        && (arr.size() <= 7 || isValidLegacyComment(arr[7]))
+        && (arr.size() <= 8 || isValidLegacyComment(arr[8]))
+        && (arr.size() <= 9 || isValidLegacyComment(arr[9]));
+    }
+
+    function isValidLegacyCommentsUpTo50(arr) {
+      return arr is list
+        && arr.size() <= 50
+        && isValidLegacyCommentsUpTo10(arr.size() <= 10 ? arr : arr[0:10])
+        && (arr.size() <= 10 || isValidLegacyCommentsUpTo10(arr.size() <= 20 ? arr[10:arr.size()] : arr[10:20]))
+        && (arr.size() <= 20 || isValidLegacyCommentsUpTo10(arr.size() <= 30 ? arr[20:arr.size()] : arr[20:30]))
+        && (arr.size() <= 30 || isValidLegacyCommentsUpTo10(arr.size() <= 40 ? arr[30:arr.size()] : arr[30:40]))
+        && (arr.size() <= 40 || isValidLegacyCommentsUpTo10(arr[40:arr.size()]));
+    }
+
+    function isValidLegacyCommentsUpTo100(arr) {
+      return arr is list
+        && arr.size() <= 100
+        && isValidLegacyCommentsUpTo50(arr.size() <= 50 ? arr : arr[0:50])
+        && (arr.size() <= 50 || isValidLegacyCommentsUpTo50(arr[50:arr.size()]));
     }
 
     // 3. Entity Validation Blueprints (No existing()/diff() inside create/shared validators)
@@ -201,6 +288,280 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // P0 Stage 2 Private Subcollection Validators (No arbitrary maps, no [0]-only list checks)
+    function isValidUserShelf(data, shelfId) {
+      return data.keys().hasAll(['id', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'coverImage', 'deletingAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == shelfId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 600))
+        && (!('deletingAt' in data) || data.deletingAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserShelfItem(data, shelfId, productId) {
+      return data.keys().hasAll(['shelfId', 'productId', 'addedAt'])
+        && data.keys().hasOnly(['shelfId', 'productId', 'addedAt'])
+        && isValidId(data.shelfId)
+        && data.shelfId == shelfId
+        && isValidId(data.productId)
+        && data.productId == productId
+        && data.addedAt is timestamp;
+    }
+
+    function isValidUserLibraryMeta(data, productId) {
+      return data.keys().hasAll(['productId', 'personalNote', 'alreadyOwned', 'updatedAt'])
+        && data.keys().hasOnly(['productId', 'personalNote', 'alreadyOwned', 'deletingAt', 'updatedAt'])
+        && isValidId(data.productId)
+        && data.productId == productId
+        && data.personalNote is string && data.personalNote.size() <= 600
+        && data.alreadyOwned is bool
+        && (!('deletingAt' in data) || data.deletingAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserExperienceLog(data, productId, logId) {
+      return data.keys().hasAll(['id', 'productId', 'date', 'text', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'productId', 'date', 'text', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == logId
+        && isValidId(data.productId)
+        && data.productId == productId
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 32
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserConflictingNote(data, productId, conflictId) {
+      return data.keys().hasAll(['id', 'productId', 'sourceId', 'note', 'recordedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'productId', 'sourceId', 'note', 'recordedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == conflictId
+        && isValidId(data.productId)
+        && data.productId == productId
+        && isValidId(data.sourceId)
+        && data.note is string && data.note.size() >= 1 && data.note.size() <= 600
+        && (data.recordedAt == null || (data.recordedAt is string && data.recordedAt.size() >= 1 && data.recordedAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTasteDnaDoc(data) {
+      return data.keys().hasAll([
+          'prefId', 'interests', 'skinType', 'skinConcerns', 'fragrancePrefs',
+          'texturePrefs', 'budgetMaxEgp', 'avoidIngredients',
+          'onboardingCompleted', 'onboardingDismissed', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'prefId', 'interests', 'skinType', 'skinConcerns', 'fragrancePrefs',
+          'texturePrefs', 'budgetMaxEgp', 'avoidIngredients',
+          'onboardingCompleted', 'onboardingDismissed', 'deletingAt', 'updatedAt'
+        ])
+        && data.prefId == 'taste_dna'
+        && data.interests is list && data.interests.size() <= 5
+        && data.interests.hasOnly(['Skincare', 'Fragrance', 'Haircare', 'Makeup', 'Body'])
+        && data.skinType in ['All', 'Oily', 'Dry', 'Combination', 'Sensitive', 'Normal']
+        && data.skinConcerns is list && data.skinConcerns.size() <= 7
+        && data.skinConcerns.hasOnly(['hydration', 'barrier_repair', 'acne', 'pigmentation', 'oil_control', 'sun_protection', 'scalp_care'])
+        && data.fragrancePrefs is list && data.fragrancePrefs.size() <= 6
+        && data.fragrancePrefs.hasOnly(['floral', 'oud_woody', 'fresh_citrus', 'gourmand_vanilla', 'musky_amber', 'fragrance_free'])
+        && data.texturePrefs is list && data.texturePrefs.size() <= 4
+        && data.texturePrefs.hasOnly(['gel_water', 'lightweight_serum', 'rich_cream', 'mist_spray'])
+        && (data.budgetMaxEgp == null || (data.budgetMaxEgp is number && data.budgetMaxEgp >= 0 && data.budgetMaxEgp <= 100000))
+        && data.avoidIngredients is list && data.avoidIngredients.size() <= 6
+        && data.avoidIngredients.hasOnly(['Fragrance', 'Alcohol', 'Essential Oil', 'Retinol', 'Glycolic', 'Sulfate'])
+        && data.onboardingCompleted is bool
+        && data.onboardingDismissed is bool
+        && (!('deletingAt' in data) || data.deletingAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReminderPrefsDoc(data) {
+      return data.keys().hasAll(['prefId', 'weeklyRoutineCheckIn', 'discoveryDigest', 'updatedAt'])
+        && data.keys().hasOnly(['prefId', 'weeklyRoutineCheckIn', 'discoveryDigest', 'deletingAt', 'updatedAt'])
+        && data.prefId == 'reminder_prefs'
+        && data.weeklyRoutineCheckIn is bool
+        && data.discoveryDigest is bool
+        && (!('deletingAt' in data) || data.deletingAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyDiscoveryDoc(data) {
+      return data.keys().hasAll(['prefId', 'dateKey', 'updatedAt'])
+        && data.keys().hasOnly(['prefId', 'dateKey', 'deletingAt', 'updatedAt'])
+        && data.prefId == 'daily_discovery'
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && (!('deletingAt' in data) || data.deletingAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnalyticsOptOutDoc(data) {
+      return data.keys().hasAll(['prefId', 'optedOut', 'updatedAt'])
+        && data.keys().hasOnly(['prefId', 'optedOut', 'deletingAt', 'updatedAt'])
+        && data.prefId == 'analytics_opt_out'
+        && data.optedOut is bool
+        && (!('deletingAt' in data) || data.deletingAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPreferenceDoc(data, prefId) {
+      return (prefId == 'taste_dna' && isValidTasteDnaDoc(data))
+        || (prefId == 'reminder_prefs' && isValidReminderPrefsDoc(data))
+        || (prefId == 'daily_discovery' && isValidDailyDiscoveryDoc(data))
+        || (prefId == 'analytics_opt_out' && isValidAnalyticsOptOutDoc(data));
+    }
+
+    // Update-only validator (uses diff(); never called by create)
+    function isValidPreferenceUpdate(newData, oldData, prefId) {
+      return (prefId == 'taste_dna' && newData.diff(oldData).affectedKeys().hasOnly([
+          'interests', 'skinType', 'skinConcerns', 'fragrancePrefs',
+          'texturePrefs', 'budgetMaxEgp', 'avoidIngredients',
+          'onboardingCompleted', 'onboardingDismissed', 'updatedAt'
+        ]))
+        || (prefId == 'reminder_prefs' && newData.diff(oldData).affectedKeys().hasOnly([
+          'weeklyRoutineCheckIn', 'discoveryDigest', 'updatedAt'
+        ]))
+        || (prefId == 'daily_discovery' && newData.diff(oldData).affectedKeys().hasOnly([
+          'dateKey', 'updatedAt'
+        ]))
+        || (prefId == 'analytics_opt_out' && newData.diff(oldData).affectedKeys().hasOnly([
+          'optedOut', 'updatedAt'
+        ]));
+    }
+
+    function isValidTasteFavoriteBrand(data, brandId) {
+      return data.keys().hasAll(['brandId', 'brandName', 'createdAt'])
+        && data.keys().hasOnly(['brandId', 'brandName', 'createdAt'])
+        && isValidId(data.brandId)
+        && data.brandId == brandId
+        && data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTasteDislikedTrait(data, traitId) {
+      return data.keys().hasAll(['id', 'label', 'createdAt'])
+        && data.keys().hasOnly(['id', 'label', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == traitId
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTasteInteractionWeight(data, weightId) {
+      return data.keys().hasAll(['id', 'dimension', 'key', 'weight', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'dimension', 'key', 'weight', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == weightId
+        && data.dimension in ['category', 'brand', 'ingredient']
+        && data.key is string && data.key.size() >= 1 && data.key.size() <= 120
+        && data.weight is number && data.weight >= -15 && data.weight <= 25
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTasteInteractionHistory(data, eventId) {
+      return data.keys().hasAll(['id', 'productId', 'action', 'recordedAt', 'createdAt'])
+        && data.keys().hasOnly(['id', 'productId', 'action', 'recordedAt', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == eventId
+        && isValidId(data.productId)
+        && data.action in ['favorite', 'recommend', 'maybe', 'skip', 'wishlist', 'owned', 'view', 'dismiss_daily']
+        && data.recordedAt is string && data.recordedAt.size() >= 1 && data.recordedAt.size() <= 64
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDailyDismissal(data, productId) {
+      return data.keys().hasAll(['productId', 'dateKey', 'dismissedAt', 'updatedAt'])
+        && data.keys().hasOnly(['productId', 'dateKey', 'dismissedAt', 'updatedAt'])
+        && isValidId(data.productId)
+        && data.productId == productId
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.dismissedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdvisorSession(data, sessionId) {
+      return data.keys().hasAll(['id', 'title', 'messageCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'messageCount', 'deletingAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == sessionId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 60
+        && (!('deletingAt' in data) || data.deletingAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShelfScanSummary(summary) {
+      return summary is map
+        && summary.keys().hasAll(['detectedCount', 'itemsLabel', 'gapsCount'])
+        && summary.keys().hasOnly(['detectedCount', 'itemsLabel', 'gapsCount'])
+        && summary.detectedCount is int && summary.detectedCount >= 0 && summary.detectedCount <= 50
+        && summary.itemsLabel is string && summary.itemsLabel.size() <= 400
+        && summary.gapsCount is int && summary.gapsCount >= 0 && summary.gapsCount <= 20;
+    }
+
+    function isValidAdvisorMessage(data, sessionId, messageId) {
+      return data.keys().hasAll(['id', 'sessionId', 'seq', 'role', 'text', 'timestamp', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'sessionId', 'seq', 'role', 'text', 'timestamp',
+          'topic', 'needsClarification', 'pendingClarification',
+          'source', 'fallbackReason', 'redFlag', 'redFlagTitle',
+          'shelfScanSummary', 'deletingAt', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == messageId
+        && isValidId(data.sessionId)
+        && data.sessionId == sessionId
+        && data.seq is int && data.seq >= 0 && data.seq <= 1000
+        && data.role in ['assistant', 'user']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 4000
+        && data.timestamp is string && data.timestamp.size() >= 1 && data.timestamp.size() <= 64
+        && (!('topic' in data) || (data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 64 && data.topic.matches('^[a-z0-9_\\-]+$')))
+        && (!('needsClarification' in data) || data.needsClarification is bool)
+        && (!('pendingClarification' in data) || data.pendingClarification == null || data.pendingClarification in [
+          'general_subject', 'product_disambiguation', 'product_name', 'product_goal',
+          'shine_subject', 'facial_shine_detail', 'gaps_area', 'acne_type',
+          'routine_skintype', 'hair_area', 'shelf_item'
+        ])
+        && (!('source' in data) || data.source in ['gemini', 'openrouter', 'groq', 'advisor_engine'])
+        && (!('fallbackReason' in data) || data.fallbackReason == null || data.fallbackReason in ['quota_exhausted', 'timeout', 'unavailable'])
+        && (!('redFlag' in data) || data.redFlag is bool)
+        && (!('redFlagTitle' in data) || (data.redFlagTitle is string && data.redFlagTitle.size() <= 160))
+        && (!('shelfScanSummary' in data) || isValidShelfScanSummary(data.shelfScanSummary))
+        && (!('deletingAt' in data) || data.deletingAt is timestamp)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdvisorRecommendation(data, messageId, productId) {
+      return data.keys().hasAll(['messageId', 'productId', 'rationale', 'createdAt'])
+        && data.keys().hasOnly(['messageId', 'productId', 'rationale', 'createdAt'])
+        && isValidId(data.messageId)
+        && data.messageId == messageId
+        && isValidId(data.productId)
+        && data.productId == productId
+        && data.rationale is string && data.rationale.size() >= 1 && data.rationale.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdvisorConflictNotice(data, messageId, noticeId) {
+      return data.keys().hasAll(['id', 'messageId', 'severity', 'titleEn', 'titleAr', 'detailEn', 'detailAr', 'createdAt'])
+        && data.keys().hasOnly(['id', 'messageId', 'severity', 'titleEn', 'titleAr', 'detailEn', 'detailAr', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == noticeId
+        && isValidId(data.messageId)
+        && data.messageId == messageId
+        && data.severity in ['caution', 'info']
+        && data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 200
+        && data.titleAr is string && data.titleAr.size() >= 1 && data.titleAr.size() <= 200
+        && data.detailEn is string && data.detailEn.size() >= 1 && data.detailEn.size() <= 600
+        && data.detailAr is string && data.detailAr.size() >= 1 && data.detailAr.size() <= 600
+        && data.createdAt is timestamp;
+    }
+
     function isValidProduct(data) {
       return data.keys().hasAll(['id', 'name', 'brand', 'category'])
         && data.keys().hasOnly([
@@ -229,9 +590,9 @@ service cloud.firestore {
         && (!('skinTypes' in data) || isStringListUpTo10(data.skinTypes, 40))
         && (!('galleryUrls' in data) || isStringListUpTo10(data.galleryUrls, 600))
         && (!('benefits' in data) || isBenefitListUpTo20(data.benefits))
-        && (!('ingredients' in data) || (data.ingredients is list && data.ingredients.size() <= 60 && (data.ingredients.size() == 0 || data.ingredients[0] is string)))
-        && (!('claims' in data) || isStringListUpTo20(data.claims))
-        && (!('limitations' in data) || isStringListUpTo20(data.limitations))
+        && (!('ingredients' in data) || isStringListUpTo60(data.ingredients, 120))
+        && (!('claims' in data) || isStringListUpTo20Len(data.claims, 300))
+        && (!('limitations' in data) || isStringListUpTo20Len(data.limitations, 300))
         && (!('availabilityStatus' in data) || data.availabilityStatus in ['in_stock', 'out_of_stock', 'unavailable']);
     }
 
@@ -267,12 +628,17 @@ service cloud.firestore {
         && data.isPublic is bool
         && data.shareWishlist is bool
         && data.shareShelves is bool
-        // CEL limitation: Firestore rules cannot iterate arbitrary map values in data.ranks;
-        // ranks keys/statuses are further validated by client read/write normalization.
         && data.ranks is map && data.ranks.size() <= 500
+        && data.ranks.values().hasOnly(['favorite', 'recommend', 'maybe', 'skip', 'wishlist', 'unranked'])
         && isValidSharedShelvesList(data.shelves)
         && (!('ecoPoints' in data) || (data.ecoPoints is number && data.ecoPoints >= 0))
         && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedImageUrl(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (val.size() == 0 || val.matches('^(https://|/assets/).+'));
     }
 
     function isValidFeedPostShape(data) {
@@ -291,14 +657,26 @@ service cloud.firestore {
         && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128
         && data.tier in ['favorite', 'recommend', 'maybe', 'skip']
         && data.likesCount is number && data.likesCount >= 0
-        && data.comments is list && data.comments.size() <= 100 && (data.comments.size() == 0 || data.comments[0] is map)
-        && (!('userAvatar' in data) || (data.userAvatar is string && data.userAvatar.size() <= 500))
+        && isValidLegacyCommentsUpTo100(data.comments)
+        && (!('userAvatar' in data) || isValidFeedImageUrl(data.userAvatar, 500))
         && (!('userCity' in data) || (data.userCity is string && data.userCity.size() <= 80))
         && (!('userTag' in data) || (data.userTag is string && data.userTag.size() <= 80))
         && (!('isVerified' in data) || data.isVerified is bool)
+        && (!('timestamp' in data) || (data.timestamp is string && data.timestamp.size() <= 64))
+        && (!('productName' in data) || (data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 200))
+        && (!('productBrand' in data) || (data.productBrand is string && data.productBrand.size() >= 1 && data.productBrand.size() <= 120))
+        && (!('productImage' in data) || isValidFeedImageUrl(data.productImage, 600))
+        && (!('beforeImage' in data) || data.beforeImage == null || isValidFeedImageUrl(data.beforeImage, 600))
+        && (!('afterImage' in data) || data.afterImage == null || isValidFeedImageUrl(data.afterImage, 600))
+        && (!('benefitTag' in data) || (data.benefitTag is string && data.benefitTag.size() <= 120))
+        && (!('rating' in data) || data.rating == null || (data.rating is number && data.rating >= 0 && data.rating <= 5))
+        && (!('samplePriceEgp' in data) || data.samplePriceEgp == null || (data.samplePriceEgp is number && data.samplePriceEgp >= 0 && data.samplePriceEgp <= 100000))
         && (!('isLiked' in data) || data.isLiked is bool)
         && (!('isFollowed' in data) || data.isFollowed is bool)
         && (!('showTranslation' in data) || data.showTranslation is bool)
+        && (!('usageDuration' in data) || data.usageDuration == null || data.usageDuration in ['< 1 week', '1-4 weeks', '1-3 months', '3+ months'])
+        && (!('reviewerSkinType' in data) || data.reviewerSkinType == null || data.reviewerSkinType in ['Oily', 'Dry', 'Sensitive', 'Combination', 'All'])
+        && (!('acquisitionType' in data) || data.acquisitionType == null || data.acquisitionType in ['self_purchased', 'sample', 'gifted'])
         && (!('isSponsored' in data) || data.isSponsored is bool)
         && (!('reviewTextEn' in data) || (data.reviewTextEn is string && data.reviewTextEn.size() <= 2000))
         && (!('reviewTextAr' in data) || (data.reviewTextAr is string && data.reviewTextAr.size() <= 2000))
@@ -312,7 +690,7 @@ service cloud.firestore {
         && data.id == postId
         && data.keys().hasAll(['authorUid', 'createdAt', 'updatedAt'])
         && isValidId(data.authorUid)
-        && data.authorUid == request.auth.uid
+        && (data.authorUid == request.auth.uid || isAdmin())
         && data.likesCount == 0
         && (!('isLiked' in data) || data.isLiked == false)
         && data.comments.size() == 0
@@ -426,7 +804,7 @@ service cloud.firestore {
             )
           )
         );
-      // Two-phase locked owner-only delete (blocks admin and accidental un-locked parent delete)
+      // Owner-only two-phase deletion lock: requires `deletingAt` set beforehand; blocks admin delete.
       allow delete: if isValidId(uid)
         && isOwner(uid)
         && 'deletingAt' in existing()
@@ -459,6 +837,430 @@ service cloud.firestore {
             )
           );
         allow delete: if isValidId(uid) && isValidId(productId) && (isOwner(uid) || isAdmin());
+      }
+
+      // Personal Shelves & Shelf Items (Strictly Owner-Only: no isAdmin(), no isVerified())
+      match /shelves/{shelfId} {
+        allow get: if isValidId(uid) && isValidId(shelfId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid)
+          && isValidId(shelfId)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+          && !('deletingAt' in incoming())
+          && isValidUserShelf(incoming(), shelfId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid)
+          && isValidId(shelfId)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && isValidUserShelf(incoming(), shelfId)
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && !('deletingAt' in existing())
+          && (
+            (
+              'deletingAt' in incoming()
+              && incoming().deletingAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['deletingAt', 'updatedAt'])
+            ) ||
+            (
+              !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+              && !('deletingAt' in incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'coverImage', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(uid)
+          && isValidId(shelfId)
+          && isOwner(uid)
+          && 'deletingAt' in existing()
+          && existing().deletingAt is timestamp;
+
+        match /items/{productId} {
+          allow get: if isValidId(uid) && isValidId(shelfId) && isValidId(productId) && isOwner(uid);
+          allow list: if isValidId(uid) && isValidId(shelfId) && isOwner(uid);
+          allow create: if isValidId(uid)
+            && isValidId(shelfId)
+            && isValidId(productId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/shelves/$(shelfId))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/shelves/$(shelfId)).data)
+            && isValidUserShelfItem(incoming(), shelfId, productId)
+            && incoming().addedAt == request.time;
+          allow update: if false;
+          allow delete: if isValidId(uid) && isValidId(shelfId) && isValidId(productId) && isOwner(uid);
+        }
+      }
+
+      // Personal Library Notes, Ownership & Typed Log/Conflict Subcollections (Strictly Owner-Only)
+      match /library_meta/{productId} {
+        allow get: if isValidId(uid) && isValidId(productId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid)
+          && isValidId(productId)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+          && !('deletingAt' in incoming())
+          && isValidUserLibraryMeta(incoming(), productId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid)
+          && isValidId(productId)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && isValidUserLibraryMeta(incoming(), productId)
+          && incoming().productId == existing().productId
+          && incoming().updatedAt == request.time
+          && !('deletingAt' in existing())
+          && (
+            (
+              'deletingAt' in incoming()
+              && incoming().deletingAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['deletingAt', 'updatedAt'])
+            ) ||
+            (
+              !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+              && !('deletingAt' in incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['personalNote', 'alreadyOwned', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(uid)
+          && isValidId(productId)
+          && isOwner(uid)
+          && 'deletingAt' in existing()
+          && existing().deletingAt is timestamp;
+
+        match /experience_logs/{logId} {
+          allow get: if isValidId(uid) && isValidId(productId) && isValidId(logId) && isOwner(uid);
+          allow list: if isValidId(uid) && isValidId(productId) && isOwner(uid);
+          allow create: if isValidId(uid)
+            && isValidId(productId)
+            && isValidId(logId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/library_meta/$(productId))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/library_meta/$(productId)).data)
+            && isValidUserExperienceLog(incoming(), productId, logId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isValidId(uid)
+            && isValidId(productId)
+            && isValidId(logId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/library_meta/$(productId))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/library_meta/$(productId)).data)
+            && isValidUserExperienceLog(incoming(), productId, logId)
+            && incoming().id == existing().id
+            && incoming().productId == existing().productId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'text', 'updatedAt']);
+          allow delete: if isValidId(uid) && isValidId(productId) && isValidId(logId) && isOwner(uid);
+        }
+
+        match /conflicting_notes/{conflictId} {
+          allow get: if isValidId(uid) && isValidId(productId) && isValidId(conflictId) && isOwner(uid);
+          allow list: if isValidId(uid) && isValidId(productId) && isOwner(uid);
+          allow create: if isValidId(uid)
+            && isValidId(productId)
+            && isValidId(conflictId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/library_meta/$(productId))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/library_meta/$(productId)).data)
+            && isValidUserConflictingNote(incoming(), productId, conflictId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isValidId(uid)
+            && isValidId(productId)
+            && isValidId(conflictId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/library_meta/$(productId))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/library_meta/$(productId)).data)
+            && isValidUserConflictingNote(incoming(), productId, conflictId)
+            && incoming().id == existing().id
+            && incoming().productId == existing().productId
+            && incoming().sourceId == existing().sourceId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['note', 'recordedAt', 'updatedAt']);
+          allow delete: if isValidId(uid) && isValidId(productId) && isValidId(conflictId) && isOwner(uid);
+        }
+      }
+
+      // Personal Taste DNA & Preferences (Explicit Schema per prefId; Strictly Owner-Only)
+      match /preferences/{prefId} {
+        allow get: if isValidId(uid) && isValidSlug(prefId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid)
+          && isValidSlug(prefId)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+          && !('deletingAt' in incoming())
+          && isValidPreferenceDoc(incoming(), prefId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid)
+          && isValidSlug(prefId)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && isValidPreferenceDoc(incoming(), prefId)
+          && incoming().prefId == existing().prefId
+          && incoming().updatedAt == request.time
+          && !('deletingAt' in existing())
+          && (
+            (
+              'deletingAt' in incoming()
+              && incoming().deletingAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['deletingAt', 'updatedAt'])
+            ) ||
+            (
+              !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+              && !('deletingAt' in incoming())
+              && isValidPreferenceUpdate(incoming(), existing(), prefId)
+            )
+          );
+        allow delete: if isValidId(uid)
+          && prefId in ['taste_dna', 'reminder_prefs', 'daily_discovery', 'analytics_opt_out']
+          && isOwner(uid)
+          && 'deletingAt' in existing()
+          && existing().deletingAt is timestamp;
+
+        match /favorite_brands/{brandId} {
+          allow get: if isValidId(uid) && prefId == 'taste_dna' && isValidId(brandId) && isOwner(uid);
+          allow list: if isValidId(uid) && prefId == 'taste_dna' && isOwner(uid);
+          allow create: if isValidId(uid)
+            && prefId == 'taste_dna'
+            && isValidId(brandId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/preferences/taste_dna)
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/preferences/taste_dna).data)
+            && isValidTasteFavoriteBrand(incoming(), brandId)
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isValidId(uid) && prefId == 'taste_dna' && isValidId(brandId) && isOwner(uid);
+        }
+
+        match /disliked_traits/{traitId} {
+          allow get: if isValidId(uid) && prefId == 'taste_dna' && isValidId(traitId) && isOwner(uid);
+          allow list: if isValidId(uid) && prefId == 'taste_dna' && isOwner(uid);
+          allow create: if isValidId(uid)
+            && prefId == 'taste_dna'
+            && isValidId(traitId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/preferences/taste_dna)
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/preferences/taste_dna).data)
+            && isValidTasteDislikedTrait(incoming(), traitId)
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isValidId(uid) && prefId == 'taste_dna' && isValidId(traitId) && isOwner(uid);
+        }
+
+        match /interaction_weights/{weightId} {
+          allow get: if isValidId(uid) && prefId == 'taste_dna' && isValidId(weightId) && isOwner(uid);
+          allow list: if isValidId(uid) && prefId == 'taste_dna' && isOwner(uid);
+          allow create: if isValidId(uid)
+            && prefId == 'taste_dna'
+            && isValidId(weightId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/preferences/taste_dna)
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/preferences/taste_dna).data)
+            && isValidTasteInteractionWeight(incoming(), weightId)
+            && incoming().updatedAt == request.time;
+          allow update: if isValidId(uid)
+            && prefId == 'taste_dna'
+            && isValidId(weightId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/preferences/taste_dna)
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/preferences/taste_dna).data)
+            && isValidTasteInteractionWeight(incoming(), weightId)
+            && incoming().id == existing().id
+            && incoming().dimension == existing().dimension
+            && incoming().key == existing().key
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['weight', 'updatedAt']);
+          allow delete: if isValidId(uid) && prefId == 'taste_dna' && isValidId(weightId) && isOwner(uid);
+        }
+
+        match /interaction_history/{eventId} {
+          allow get: if isValidId(uid) && prefId == 'taste_dna' && isValidId(eventId) && isOwner(uid);
+          allow list: if isValidId(uid) && prefId == 'taste_dna' && isOwner(uid);
+          allow create: if isValidId(uid)
+            && prefId == 'taste_dna'
+            && isValidId(eventId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/preferences/taste_dna)
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/preferences/taste_dna).data)
+            && isValidTasteInteractionHistory(incoming(), eventId)
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isValidId(uid) && prefId == 'taste_dna' && isValidId(eventId) && isOwner(uid);
+        }
+
+        match /dismissals/{productId} {
+          allow get: if isValidId(uid) && prefId == 'daily_discovery' && isValidId(productId) && isOwner(uid);
+          allow list: if isValidId(uid) && prefId == 'daily_discovery' && isOwner(uid);
+          allow create: if isValidId(uid)
+            && prefId == 'daily_discovery'
+            && isValidId(productId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/preferences/daily_discovery)
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/preferences/daily_discovery).data)
+            && isValidDailyDismissal(incoming(), productId)
+            && incoming().dismissedAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isValidId(uid)
+            && prefId == 'daily_discovery'
+            && isValidId(productId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/preferences/daily_discovery)
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/preferences/daily_discovery).data)
+            && isValidDailyDismissal(incoming(), productId)
+            && incoming().productId == existing().productId
+            && incoming().dismissedAt == existing().dismissedAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['dateKey', 'updatedAt']);
+          allow delete: if isValidId(uid) && prefId == 'daily_discovery' && isValidId(productId) && isOwner(uid);
+        }
+      }
+
+      // Personal AI Beauty Advisor Sessions & Typed Turn/Recommendation Subcollections (Strictly Owner-Only)
+      match /advisor_sessions/{sessionId} {
+        allow get: if isValidId(uid) && isValidId(sessionId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid)
+          && isValidId(sessionId)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+          && !('deletingAt' in incoming())
+          && isValidAdvisorSession(incoming(), sessionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid)
+          && isValidId(sessionId)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && isValidAdvisorSession(incoming(), sessionId)
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && !('deletingAt' in existing())
+          && (
+            (
+              'deletingAt' in incoming()
+              && incoming().deletingAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['deletingAt', 'updatedAt'])
+            ) ||
+            (
+              !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+              && !('deletingAt' in incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'messageCount', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(uid)
+          && isValidId(sessionId)
+          && isOwner(uid)
+          && 'deletingAt' in existing()
+          && existing().deletingAt is timestamp;
+
+        match /messages/{messageId} {
+          allow get: if isValidId(uid) && isValidId(sessionId) && isValidId(messageId) && isOwner(uid);
+          allow list: if isValidId(uid) && isValidId(sessionId) && isOwner(uid);
+          allow create: if isValidId(uid)
+            && isValidId(sessionId)
+            && isValidId(messageId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+            && exists(/databases/$(database)/documents/users/$(uid)/advisor_sessions/$(sessionId))
+            && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/advisor_sessions/$(sessionId)).data)
+            && !('deletingAt' in incoming())
+            && isValidAdvisorMessage(incoming(), sessionId, messageId)
+            && incoming().createdAt == request.time;
+          // One-way deletion lock transition only (prevents editing message content or un-locking)
+          allow update: if isValidId(uid)
+            && isValidId(sessionId)
+            && isValidId(messageId)
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && isValidAdvisorMessage(incoming(), sessionId, messageId)
+            && !('deletingAt' in existing())
+            && 'deletingAt' in incoming()
+            && incoming().deletingAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['deletingAt']);
+          allow delete: if isValidId(uid)
+            && isValidId(sessionId)
+            && isValidId(messageId)
+            && isOwner(uid)
+            && 'deletingAt' in existing()
+            && existing().deletingAt is timestamp;
+
+          match /recommendations/{productId} {
+            allow get: if isValidId(uid) && isValidId(sessionId) && isValidId(messageId) && isValidId(productId) && isOwner(uid);
+            allow list: if isValidId(uid) && isValidId(sessionId) && isValidId(messageId) && isOwner(uid);
+            allow create: if isValidId(uid)
+              && isValidId(sessionId)
+              && isValidId(messageId)
+              && isValidId(productId)
+              && isOwner(uid)
+              && exists(/databases/$(database)/documents/users/$(uid))
+              && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+              && exists(/databases/$(database)/documents/users/$(uid)/advisor_sessions/$(sessionId))
+              && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/advisor_sessions/$(sessionId)).data)
+              && exists(/databases/$(database)/documents/users/$(uid)/advisor_sessions/$(sessionId)/messages/$(messageId))
+              && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/advisor_sessions/$(sessionId)/messages/$(messageId)).data)
+              && isValidAdvisorRecommendation(incoming(), messageId, productId)
+              && incoming().createdAt == request.time;
+            allow update: if false;
+            allow delete: if isValidId(uid) && isValidId(sessionId) && isValidId(messageId) && isValidId(productId) && isOwner(uid);
+          }
+
+          match /conflict_notices/{noticeId} {
+            allow get: if isValidId(uid) && isValidId(sessionId) && isValidId(messageId) && isValidId(noticeId) && isOwner(uid);
+            allow list: if isValidId(uid) && isValidId(sessionId) && isValidId(messageId) && isOwner(uid);
+            allow create: if isValidId(uid)
+              && isValidId(sessionId)
+              && isValidId(messageId)
+              && isValidId(noticeId)
+              && isOwner(uid)
+              && exists(/databases/$(database)/documents/users/$(uid))
+              && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+              && exists(/databases/$(database)/documents/users/$(uid)/advisor_sessions/$(sessionId))
+              && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/advisor_sessions/$(sessionId)).data)
+              && exists(/databases/$(database)/documents/users/$(uid)/advisor_sessions/$(sessionId)/messages/$(messageId))
+              && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)/advisor_sessions/$(sessionId)/messages/$(messageId)).data)
+              && isValidAdvisorConflictNotice(incoming(), messageId, noticeId)
+              && incoming().createdAt == request.time;
+            allow update: if false;
+            allow delete: if isValidId(uid) && isValidId(sessionId) && isValidId(messageId) && isValidId(noticeId) && isOwner(uid);
+          }
+        }
       }
     }
 
@@ -555,6 +1357,11 @@ service cloud.firestore {
             && existing().authorUid == request.auth.uid
             && incoming().authorUid == existing().authorUid
             && incoming().createdAt == existing().createdAt
+            && (
+              !('isVerified' in existing())
+              || existing().isVerified == false
+              || !incoming().diff(existing()).affectedKeys().hasAny(['userName', 'userAvatar'])
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'userName', 'userAvatar', 'userCity', 'userTag', 'tier', 'rating',
               'reviewTextEn', 'reviewTextAr', 'likedAspects', 'dislikedAspects',
@@ -594,6 +1401,14 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/feed_posts/$(postId))
           && isValidFeedComment(incoming(), postId, commentId)
           && incoming().authorUid == request.auth.uid
+          && (
+            !('isAuthor' in incoming())
+            || incoming().isAuthor == false
+            || (
+              'authorUid' in get(/databases/$(database)/documents/feed_posts/$(postId)).data
+              && get(/databases/$(database)/documents/feed_posts/$(postId)).data.authorUid == request.auth.uid
+            )
+          )
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isVerified()

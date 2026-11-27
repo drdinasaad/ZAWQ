@@ -44,6 +44,7 @@ import {
   toggleCommentLikeInFirestore,
   deleteFeedPostInFirestore,
   countAllComments,
+  deriveCommentIsAuthor,
   syncNewPostToFirestore,
   loadModerationState,
   hidePostLocally,
@@ -288,28 +289,40 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
 
   // Hydrated Posts
   const posts: FeedPost[] = useMemo(() => {
-    const hydrateCommentLikes = (postId: string, list: FeedComment[]): FeedComment[] =>
+    const hydrateCommentTree = (
+      postId: string,
+      postAuthorUid: string | undefined,
+      list: FeedComment[]
+    ): FeedComment[] =>
       list.map((c) => {
         const stats = commentLikesMap[`${postId}::${c.id}`];
         return {
           ...c,
+          isAuthor: deriveCommentIsAuthor(postAuthorUid, c.authorUid),
           likesCount: stats ? stats.likesCount : c.likesCount || 0,
           isLiked: stats ? stats.isLiked : Boolean(c.isLiked),
-          replies: c.replies ? hydrateCommentLikes(postId, c.replies) : [],
+          replies: c.replies ? hydrateCommentTree(postId, postAuthorUid, c.replies) : [],
         };
       });
 
     return rawPosts.map((post) => {
       if (!post.isFirestoreBacked) {
-        return post;
+        return {
+          ...post,
+          comments: hydrateCommentTree(post.id, post.authorUid, post.comments || []),
+        };
       }
       const likesEntry = postLikesMap[post.id];
       const baseLikes = typeof post.baseLikesCount === 'number' ? post.baseLikesCount : post.likesCount || 0;
       const mergedLikesCount = baseLikes + (likesEntry ? likesEntry.subcollectionLikesCount : 0);
       const isLiked = likesEntry ? likesEntry.isLiked : false;
 
-      const subComments = hydrateCommentLikes(post.id, postSubCommentsMap[post.id] || []);
-      const legacy = Array.isArray(post.legacyComments) ? post.legacyComments : post.comments || [];
+      const subComments = hydrateCommentTree(post.id, post.authorUid, postSubCommentsMap[post.id] || []);
+      const legacy = hydrateCommentTree(
+        post.id,
+        post.authorUid,
+        Array.isArray(post.legacyComments) ? post.legacyComments : post.comments || []
+      );
       const seenIds = new Set(subComments.map((c) => c.id));
       const mergedComments = [...legacy.filter((c) => !seenIds.has(c.id)), ...subComments];
 
@@ -603,7 +616,6 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
         userName: activeAuthorName,
         userAvatar: activeAuthorAvatar,
         text,
-        isAuthor: isPostAuthor,
       });
       if (!res.ok) {
         setFeedActionNotice(res.error || (isAr ? 'تعذر نشر التعليق.' : 'Could not post comment.'));
@@ -652,7 +664,6 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
         userName: activeAuthorName,
         userAvatar: activeAuthorAvatar,
         text: trimmed,
-        isAuthor: isPostAuthor,
         parentId: replyingTo ? replyingTo.commentId : null,
         rootParentId: replyingTo ? replyingTo.rootParentId : null,
         replyToUserName: replyingTo ? replyingTo.userName : null,
@@ -737,7 +748,6 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
         userName: activeAuthorName,
         userAvatar: activeAuthorAvatar,
         text: trimmed,
-        isAuthor: isPostAuthor,
         parentId: detailReplyingTo ? detailReplyingTo.commentId : null,
         rootParentId: detailReplyingTo ? detailReplyingTo.rootParentId : null,
         replyToUserName: detailReplyingTo ? detailReplyingTo.userName : null,
@@ -1152,7 +1162,9 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   // Own Social Profile model
   const ownMemberModel: SocialMemberProfile = useMemo(
     () => ({
-      key: normalizeAuthorKey(activeAuthorName),
+      uid: userProfile.uid,
+      isCurated: false,
+      key: userProfile.uid || normalizeAuthorKey(activeAuthorName),
       name: activeAuthorName,
       nameAr: activeAuthorName,
       handle: isAuthenticated ? `@${userProfile.username || 'member'}` : '@guest',
@@ -1163,12 +1175,16 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       skinTypeAr: tasteDna?.skinType ? `بشرة ${tasteDna.skinType}` : 'عضوة ذوق',
       bioEn: userProfile.bio || 'Member of the Zawq beauty community.',
       bioAr: userProfile.bio || 'عضوة في مجتمع ذوق لمشاركة التجارب الصادقة.',
-      isVerified: Boolean(userProfile.emailVerified),
+      isVerified: Boolean(
+        isAuthenticated &&
+          userProfile.uid &&
+          posts.some((p) => p.authorUid === userProfile.uid && p.isVerified === true)
+      ),
       followersBase: 0,
       followingBase: socialUserState.followedAuthors.length,
       publicLibrarySlug: userProfile.isLibraryPublic && userProfile.username ? userProfile.username : undefined,
     }),
-    [activeAuthorName, activeAuthorAvatar, isAuthenticated, userProfile, tasteDna, socialUserState.followedAuthors.length]
+    [activeAuthorName, activeAuthorAvatar, isAuthenticated, userProfile, posts, tasteDna, socialUserState.followedAuthors.length]
   );
 
   // Bottom spacing so CompareFloatingBar & MobileBottomNav never overlap feed/composers
@@ -1400,7 +1416,16 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                           key={friend.id}
                           type="button"
                           onClick={() =>
-                            handleOpenMemberProfile(resolveMemberProfile(friend.fullName, friend.avatar))
+                            handleOpenMemberProfile(
+                              resolveMemberProfile(
+                                friend.fullName,
+                                friend.avatar,
+                                undefined,
+                                undefined,
+                                undefined,
+                                friend.curatedMemberId
+                              )
+                            )
                           }
                           className="flex flex-col items-center gap-1.5 shrink-0 w-14 lg:w-full cursor-pointer group"
                         >
@@ -1653,7 +1678,14 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                         onCloseMenu={() => setPostMenuOpenId(null)}
                         onOpenMemberProfile={(p) =>
                           handleOpenMemberProfile(
-                            resolveMemberProfile(p.userName, p.userAvatar, p.userCity, p.userTag, p.isVerified)
+                            resolveMemberProfile(
+                              p.userName,
+                              p.userAvatar,
+                              p.userCity,
+                              p.userTag,
+                              p.isVerified,
+                              p.authorUid
+                            )
                           )
                         }
                         onOpenPostDetail={handleOpenPostDetail}
@@ -1997,7 +2029,8 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                         activePost.userAvatar,
                         activePost.userCity,
                         activePost.userTag,
-                        activePost.isVerified
+                        activePost.isVerified,
+                        activePost.authorUid
                       )
                     )
                   }
@@ -2189,7 +2222,16 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            handleOpenMemberProfile(resolveMemberProfile(comment.userName, comment.userAvatar))
+                            handleOpenMemberProfile(
+                              resolveMemberProfile(
+                                comment.userName,
+                                comment.userAvatar,
+                                undefined,
+                                undefined,
+                                false,
+                                comment.authorUid
+                              )
+                            )
                           }
                           className="flex items-center gap-2 cursor-pointer group"
                         >

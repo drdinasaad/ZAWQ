@@ -14,7 +14,7 @@
     "test:unit": "tsx --test tests/*.test.ts",
     "test:rules:prod": "firebase emulators:exec --only firestore \"tsx --test firestore.rules.test.ts\"",
     "test:rules:draft": "FIRESTORE_RULES_PATH=DRAFT_firestore.rules firebase emulators:exec --only firestore \"tsx --test stage2.firestore.rules.test.ts\"",
-    "test:rules": "npm run test:rules:prod && npm run test:rules:draft",
+    "test:rules": "bun run test:rules:prod && bun run test:rules:draft",
     "upload:products": "node scripts/upload-products-admin.js"
   },
   "dependencies": {

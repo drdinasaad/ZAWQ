@@ -1034,5 +1034,425 @@ describe('ZAWQ Firestore Security Rules - Phase 1.5 Local Emulator Test Suite', 
     await assertSucceeds(deleteDoc(doc(victimDb, 'users', 'victim_uid', 'library', 'p1')));
     await assertSucceeds(deleteDoc(doc(victimDb, 'users', 'victim_uid')));
   });
+
+  it('Edge Case #10: enforces Stage 2 private subcollection owner-only rules in production firestore.rules (no isAdmin, no isVerified required, parent existence & deletingAt lock)', async () => {
+    const adminDb = testEnv
+      .authenticatedContext('admin_1', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+    const unverifiedOwnerDb = testEnv
+      .authenticatedContext('unv_stage2', { email: 'unv2@example.com', email_verified: false })
+      .firestore();
+
+    // Unverified authenticated user can create profile and immediately sync private Stage 2 subcollections
+    await assertSucceeds(
+      setDoc(doc(unverifiedOwnerDb, 'users', 'unv_stage2'), {
+        uid: 'unv_stage2',
+        displayName: 'Salma New',
+        email: 'unv2@example.com',
+        photoURL: '',
+        emailVerified: false,
+        username: '',
+        bio: '',
+        isLibraryPublic: false,
+        shareWishlist: false,
+        shareShelves: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(unverifiedOwnerDb, 'users', 'unv_stage2', 'shelves', 'shelf_1'), {
+        id: 'shelf_1',
+        name: 'PM Routine',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(unverifiedOwnerDb, 'users', 'unv_stage2', 'shelves', 'shelf_1', 'items', 'p1'), {
+        shelfId: 'shelf_1',
+        productId: 'p1',
+        addedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(unverifiedOwnerDb, 'users', 'unv_stage2', 'library_meta', 'p1'), {
+        productId: 'p1',
+        personalNote: 'Very gentle',
+        alreadyOwned: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(unverifiedOwnerDb, 'users', 'unv_stage2', 'library_meta', 'p1', 'experience_logs', 'log_1'), {
+        id: 'log_1',
+        productId: 'p1',
+        date: '2026-11-26',
+        text: 'No redness after day 1',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Admin CANNOT read, write, or delete private Stage 2 subcollections
+    await assertFails(getDoc(doc(adminDb, 'users', 'unv_stage2', 'shelves', 'shelf_1')));
+    await assertFails(getDoc(doc(adminDb, 'users', 'unv_stage2', 'shelves', 'shelf_1', 'items', 'p1')));
+    await assertFails(getDoc(doc(adminDb, 'users', 'unv_stage2', 'library_meta', 'p1')));
+    await assertFails(deleteDoc(doc(adminDb, 'users', 'unv_stage2', 'shelves', 'shelf_1')));
+
+    // Missing immediate parent blocks child creation; direct un-locked parent delete fails
+    await assertFails(
+      setDoc(doc(unverifiedOwnerDb, 'users', 'unv_stage2', 'shelves', 'missing_shelf', 'items', 'p1'), {
+        shelfId: 'missing_shelf',
+        productId: 'p1',
+        addedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(deleteDoc(doc(unverifiedOwnerDb, 'users', 'unv_stage2', 'shelves', 'shelf_1')));
+
+    // Two-phase lock + bottom-up delete succeeds for owner
+    await assertSucceeds(
+      updateDoc(doc(unverifiedOwnerDb, 'users', 'unv_stage2', 'shelves', 'shelf_1'), {
+        deletingAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(deleteDoc(doc(unverifiedOwnerDb, 'users', 'unv_stage2', 'shelves', 'shelf_1', 'items', 'p1')));
+    await assertSucceeds(deleteDoc(doc(unverifiedOwnerDb, 'users', 'unv_stage2', 'shelves', 'shelf_1')));
+  });
+
+  it('Edge Case #11: enforces element-wise validation on ingredients[1], benefits[1], claims[1], shared productIds[12], shared ranks, and legacy comments[1]', async () => {
+    const adminDb = testEnv
+      .authenticatedContext('admin_1', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+
+    // Product nested element-wise rejections
+    await assertFails(
+      setDoc(doc(adminDb, 'products', 'p_bad_ing'), {
+        id: 'p_bad_ing',
+        name: 'Serum',
+        brand: 'Brand',
+        category: 'Skincare',
+        ingredients: ['Niacinamide', 123],
+      })
+    );
+    await assertFails(
+      setDoc(doc(adminDb, 'products', 'p_bad_ben'), {
+        id: 'p_bad_ben',
+        name: 'Serum',
+        brand: 'Brand',
+        category: 'Skincare',
+        benefits: ['Hydrating', { title: 'Glow', unexpected: true }],
+      })
+    );
+    await assertFails(
+      setDoc(doc(adminDb, 'products', 'p_bad_claim'), {
+        id: 'p_bad_claim',
+        name: 'Serum',
+        brand: 'Brand',
+        category: 'Skincare',
+        claims: ['Dermatologist tested', 'x'.repeat(301)],
+      })
+    );
+
+    // Shared library invalid 13th productId (beyond index [0]) and invalid ranks value
+    await assertFails(
+      setDoc(doc(userDb, 'shared_libraries', 'user1_bad_pids'), {
+        ownerUid: 'user_1',
+        username: 'user1_bad_pids',
+        displayName: 'User One',
+        isPublic: true,
+        shareWishlist: false,
+        shareShelves: true,
+        ranks: { p1: 'favorite' },
+        shelves: [
+          {
+            id: 's1',
+            name: 'Shelf',
+            productIds: [
+              'p1', 'p2', 'p3', 'p4', 'p5', 'p6',
+              'p7', 'p8', 'p9', 'p10', 'p11', 'p12',
+              'invalid$id',
+            ],
+          },
+        ],
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(userDb, 'shared_libraries', 'user1_bad_rank'), {
+        ownerUid: 'user_1',
+        username: 'user1_bad_rank',
+        displayName: 'User One',
+        isPublic: true,
+        shareWishlist: false,
+        shareShelves: false,
+        ranks: { p1: 'invalid_tier' },
+        shelves: [],
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Feed post legacy comments[1] validation when admin preserves seeded malformed comment[1] during update
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const bypassDb = ctx.firestore();
+      const now = new Date();
+      await setDoc(doc(bypassDb, 'feed_posts', 'post_bad_comment_elem'), {
+        id: 'post_bad_comment_elem',
+        authorUid: 'victim_uid',
+        userName: 'Victim',
+        productId: 'p1',
+        tier: 'favorite',
+        likesCount: 0,
+        comments: [
+          { id: 'c1', text: 'Valid comment' },
+          { id: 'c2', text: 999 },
+        ],
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+    await assertFails(
+      updateDoc(doc(adminDb, 'feed_posts', 'post_bad_comment_elem'), {
+        reviewTextEn: 'Trying to keep malformed comment[1]',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  // =========================================================================
+  // 11. Priority 1 / 2 / 4 Security Remediation Coverage
+  // =========================================================================
+  it('Edge Case #12: blocks comment isAuthor spoofing by non-authors while allowing true post author', async () => {
+    const nonAuthorDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+    const postOwnerDb = testEnv
+      .authenticatedContext('victim_uid', { email: 'victim@example.com', email_verified: true })
+      .firestore();
+
+    // Non-author cannot set isAuthor: true on a comment under victim_uid's post
+    await assertFails(
+      setDoc(doc(nonAuthorDb, 'feed_posts', 'post_abc', 'comments', 'c_spoof_author'), {
+        id: 'c_spoof_author',
+        postId: 'post_abc',
+        authorUid: 'user_1',
+        userName: 'Nourhan',
+        text: 'Pretending to be the post author!',
+        isAuthor: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Non-author succeeds with isAuthor: false or omitted
+    await assertSucceeds(
+      setDoc(doc(nonAuthorDb, 'feed_posts', 'post_abc', 'comments', 'c_regular_user'), {
+        id: 'c_regular_user',
+        postId: 'post_abc',
+        authorUid: 'user_1',
+        userName: 'Nourhan',
+        text: 'Genuine commenter reply',
+        isAuthor: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Non-author cannot escalate isAuthor on update
+    await assertFails(
+      updateDoc(doc(nonAuthorDb, 'feed_posts', 'post_abc', 'comments', 'c_regular_user'), {
+        isAuthor: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Actual post author CAN set isAuthor: true on their comment
+    await assertSucceeds(
+      setDoc(doc(postOwnerDb, 'feed_posts', 'post_abc', 'comments', 'c_real_author'), {
+        id: 'c_real_author',
+        postId: 'post_abc',
+        authorUid: 'victim_uid',
+        userName: 'Victim',
+        text: 'Author follow-up note',
+        isAuthor: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('Edge Case #13: locks userName/userAvatar mutation on verified posts and allows admin curated authorUid seeding', async () => {
+    const adminDb = testEnv
+      .authenticatedContext('admin_1', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+    const victimDb = testEnv
+      .authenticatedContext('victim_uid', { email: 'victim@example.com', email_verified: true })
+      .firestore();
+
+    // Non-admin cannot seed under curated authorUid
+    await assertFails(
+      setDoc(doc(userDb, 'feed_posts', 'post_curated_spoof'), {
+        id: 'post_curated_spoof',
+        authorUid: 'curated-mona-ahmed',
+        userName: 'Mona Ahmed',
+        productId: 'p1',
+        tier: 'favorite',
+        isVerified: false,
+        likesCount: 0,
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Admin can seed distinct curated authorUid posts
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'feed_posts', 'post_curated_mona'), {
+        id: 'post_curated_mona',
+        authorUid: 'curated-mona-ahmed',
+        userName: 'Mona Ahmed',
+        productId: 'p1',
+        tier: 'favorite',
+        isVerified: true,
+        likesCount: 0,
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Verified post owner cannot mutate userName or userAvatar to impersonate someone else
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const bypassDb = ctx.firestore();
+      const now = new Date();
+      await setDoc(doc(bypassDb, 'feed_posts', 'post_verified_victim'), {
+        id: 'post_verified_victim',
+        authorUid: 'victim_uid',
+        userName: 'Verified Owner',
+        userAvatar: 'https://cdn.example.com/verified.jpg',
+        productId: 'p1',
+        tier: 'favorite',
+        isVerified: true,
+        likesCount: 0,
+        comments: [],
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    await assertFails(
+      updateDoc(doc(victimDb, 'feed_posts', 'post_verified_victim'), {
+        userName: 'Mona Ahmed',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(victimDb, 'feed_posts', 'post_verified_victim'), {
+        userAvatar: 'https://cdn.example.com/impersonated.jpg',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(victimDb, 'feed_posts', 'post_verified_victim'), {
+        reviewTextEn: 'Verified post body edit remains allowed',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Unverified post owner can still update their own userName
+    await assertSucceeds(
+      setDoc(doc(userDb, 'feed_posts', 'post_unverified_editable'), {
+        id: 'post_unverified_editable',
+        authorUid: 'user_1',
+        userName: 'Nourhan',
+        productId: 'p1',
+        tier: 'recommend',
+        isVerified: false,
+        likesCount: 0,
+        comments: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(userDb, 'feed_posts', 'post_unverified_editable'), {
+        userName: 'Nourhan M.',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('Edge Case #14: enforces validation on all 12 previously unvalidated FeedPost optional fields and image URLs', async () => {
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+
+    const basePost = {
+      authorUid: 'user_1',
+      userName: 'Nourhan',
+      productId: 'p1',
+      tier: 'favorite',
+      likesCount: 0,
+      comments: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    const invalidCases: Array<[string, Record<string, unknown>]> = [
+      ['bad_rating_high', { rating: 6 }],
+      ['bad_rating_neg', { rating: -1 }],
+      ['bad_price_neg', { samplePriceEgp: -10 }],
+      ['bad_price_huge', { samplePriceEgp: 100001 }],
+      ['bad_duration', { usageDuration: '10 years' }],
+      ['bad_skin', { reviewerSkinType: 'Alien' }],
+      ['bad_acquisition', { acquisitionType: 'stolen' }],
+      ['bad_product_img_js', { productImage: 'javascript:alert(1)' }],
+      ['bad_before_img_data', { beforeImage: 'data:image/jpeg;base64,AAAA' }],
+      ['bad_after_img_http', { afterImage: 'http://insecure.example.com/a.jpg' }],
+      ['bad_avatar_js', { userAvatar: 'javascript:void(0)' }],
+      ['bad_product_name_empty', { productName: '' }],
+      ['bad_product_brand_empty', { productBrand: '' }],
+      ['bad_benefit_len', { benefitTag: 'b'.repeat(121) }],
+      ['bad_timestamp_len', { timestamp: 't'.repeat(65) }],
+    ];
+
+    for (const [suffix, override] of invalidCases) {
+      const id = `post_inv_${suffix}`;
+      await assertFails(
+        setDoc(doc(userDb, 'feed_posts', id), {
+          id,
+          ...basePost,
+          ...override,
+        })
+      );
+    }
+
+    await assertSucceeds(
+      setDoc(doc(userDb, 'feed_posts', 'post_valid_all_fields'), {
+        id: 'post_valid_all_fields',
+        ...basePost,
+        userAvatar: 'https://cdn.example.com/u.jpg',
+        timestamp: 'Just now',
+        productName: 'Toleriane Double Repair',
+        productBrand: 'La Roche-Posay',
+        productImage: 'https://cdn.example.com/p.jpg',
+        beforeImage: '/assets/images/before.jpg',
+        afterImage: '',
+        benefitTag: 'Barrier Repair',
+        rating: 4.5,
+        samplePriceEgp: 250,
+        usageDuration: '1-4 weeks',
+        reviewerSkinType: 'Combination',
+        acquisitionType: 'self_purchased',
+      })
+    );
+  });
 });
 

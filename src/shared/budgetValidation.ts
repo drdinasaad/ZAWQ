@@ -3,7 +3,7 @@ export const MAX_BUDGET_EGP = 100_000;
 
 export type BudgetValidationResult =
   | { ok: true; value: number | null }
-  | { ok: false; value: null; reason: string };
+  | { ok: false; value?: never; reason: string };
 
 /**
  * Authoritative shared validation for `budgetMaxEgp`:
@@ -19,14 +19,12 @@ export function validateBudgetMaxEgp(raw: unknown): BudgetValidationResult {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) {
     return {
       ok: false,
-      value: null,
       reason: 'Field "budgetMaxEgp" must be a finite number between 0 and 100000, or null.',
     };
   }
   if (raw < MIN_BUDGET_EGP || raw > MAX_BUDGET_EGP) {
     return {
       ok: false,
-      value: null,
       reason: `Field "budgetMaxEgp" must be between ${MIN_BUDGET_EGP} and ${MAX_BUDGET_EGP}.`,
     };
   }
@@ -34,23 +32,32 @@ export function validateBudgetMaxEgp(raw: unknown): BudgetValidationResult {
 }
 
 /**
- * Safe normalizer for stored/local Taste DNA profiles:
- * Preserves `0` explicitly and falls back to `null` only on null/undefined/invalid values.
+ * Strict normalizer for `budgetMaxEgp`:
+ * - `null` / `undefined` -> `null` (no cap)
+ * - `0` -> `0` (strict 0 EGP cap)
+ * - Finite numbers in [0, 100_000] -> preserved
+ * - Invalid values (negative, > 100_000, NaN, Infinity, non-number) -> throws RangeError
  */
 export function normalizeBudgetMaxEgp(raw: unknown): number | null {
   const result = validateBudgetMaxEgp(raw);
-  return result.ok ? result.value : null;
+  if (!result.ok) {
+    throw new RangeError(result.reason);
+  }
+  return result.value;
 }
 
 export function formatBudgetDisplay(
   budgetMaxEgp: number | null | undefined,
   language: 'en' | 'ar'
 ): string {
-  const normalized = normalizeBudgetMaxEgp(budgetMaxEgp);
-  if (normalized === null) {
+  const result = validateBudgetMaxEgp(budgetMaxEgp);
+  if (!result.ok) {
+    return language === 'ar' ? 'ميزانية غير صالحة' : 'Invalid budget';
+  }
+  if (result.value === null) {
     return language === 'ar' ? 'مرنة / بدون حد أقصى' : 'Flexible / No cap';
   }
   return language === 'ar'
-    ? `حتّى ${normalized.toLocaleString()} ج.م`
-    : `Up to ${normalized.toLocaleString()} EGP`;
+    ? `حتّى ${result.value.toLocaleString()} ج.م`
+    : `Up to ${result.value.toLocaleString()} EGP`;
 }

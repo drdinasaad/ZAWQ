@@ -8,6 +8,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { hasPendingAuthDeletionMarker } from './firestoreDeletionService';
 
 export interface FirestoreUserProfile {
   uid: string;
@@ -20,6 +21,7 @@ export interface FirestoreUserProfile {
   isLibraryPublic: boolean;
   shareWishlist: boolean;
   shareShelves: boolean;
+  deletingAt?: Timestamp | string;
   createdAt: Timestamp | string;
   updatedAt: Timestamp | string;
 }
@@ -91,6 +93,13 @@ export async function syncUserProfileOnAuth(firebaseUser: User): Promise<Profile
     const snap = await getDoc(userDocRef);
 
     if (!snap.exists()) {
+      if (hasPendingAuthDeletionMarker(firebaseUser.uid)) {
+        return {
+          profile: buildFallbackProfile(firebaseUser),
+          syncedToFirestore: false,
+          syncErrorCode: 'pending-auth-deletion',
+        };
+      }
       const displayName = (firebaseUser.displayName || '').trim() || 'Zawq Member';
       const newDocPayload = {
         uid: firebaseUser.uid,
@@ -122,6 +131,18 @@ export async function syncUserProfileOnAuth(firebaseUser: User): Promise<Profile
     }
 
     const existing = snap.data() as Partial<FirestoreUserProfile>;
+    if ('deletingAt' in existing && existing.deletingAt != null) {
+      return {
+        profile: {
+          ...buildFallbackProfile(firebaseUser),
+          ...existing,
+          uid: firebaseUser.uid,
+        },
+        syncedToFirestore: false,
+        syncErrorCode: 'deleting',
+      };
+    }
+
     const updates: Record<string, unknown> = {
       emailVerified: Boolean(firebaseUser.emailVerified),
       updatedAt: serverTimestamp(),

@@ -866,7 +866,16 @@ export const CommentsModal: React.FC<CommentsModalProps> = ({
                     type="button"
                     onClick={() => {
                       onClose();
-                      onOpenMemberProfile(resolveMemberProfile(comment.userName, comment.userAvatar));
+                      onOpenMemberProfile(
+                        resolveMemberProfile(
+                          comment.userName,
+                          comment.userAvatar,
+                          undefined,
+                          undefined,
+                          false,
+                          comment.authorUid
+                        )
+                      );
                     }}
                     className="flex items-center gap-2 cursor-pointer group"
                   >
@@ -879,7 +888,7 @@ export const CommentsModal: React.FC<CommentsModalProps> = ({
                     <span className="font-bold text-[#0A1128] group-hover:text-[#8C6D1F] font-arabic">
                       {comment.userName}
                     </span>
-                    {comment.isAuthor && (
+                    {Boolean(post.authorUid && comment.authorUid && comment.authorUid === post.authorUid) && (
                       <span className="px-1.5 py-0.5 rounded bg-[#0A1128] text-[#D4AF37] text-[9px] font-bold">
                         {isAr ? 'صاحبة المنشور' : 'Author'}
                       </span>

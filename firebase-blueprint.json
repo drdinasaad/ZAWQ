@@ -46,6 +46,10 @@
         "shareShelves": {
           "type": "boolean"
         },
+        "deletingAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -88,6 +92,115 @@
         }
       },
       "required": ["productId", "category", "updatedAt"]
+    },
+    "UserShelf": {
+      "title": "UserShelf",
+      "description": "Private owner-only shelf stored under users/{uid}/shelves/{shelfId}",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "coverImage": { "type": "string", "maxLength": 600 },
+        "deletingAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "createdAt", "updatedAt"]
+    },
+    "UserShelfItem": {
+      "title": "UserShelfItem",
+      "description": "Private product membership under users/{uid}/shelves/{shelfId}/items/{productId}",
+      "type": "object",
+      "properties": {
+        "shelfId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shelfId", "productId", "addedAt"]
+    },
+    "UserLibraryMeta": {
+      "title": "UserLibraryMeta",
+      "description": "Private product notes and owned status under users/{uid}/library_meta/{productId}",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "personalNote": { "type": "string", "maxLength": 600 },
+        "alreadyOwned": { "type": "boolean" },
+        "deletingAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "personalNote", "alreadyOwned", "updatedAt"]
+    },
+    "UserExperienceLog": {
+      "title": "UserExperienceLog",
+      "description": "Private timestamped experience note under users/{uid}/library_meta/{productId}/experience_logs/{logId}",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "date", "text", "createdAt", "updatedAt"]
+    },
+    "UserConflictingNote": {
+      "title": "UserConflictingNote",
+      "description": "Preserved legacy conflicting note under users/{uid}/library_meta/{productId}/conflicting_notes/{conflictId}",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sourceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "note": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "recordedAt": { "type": ["string", "null"], "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "sourceId", "note", "recordedAt", "createdAt", "updatedAt"]
+    },
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "Owner-only preference document under users/{uid}/preferences/{prefId} (taste_dna, reminder_prefs, daily_discovery, analytics_opt_out)",
+      "type": "object",
+      "properties": {
+        "prefId": { "type": "string", "enum": ["taste_dna", "reminder_prefs", "daily_discovery", "analytics_opt_out"] },
+        "deletingAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["prefId", "updatedAt"]
+    },
+    "AdvisorSession": {
+      "title": "AdvisorSession",
+      "description": "Owner-only AI Beauty Advisor session under users/{uid}/advisor_sessions/{sessionId}",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "messageCount": { "type": "integer" },
+        "deletingAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "messageCount", "createdAt", "updatedAt"]
+    },
+    "AdvisorMessage": {
+      "title": "AdvisorMessage",
+      "description": "Owner-only advisor turn under users/{uid}/advisor_sessions/{sessionId}/messages/{messageId}",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "seq": { "type": "integer" },
+        "role": { "type": "string", "enum": ["assistant", "user"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "timestamp": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "deletingAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sessionId", "seq", "role", "text", "timestamp", "createdAt"]
     },
     "AdminUser": {
       "title": "AdminUser",
@@ -226,25 +339,25 @@
         "isVerified": { "type": "boolean" },
         "timestamp": { "type": "string", "maxLength": 64 },
         "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "productName": { "type": "string", "maxLength": 200 },
-        "productBrand": { "type": "string", "maxLength": 120 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "productBrand": { "type": "string", "minLength": 1, "maxLength": 120 },
         "productImage": { "type": "string", "maxLength": 600 },
         "beforeImage": { "type": "string", "maxLength": 600 },
         "afterImage": { "type": "string", "maxLength": 600 },
         "benefitTag": { "type": "string", "maxLength": 120 },
-        "rating": { "type": "number" },
-        "samplePriceEgp": { "type": "number" },
+        "rating": { "type": "number", "minimum": 0, "maximum": 5 },
+        "samplePriceEgp": { "type": "number", "minimum": 0, "maximum": 100000 },
         "tier": { "type": "string", "enum": ["favorite", "recommend", "maybe", "skip"] },
         "reviewTextEn": { "type": "string", "maxLength": 2000 },
         "reviewTextAr": { "type": "string", "maxLength": 2000 },
-        "likesCount": { "type": "number" },
+        "likesCount": { "type": "number", "minimum": 0 },
         "isLiked": { "type": "boolean" },
         "isFollowed": { "type": "boolean" },
         "showTranslation": { "type": "boolean" },
-        "usageDuration": { "type": "string", "maxLength": 32 },
-        "reviewerSkinType": { "type": "string", "maxLength": 32 },
+        "usageDuration": { "type": "string", "enum": ["< 1 week", "1-4 weeks", "1-3 months", "3+ months"] },
+        "reviewerSkinType": { "type": "string", "enum": ["Oily", "Dry", "Sensitive", "Combination", "All"] },
         "reviewerTasteTags": { "type": "array" },
-        "acquisitionType": { "type": "string", "maxLength": 32 },
+        "acquisitionType": { "type": "string", "enum": ["self_purchased", "sample", "gifted"] },
         "isSponsored": { "type": "boolean" },
         "likedAspects": { "type": "string", "maxLength": 500 },
         "dislikedAspects": { "type": "string", "maxLength": 500 },
@@ -321,11 +434,71 @@
   "firestore": {
     "/users/{uid}": {
       "schema": "User",
-      "description": "Private user account profile owned by uid (PII isolated to owner and verified admins)"
+      "description": "Private user account profile owned by uid (PII isolated to owner and verified admins; owner-only two-phase deletion lock)"
     },
     "/users/{uid}/library/{productId}": {
       "schema": "UserLibraryItem",
       "description": "User personal product rankings and wishlist items scoped to authenticated uid"
+    },
+    "/users/{uid}/shelves/{shelfId}": {
+      "schema": "UserShelf",
+      "description": "Owner-only custom shelves with two-phase deletion lock"
+    },
+    "/users/{uid}/shelves/{shelfId}/items/{productId}": {
+      "schema": "UserShelfItem",
+      "description": "Owner-only product membership entries inside a shelf"
+    },
+    "/users/{uid}/library_meta/{productId}": {
+      "schema": "UserLibraryMeta",
+      "description": "Owner-only product notes and ownership metadata with two-phase deletion lock"
+    },
+    "/users/{uid}/library_meta/{productId}/experience_logs/{logId}": {
+      "schema": "UserExperienceLog",
+      "description": "Owner-only experience log entries under library_meta"
+    },
+    "/users/{uid}/library_meta/{productId}/conflicting_notes/{conflictId}": {
+      "schema": "UserConflictingNote",
+      "description": "Owner-only preserved conflicting legacy notes under library_meta"
+    },
+    "/users/{uid}/preferences/{prefId}": {
+      "schema": "UserPreference",
+      "description": "Owner-only preferences (taste_dna, reminder_prefs, daily_discovery, analytics_opt_out)"
+    },
+    "/users/{uid}/preferences/taste_dna/favorite_brands/{brandId}": {
+      "schema": "object",
+      "description": "Owner-only Taste DNA favorite brands subcollection"
+    },
+    "/users/{uid}/preferences/taste_dna/disliked_traits/{traitId}": {
+      "schema": "object",
+      "description": "Owner-only Taste DNA disliked traits subcollection"
+    },
+    "/users/{uid}/preferences/taste_dna/interaction_weights/{weightId}": {
+      "schema": "object",
+      "description": "Owner-only Taste DNA interaction weights subcollection"
+    },
+    "/users/{uid}/preferences/taste_dna/interaction_history/{eventId}": {
+      "schema": "object",
+      "description": "Owner-only Taste DNA interaction history subcollection"
+    },
+    "/users/{uid}/preferences/daily_discovery/dismissals/{productId}": {
+      "schema": "object",
+      "description": "Owner-only daily discovery dismissal records"
+    },
+    "/users/{uid}/advisor_sessions/{sessionId}": {
+      "schema": "AdvisorSession",
+      "description": "Owner-only AI Beauty Advisor sessions with two-phase deletion lock"
+    },
+    "/users/{uid}/advisor_sessions/{sessionId}/messages/{messageId}": {
+      "schema": "AdvisorMessage",
+      "description": "Owner-only AI Beauty Advisor messages with two-phase deletion lock"
+    },
+    "/users/{uid}/advisor_sessions/{sessionId}/messages/{messageId}/recommendations/{productId}": {
+      "schema": "object",
+      "description": "Owner-only product recommendations attached to an advisor message"
+    },
+    "/users/{uid}/advisor_sessions/{sessionId}/messages/{messageId}/conflict_notices/{noticeId}": {
+      "schema": "object",
+      "description": "Owner-only ingredient conflict notices attached to an advisor message"
     },
     "/admins/{uid}": {
       "schema": "AdminUser",

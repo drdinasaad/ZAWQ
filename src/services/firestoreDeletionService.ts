@@ -30,6 +30,7 @@ import {
   limit,
   query,
   serverTimestamp,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
@@ -44,6 +45,48 @@ import {
 
 export const DEFAULT_DELETION_PAGE_SIZE = 250;
 export const MAX_DELETION_BATCH_SIZE = 450; // Strictly below Firestore's 500-write batch limit
+export const PENDING_AUTH_DELETION_KEY_PREFIX = 'zawq_pending_auth_delete_';
+
+export function getPendingAuthDeletionKey(uid: string): string {
+  const clean = typeof uid === 'string' ? uid.trim().replace(/[^a-zA-Z0-9_-]/g, '_') : '';
+  return `${PENDING_AUTH_DELETION_KEY_PREFIX}${clean}`;
+}
+
+export function setPendingAuthDeletionMarker(
+  uid: string,
+  storage: StorageLike | null = getDefaultStorage()
+): void {
+  if (!storage || !isNonEmptyId(uid)) return;
+  try {
+    storage.setItem(getPendingAuthDeletionKey(uid), new Date().toISOString());
+  } catch {
+    // Ignore storage quota/restriction errors
+  }
+}
+
+export function hasPendingAuthDeletionMarker(
+  uid: string,
+  storage: StorageLike | null = getDefaultStorage()
+): boolean {
+  if (!storage || !isNonEmptyId(uid)) return false;
+  try {
+    return Boolean(storage.getItem(getPendingAuthDeletionKey(uid)));
+  } catch {
+    return false;
+  }
+}
+
+export function clearPendingAuthDeletionMarker(
+  uid: string,
+  storage: StorageLike | null = getDefaultStorage()
+): void {
+  if (!storage || !isNonEmptyId(uid)) return;
+  try {
+    storage.removeItem(getPendingAuthDeletionKey(uid));
+  } catch {
+    // Ignore storage restriction errors
+  }
+}
 
 export interface DeletionDocRef {
   path: string;
@@ -63,6 +106,17 @@ export interface FirestoreDeletionBackend {
     pageSize: number,
     options?: { onlyWithDeletingAt?: boolean }
   ): Promise<DeletionPageDoc[]>;
+  queryWhereEq?(
+    collectionPath: readonly string[],
+    field: string,
+    value: unknown,
+    pageSize: number
+  ): Promise<DeletionPageDoc[]>;
+  listCollectionPage?(
+    collectionPath: readonly string[],
+    pageSize: number,
+    cursor?: unknown | null
+  ): Promise<{ docs: DeletionPageDoc[]; nextCursor: unknown | null }>;
   markDeleting(
     path: readonly string[],
     options?: { includeUpdatedAt?: boolean }
@@ -94,6 +148,7 @@ export interface SafeDeleteResult {
 
 export interface SafeAccountDataDeleteOptions extends SafeDeleteOptions {
   includeStage2?: boolean;
+  includePublicContent?: boolean;
   sharedLibraryUsername?: string | null;
   storage?: StorageLike | null;
   clearLocalScope?: boolean;
@@ -105,6 +160,8 @@ export interface SafeAccountDataDeleteResult {
   pagesCommitted: number;
   userDocDeleted: boolean;
   sharedLibraryDeleted: boolean;
+  deletedSharedLibrariesCount?: number;
+  deletedPublicDocs?: number;
   localKeysRemoved: number;
   failedStages: string[];
   error?: string;
@@ -127,6 +184,7 @@ export interface ResumePendingDeletionsResult {
   ok: boolean;
   resumedParents: number;
   userAccountResumed: boolean;
+  pendingAuthDeletion?: boolean;
   deletedChildren: number;
   pagesCommitted: number;
   errors: string[];
@@ -191,6 +249,39 @@ export function createFirebaseDeletionBackend(db: Firestore): FirestoreDeletionB
         ref: { path: d.ref.path, rawRef: d.ref },
         data: (d.data() || {}) as Record<string, unknown>,
       }));
+    },
+
+    async queryWhereEq(collectionPath, field, value, pageSize) {
+      if (collectionPath.length < 1 || collectionPath.length % 2 === 0) {
+        throw new Error(`Invalid Firestore collection path segments: ${collectionPath.join('/')}`);
+      }
+      const colRef = collection(db, collectionPath[0], ...collectionPath.slice(1));
+      const clamped = clampPageSize(pageSize);
+      const snap = await getDocs(query(colRef, where(field, '==', value), limit(clamped)));
+      return snap.docs.map((d) => ({
+        id: d.id,
+        ref: { path: d.ref.path, rawRef: d.ref },
+        data: (d.data() || {}) as Record<string, unknown>,
+      }));
+    },
+
+    async listCollectionPage(collectionPath, pageSize, cursor) {
+      if (collectionPath.length < 1 || collectionPath.length % 2 === 0) {
+        throw new Error(`Invalid Firestore collection path segments: ${collectionPath.join('/')}`);
+      }
+      const colRef = collection(db, collectionPath[0], ...collectionPath.slice(1));
+      const clamped = clampPageSize(pageSize);
+      const q = cursor
+        ? query(colRef, limit(clamped), startAfter(cursor))
+        : query(colRef, limit(clamped));
+      const snap = await getDocs(q);
+      const docs = snap.docs.map((d) => ({
+        id: d.id,
+        ref: { path: d.ref.path, rawRef: d.ref },
+        data: (d.data() || {}) as Record<string, unknown>,
+      }));
+      const nextCursor = snap.docs.length === clamped ? snap.docs[snap.docs.length - 1] : null;
+      return { docs, nextCursor };
     },
 
     async markDeleting(pathSegments, options) {
@@ -773,6 +864,8 @@ export async function deleteUserAccountDataSafely(
   let pagesCommitted = 0;
   let userDocDeleted = false;
   let sharedLibraryDeleted = false;
+  let deletedSharedLibrariesCount = 0;
+  let deletedPublicDocs = 0;
   let localKeysRemoved = 0;
   const failedStages: string[] = [];
 
@@ -783,6 +876,9 @@ export async function deleteUserAccountDataSafely(
       skipParentLock: options.skipParentLock,
     });
     userExists = lockRes.exists;
+    // Mark pending auth deletion outside UID-scoped storage so even if /users/{uid}
+    // finishes deleting before authUser.delete() succeeds, reload will not resurrect /users/{uid}.
+    setPendingAuthDeletionMarker(uid, options.storage);
   } catch (err) {
     return emptyResult(extractErrorMessage(err), 'lock_user_doc');
   }
@@ -812,9 +908,6 @@ export async function deleteUserAccountDataSafely(
       } catch (err) {
         const code = extractErrorCode(err);
         if (code === 'permission-denied') {
-          // Stage 1 production rules default-deny unprovisioned Stage 2 collections.
-          // If the caller explicitly knows Stage 2 rules aren't deployed, do not invent data,
-          // but record permission error so caller knows whether cleanup was authorized.
           failedStages.push(`${colName}:permission-denied`);
           return extractErrorMessage(err);
         }
@@ -914,7 +1007,48 @@ export async function deleteUserAccountDataSafely(
     };
   }
 
-  // Optional owned shared_libraries/{username}
+  // All owned shared_libraries/* slugs (handles handle changes & multiple slugs via ownerUid query)
+  const commitBoundedRefs = async (refs: readonly DeletionDocRef[]) => {
+    for (let i = 0; i < refs.length; i += pageSize) {
+      const slice = refs.slice(i, i + pageSize);
+      const pageNumber = pagesCommitted + 1;
+      const defaultCommit = () => backend.deleteBatch(slice, pageNumber);
+      if (options.commitBatch) {
+        await options.commitBatch(slice, pageNumber, defaultCommit);
+      } else {
+        await defaultCommit();
+      }
+      pagesCommitted += 1;
+      deletedDocs += slice.length;
+    }
+  };
+
+  if (backend.queryWhereEq) {
+    try {
+      while (true) {
+        const ownedShared = await backend.queryWhereEq(['shared_libraries'], 'ownerUid', uid, pageSize);
+        if (ownedShared.length === 0) break;
+        await commitBoundedRefs(ownedShared.map((d) => d.ref));
+        deletedSharedLibrariesCount += ownedShared.length;
+        sharedLibraryDeleted = true;
+      }
+    } catch (err) {
+      failedStages.push('shared_libraries');
+      return {
+        ok: false,
+        deletedDocs,
+        pagesCommitted,
+        userDocDeleted: false,
+        sharedLibraryDeleted,
+        deletedSharedLibrariesCount,
+        localKeysRemoved: 0,
+        failedStages,
+        error: extractErrorMessage(err),
+      };
+    }
+  }
+
+  // Fallback / explicit check for passed sharedLibraryUsername
   const cleanUsername =
     typeof options.sharedLibraryUsername === 'string'
       ? options.sharedLibraryUsername.trim().toLowerCase()
@@ -926,6 +1060,7 @@ export async function deleteUserAccountDataSafely(
       if (sharedData && sharedData.ownerUid === uid) {
         await backend.deleteSingleDoc(sharedPath);
         sharedLibraryDeleted = true;
+        deletedSharedLibrariesCount += 1;
         deletedDocs += 1;
       }
     } catch (err) {
@@ -935,7 +1070,8 @@ export async function deleteUserAccountDataSafely(
         deletedDocs,
         pagesCommitted,
         userDocDeleted: false,
-        sharedLibraryDeleted: false,
+        sharedLibraryDeleted,
+        deletedSharedLibrariesCount,
         localKeysRemoved: 0,
         failedStages,
         error: extractErrorMessage(err),
@@ -943,7 +1079,104 @@ export async function deleteUserAccountDataSafely(
     }
   }
 
-  // Delete /users/{uid} ONLY after all descendant collections succeeded
+  // Accessible user-owned public community content cleanup (client-permitted under rules without Admin SDK):
+  // Note: nested /feed_posts/{postId}/comments & /likes cannot use collectionGroup under current nested rules,
+  // and third-party comments/likes under a user's deleted feed_post require Firebase Admin SDK recursiveDelete().
+  if (options.includePublicContent !== false) {
+    try {
+      if (backend.listCollectionPage) {
+        let postCursor: unknown | null = null;
+        while (true) {
+          const postPage = await backend.listCollectionPage(['feed_posts'], pageSize, postCursor);
+          if (postPage.docs.length === 0) break;
+
+          for (const postDoc of postPage.docs) {
+            // 1. Delete user's own post like doc if present
+            const postLike = await backend.getDocData(['feed_posts', postDoc.id, 'likes', uid]);
+            if (postLike) {
+              await backend.deleteSingleDoc(['feed_posts', postDoc.id, 'likes', uid]);
+              deletedPublicDocs += 1;
+              deletedDocs += 1;
+            }
+
+            // 2. Walk comments page-by-page to delete user's own comment likes & user's own comments
+            let commentCursor: unknown | null = null;
+            const userOwnedCommentRefs: DeletionDocRef[] = [];
+            while (true) {
+              const commentPage = await backend.listCollectionPage(
+                ['feed_posts', postDoc.id, 'comments'],
+                pageSize,
+                commentCursor
+              );
+              if (commentPage.docs.length === 0) break;
+
+              for (const commentDoc of commentPage.docs) {
+                const commentLike = await backend.getDocData([
+                  'feed_posts',
+                  postDoc.id,
+                  'comments',
+                  commentDoc.id,
+                  'likes',
+                  uid,
+                ]);
+                if (commentLike) {
+                  await backend.deleteSingleDoc([
+                    'feed_posts',
+                    postDoc.id,
+                    'comments',
+                    commentDoc.id,
+                    'likes',
+                    uid,
+                  ]);
+                  deletedPublicDocs += 1;
+                  deletedDocs += 1;
+                }
+                if (commentDoc.data.authorUid === uid) {
+                  userOwnedCommentRefs.push(commentDoc.ref);
+                }
+              }
+
+              if (!commentPage.nextCursor) break;
+              commentCursor = commentPage.nextCursor;
+            }
+
+            if (userOwnedCommentRefs.length > 0) {
+              await commitBoundedRefs(userOwnedCommentRefs);
+              deletedPublicDocs += userOwnedCommentRefs.length;
+            }
+          }
+
+          if (!postPage.nextCursor) break;
+          postCursor = postPage.nextCursor;
+        }
+      }
+
+      if (backend.queryWhereEq) {
+        while (true) {
+          const ownedPosts = await backend.queryWhereEq(['feed_posts'], 'authorUid', uid, pageSize);
+          if (ownedPosts.length === 0) break;
+          await commitBoundedRefs(ownedPosts.map((d) => d.ref));
+          deletedPublicDocs += ownedPosts.length;
+        }
+      }
+    } catch (err) {
+      failedStages.push('public_content');
+      return {
+        ok: false,
+        deletedDocs,
+        pagesCommitted,
+        userDocDeleted: false,
+        sharedLibraryDeleted,
+        deletedSharedLibrariesCount,
+        deletedPublicDocs,
+        localKeysRemoved: 0,
+        failedStages,
+        error: extractErrorMessage(err),
+      };
+    }
+  }
+
+  // Delete /users/{uid} ONLY after all descendant & accessible owned collections succeeded
   if (userExists) {
     try {
       await backend.deleteSingleDoc(userPath);
@@ -957,6 +1190,8 @@ export async function deleteUserAccountDataSafely(
         pagesCommitted,
         userDocDeleted: false,
         sharedLibraryDeleted,
+        deletedSharedLibrariesCount,
+        deletedPublicDocs,
         localKeysRemoved: 0,
         failedStages,
         error: extractErrorMessage(err),
@@ -974,6 +1209,8 @@ export async function deleteUserAccountDataSafely(
     pagesCommitted,
     userDocDeleted,
     sharedLibraryDeleted,
+    deletedSharedLibrariesCount,
+    deletedPublicDocs,
     localKeysRemoved,
     failedStages: [],
   };
@@ -983,6 +1220,8 @@ export async function deleteUserAccountDataSafely(
  * Deletes a user's Firestore data BEFORE deleting their Firebase Authentication account.
  * If Firestore cleanup fails (or partially fails), Auth deletion is aborted so the
  * authenticated user retains permission to retry cleanup idempotently.
+ * If Auth deletion fails after Firestore cleanup succeeded, the non-scoped pending-auth-deletion
+ * marker remains set so reload will NOT resurrect /users/{uid}.
  */
 export async function deleteAccountWithAuthOrderSafely(params: {
   dbOrBackend: Firestore | FirestoreDeletionBackend;
@@ -1024,6 +1263,7 @@ export async function deleteAccountWithAuthOrderSafely(params: {
 
   try {
     await authUser.delete();
+    clearPendingAuthDeletionMarker(authUser.uid, options?.storage);
     return {
       ok: true,
       authDeleted: true,
@@ -1039,16 +1279,16 @@ export async function deleteAccountWithAuthOrderSafely(params: {
       requiresRecentLogin,
       dataCleanup,
       error: requiresRecentLogin
-        ? 'Please re-authenticate before completing Firebase Auth account deletion.'
+        ? 'Your account data has been removed, but Firebase requires recent sign-in to delete your authentication account. Re-authenticate and complete deletion.'
         : extractErrorMessage(err),
     };
   }
 }
 
 /**
- * Resumes any interrupted parent deletions marked with `deletingAt` under `users/{uid}`.
- * Safe to invoke on session restore or reconnect; strictly read/delete-only for docs already
- * marked with `deletingAt`.
+ * Resumes any interrupted parent deletions marked with `deletingAt` under `users/{uid}`,
+ * and surfaces `pendingAuthDeletion: true` when Firestore cleanup finished while Auth deletion
+ * is still pending.
  */
 export async function resumePendingDeletions(
   dbOrBackend: Firestore | FirestoreDeletionBackend,
@@ -1060,6 +1300,7 @@ export async function resumePendingDeletions(
       ok: false,
       resumedParents: 0,
       userAccountResumed: false,
+      pendingAuthDeletion: false,
       deletedChildren: 0,
       pagesCommitted: 0,
       errors: ['Valid uid is required.'],
@@ -1070,6 +1311,7 @@ export async function resumePendingDeletions(
   const pageSize = clampPageSize(options.pageSize);
   let resumedParents = 0;
   let userAccountResumed = false;
+  let pendingAuthDeletion = hasPendingAuthDeletionMarker(uid, options.storage);
   let deletedChildren = 0;
   let pagesCommitted = 0;
   const errors: string[] = [];
@@ -1083,14 +1325,28 @@ export async function resumePendingDeletions(
       pagesCommitted += fullRes.pagesCommitted;
       if (!fullRes.ok) {
         errors.push(fullRes.error || 'Failed resuming user account deletion');
+      } else {
+        pendingAuthDeletion = true;
       }
       return {
         ok: fullRes.ok,
         resumedParents: fullRes.ok ? 1 : 0,
         userAccountResumed,
+        pendingAuthDeletion,
         deletedChildren,
         pagesCommitted,
         errors,
+      };
+    }
+    if (!userDoc && pendingAuthDeletion) {
+      return {
+        ok: true,
+        resumedParents: 0,
+        userAccountResumed: true,
+        pendingAuthDeletion: true,
+        deletedChildren: 0,
+        pagesCommitted: 0,
+        errors: [],
       };
     }
   } catch (err) {
@@ -1136,6 +1392,7 @@ export async function resumePendingDeletions(
     ok: errors.length === 0,
     resumedParents,
     userAccountResumed,
+    pendingAuthDeletion,
     deletedChildren,
     pagesCommitted,
     errors,

@@ -20,7 +20,7 @@ import { DEFAULT_TASTE_DNA, TasteDNAProfile } from './tasteDnaService';
 import { LibraryMetadataMap } from './libraryMetadataService';
 import { CustomShelf } from './store';
 import { loadRankTimestamps, saveRankTimestamps } from './librarySyncService';
-import { normalizeBudgetMaxEgp } from '../shared/budgetValidation';
+import { normalizeBudgetMaxEgp, validateBudgetMaxEgp } from '../shared/budgetValidation';
 
 export const GUEST_MIGRATION_LEDGER_KEY = 'zawq_guest_migration_ledger_v1';
 
@@ -87,6 +87,7 @@ function saveGuestLedger(ledger: GuestMigrationLedger, storage: StorageLike | nu
 
 function hasCustomTasteDna(dna: Partial<TasteDNAProfile> | null): boolean {
   if (!dna || typeof dna !== 'object') return false;
+  const budgetCheck = validateBudgetMaxEgp(dna.budgetMaxEgp);
   return Boolean(
     dna.onboardingCompleted ||
       (typeof dna.skinType === 'string' && dna.skinType !== 'All') ||
@@ -96,7 +97,7 @@ function hasCustomTasteDna(dna: Partial<TasteDNAProfile> | null): boolean {
       (Array.isArray(dna.texturePrefs) && dna.texturePrefs.length > 0) ||
       (Array.isArray(dna.favoriteBrands) && dna.favoriteBrands.length > 0) ||
       (Array.isArray(dna.avoidIngredients) && dna.avoidIngredients.length > 0) ||
-      normalizeBudgetMaxEgp(dna.budgetMaxEgp) !== null ||
+      (budgetCheck.ok && budgetCheck.value !== null) ||
       (Array.isArray(dna.interactionSignals?.history) && dna.interactionSignals.history.length > 0)
   );
 }
@@ -417,6 +418,22 @@ export async function migrateGuestDataToAccount(params: {
     const targetBlank = !hasCustomTasteDna(targetDna);
     const targetTs = targetDna?.updatedAt ? Date.parse(targetDna.updatedAt) : 0;
     const guestTs = guestDna.updatedAt ? Date.parse(guestDna.updatedAt) : 0;
+    const budgetCheck = validateBudgetMaxEgp(guestDna.budgetMaxEgp);
+    if (!budgetCheck.ok) {
+      return {
+        ok: false,
+        mode: 'merge',
+        migratedRanksCount,
+        migratedShelvesCount,
+        migratedMetaCount,
+        migratedTasteDna,
+        migratedAdvisorCount,
+        skippedCount,
+        cloudSynced: false,
+        guestCleared: false,
+        error: budgetCheck.reason,
+      };
+    }
     if (targetBlank || (!Number.isNaN(guestTs) && guestTs > (Number.isNaN(targetTs) ? 0 : targetTs))) {
       writeScopedJson(
         targetScope,

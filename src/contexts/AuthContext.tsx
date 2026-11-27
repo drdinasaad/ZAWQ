@@ -9,8 +9,11 @@ import {
   sendEmailVerification,
   sendPasswordResetEmail,
   updateProfile,
+  reauthenticateWithCredential,
+  EmailAuthProvider,
+  reauthenticateWithPopup,
 } from 'firebase/auth';
-import { auth, googleProvider, testFirestoreConnection } from '../services/firebase';
+import { auth, db, googleProvider, testFirestoreConnection } from '../services/firebase';
 import {
   FirestoreUserProfile,
   formatJoinedDate,
@@ -18,6 +21,13 @@ import {
   syncUserProfileOnAuth,
   updateUserProfileInFirestore,
 } from '../services/userProfileService';
+import {
+  AccountWithAuthDeleteResult,
+  clearPendingAuthDeletionMarker,
+  deleteAccountWithAuthOrderSafely,
+  hasPendingAuthDeletionMarker,
+  resumePendingDeletions,
+} from '../services/firestoreDeletionService';
 import { resolveUserScope, setActiveStorageScope } from '../services/userStorage';
 import { zawqStore } from '../services/store';
 import { UserProfile } from '../types';
@@ -26,6 +36,11 @@ export interface AuthActionResult {
   ok: boolean;
   error?: string;
   needsEmailVerification?: boolean;
+}
+
+export interface PendingDeletionState {
+  status: 'none' | 'cleanup_pending' | 'auth_pending';
+  error?: string;
 }
 
 interface AuthContextValue {
@@ -37,6 +52,7 @@ interface AuthContextValue {
   isEmailVerified: boolean;
   profileSyncPendingRules: boolean;
   profileSyncedToFirestore: boolean;
+  pendingDeletionState: PendingDeletionState;
   retryProfileSync: () => Promise<boolean>;
   registerWithEmail: (params: {
     name: string;
@@ -49,6 +65,10 @@ interface AuthContextValue {
   refreshAuthUser: () => Promise<boolean>;
   sendPasswordReset: (email: string) => Promise<AuthActionResult>;
   logout: () => Promise<void>;
+  deleteAccount: (params?: { currentPassword?: string }) => Promise<AccountWithAuthDeleteResult>;
+  completePendingAccountDeletion: (params?: {
+    currentPassword?: string;
+  }) => Promise<AccountWithAuthDeleteResult>;
   updateProfileSettings: (updates: {
     displayName?: string;
     bio?: string;
@@ -155,6 +175,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [profileSyncPendingRules, setProfileSyncPendingRules] = useState<boolean>(false);
   const [profileSyncedToFirestore, setProfileSyncedToFirestore] = useState<boolean>(false);
+  const [pendingDeletionState, setPendingDeletionState] = useState<PendingDeletionState>({
+    status: 'none',
+  });
 
   // Epoch & UID refs prevent stale async profile requests from repopulating state after logout/switch
   const activeAuthEpochRef = useRef<number>(0);
@@ -175,6 +198,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setFirestoreProfile(null);
         setProfileSyncPendingRules(false);
         setProfileSyncedToFirestore(false);
+        setPendingDeletionState({ status: 'none' });
       }
       return false;
     }
@@ -186,6 +210,54 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ) {
       return false;
     }
+
+    // Resume any interrupted two-phase parent or account deletion and surface errors cleanly.
+    let resumeOk = true;
+    let resumeError: string | undefined;
+    let pendingAuthDeletion = hasPendingAuthDeletionMarker(user.uid);
+    let userAccountResumed = false;
+    try {
+      const resumeRes = await resumePendingDeletions(db, user.uid, {
+        includeStage2: true,
+        clearLocalScope: false,
+        sharedLibraryUsername: res.profile?.username || undefined,
+      });
+      resumeOk = resumeRes.ok;
+      userAccountResumed = resumeRes.userAccountResumed;
+      pendingAuthDeletion = pendingAuthDeletion || Boolean(resumeRes.pendingAuthDeletion);
+      if (!resumeRes.ok) {
+        resumeError =
+          resumeRes.errors.filter(Boolean).join('; ') ||
+          'Interrupted account deletion cleanup failed. Please retry from your account settings.';
+      }
+    } catch (resumeErr) {
+      resumeOk = false;
+      resumeError =
+        resumeErr instanceof Error
+          ? resumeErr.message
+          : 'Could not verify or resume pending deletion tasks.';
+    }
+
+    if (
+      epoch !== activeAuthEpochRef.current ||
+      activeUidRef.current !== targetUid
+    ) {
+      return false;
+    }
+
+    if (!resumeOk) {
+      setPendingDeletionState({ status: 'cleanup_pending', error: resumeError });
+    } else if (
+      res.syncErrorCode === 'deleting' ||
+      res.syncErrorCode === 'pending-auth-deletion' ||
+      pendingAuthDeletion ||
+      userAccountResumed
+    ) {
+      setPendingDeletionState({ status: 'auth_pending' });
+    } else {
+      setPendingDeletionState({ status: 'none' });
+    }
+
     setFirestoreProfile(res.profile);
     setProfileSyncedToFirestore(res.syncedToFirestore);
     setProfileSyncPendingRules(!res.syncedToFirestore && res.syncErrorCode === 'permission-denied');
@@ -212,6 +284,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!user) {
         setFirestoreProfile(null);
         setProfileSyncPendingRules(false);
+        setPendingDeletionState({ status: 'none' });
       } else {
         setFirestoreProfile(null);
       }
@@ -346,8 +419,151 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setFirestoreProfile(null);
     setProfileSyncPendingRules(false);
     setProfileSyncedToFirestore(false);
+    setPendingDeletionState({ status: 'none' });
     await signOut(auth);
   }, [applyScopeForUid]);
+
+  const executeAccountDeletion = useCallback(
+    async (params?: { currentPassword?: string }): Promise<AccountWithAuthDeleteResult> => {
+      const currentUser = auth.currentUser;
+      if (!currentUser || currentUser.isAnonymous) {
+        return {
+          ok: false,
+          authDeleted: false,
+          requiresRecentLogin: false,
+          dataCleanup: {
+            ok: false,
+            deletedDocs: 0,
+            pagesCommitted: 0,
+            userDocDeleted: false,
+            sharedLibraryDeleted: false,
+            localKeysRemoved: 0,
+            failedStages: ['auth_missing'],
+            error: 'Authentication required.',
+          },
+          error: 'Authentication required.',
+        };
+      }
+
+      const providerIds = (currentUser.providerData || [])
+        .map((p) => p?.providerId)
+        .filter((id): id is string => typeof id === 'string');
+      const hasPasswordProvider = providerIds.includes('password');
+      const hasGoogleProvider = providerIds.includes('google.com');
+
+      // Re-authenticate BEFORE wiping Firestore data so users never lose data on auth/requires-recent-login.
+      try {
+        if (hasPasswordProvider) {
+          if (params?.currentPassword && currentUser.email) {
+            const credential = EmailAuthProvider.credential(currentUser.email, params.currentPassword);
+            await reauthenticateWithCredential(currentUser, credential);
+          } else {
+            return {
+              ok: false,
+              authDeleted: false,
+              requiresRecentLogin: true,
+              dataCleanup: {
+                ok: false,
+                deletedDocs: 0,
+                pagesCommitted: 0,
+                userDocDeleted: false,
+                sharedLibraryDeleted: false,
+                localKeysRemoved: 0,
+                failedStages: ['reauth_required'],
+                error: 'Please enter your current password to confirm account deletion.',
+              },
+              error: 'Please enter your current password to confirm account deletion.',
+            };
+          }
+        } else if (hasGoogleProvider) {
+          await reauthenticateWithPopup(currentUser, googleProvider);
+        } else {
+          const unsupportedMsg =
+            'In-app re-authentication only supports Email/Password and Google accounts. Please sign out and sign in freshly before completing account deletion.';
+          return {
+            ok: false,
+            authDeleted: false,
+            requiresRecentLogin: true,
+            dataCleanup: {
+              ok: false,
+              deletedDocs: 0,
+              pagesCommitted: 0,
+              userDocDeleted: false,
+              sharedLibraryDeleted: false,
+              localKeysRemoved: 0,
+              failedStages: ['reauth_unsupported_provider'],
+              error: unsupportedMsg,
+            },
+            error: unsupportedMsg,
+          };
+        }
+      } catch (reauthErr) {
+        return {
+          ok: false,
+          authDeleted: false,
+          requiresRecentLogin: true,
+          dataCleanup: {
+            ok: false,
+            deletedDocs: 0,
+            pagesCommitted: 0,
+            userDocDeleted: false,
+            sharedLibraryDeleted: false,
+            localKeysRemoved: 0,
+            failedStages: ['reauth_failed'],
+            error: mapFirebaseAuthError(reauthErr),
+          },
+          error: mapFirebaseAuthError(reauthErr),
+        };
+      }
+
+      const sharedSlug = firestoreProfile?.username || undefined;
+      const result = await deleteAccountWithAuthOrderSafely({
+        dbOrBackend: db,
+        authUser: currentUser,
+        options: {
+          includeStage2: true,
+          includePublicContent: true,
+          clearLocalScope: true,
+          sharedLibraryUsername: sharedSlug,
+        },
+      });
+
+      if (result.ok) {
+        clearPendingAuthDeletionMarker(currentUser.uid);
+        activeAuthEpochRef.current += 1;
+        activeUidRef.current = null;
+        applyScopeForUid(null);
+        setFirebaseUser(null);
+        setFirestoreProfile(null);
+        setProfileSyncPendingRules(false);
+        setProfileSyncedToFirestore(false);
+        setPendingDeletionState({ status: 'none' });
+      } else if (result.dataCleanup.ok) {
+        setPendingDeletionState({
+          status: 'auth_pending',
+          error: result.error,
+        });
+      } else {
+        setPendingDeletionState({
+          status: 'cleanup_pending',
+          error: result.error,
+        });
+      }
+
+      return result;
+    },
+    [applyScopeForUid, firestoreProfile?.username]
+  );
+
+  const deleteAccount: AuthContextValue['deleteAccount'] = useCallback(
+    (params) => executeAccountDeletion(params),
+    [executeAccountDeletion]
+  );
+
+  const completePendingAccountDeletion: AuthContextValue['completePendingAccountDeletion'] = useCallback(
+    (params) => executeAccountDeletion(params),
+    [executeAccountDeletion]
+  );
 
   const updateProfileSettings: AuthContextValue['updateProfileSettings'] = useCallback(
     async (updates) => {
@@ -441,6 +657,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isEmailVerified: Boolean(firebaseUser?.emailVerified),
     profileSyncPendingRules,
     profileSyncedToFirestore,
+    pendingDeletionState,
     retryProfileSync,
     registerWithEmail,
     loginWithEmail,
@@ -449,6 +666,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refreshAuthUser,
     sendPasswordReset,
     logout,
+    deleteAccount,
+    completePendingAccountDeletion,
     updateProfileSettings,
   };
 
