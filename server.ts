@@ -62,6 +62,12 @@ import {
   validateScanShelfBody,
   validateSkinAssistantBody,
 } from './server/validation/aiSchemas';
+import {
+  AdminCleanupBackend,
+  cleanupOrphanedFeedSubcollections,
+  deleteAccountServerSide,
+  deleteFeedPostRecursively,
+} from './server/services/accountAndPostCleanupService';
 
 dotenv.config();
 
@@ -162,6 +168,7 @@ export interface CreateServerAppOptions {
   groqApiKey?: string;
   advisorChainRunner?: typeof runAdvisorProviderChain;
   trustedCatalog?: Product[];
+  adminCleanupBackend?: AdminCleanupBackend;
 }
 
 export function createApp(options: CreateServerAppOptions = {}) {
@@ -1430,6 +1437,72 @@ Respond naturally and concisely in ${replyLang === 'ar' ? 'Arabic (warm Egyptian
           ),
         fallbackReason: engineResult.redFlag ? null : (fallbackReason ?? 'unavailable'),
       });
+    })
+  );
+
+  // 8. Authoritative Server-Side Account Deletion & Orphaned Feed Subcollection Cleanup Routes
+  expressApp.delete(
+    '/api/feed-posts/:postId',
+    makeIpLimiter('delete-feed-post', FIFTEEN_MINUTES_MS, 30),
+    authMiddleware,
+    makeUidLimiter('delete-feed-post', FIFTEEN_MINUTES_MS, 20),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) {
+        return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      }
+      const postId = typeof req.params.postId === 'string' ? req.params.postId : '';
+      const result = await deleteFeedPostRecursively({
+        postId,
+        auth: req.auth,
+        backend: options.adminCleanupBackend,
+      });
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.post(
+    '/api/admin/cleanup-orphans',
+    makeIpLimiter('admin-cleanup-orphans', FIFTEEN_MINUTES_MS, 15),
+    authMiddleware,
+    makeUidLimiter('admin-cleanup-orphans', FIFTEEN_MINUTES_MS, 10),
+    express.json({ limit: '4kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) {
+        return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      }
+      const body =
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+          ? (req.body as Record<string, unknown>)
+          : {};
+      const dryRun = body.dryRun === true;
+      const limitNum = typeof body.limit === 'number' ? body.limit : undefined;
+      const result = await cleanupOrphanedFeedSubcollections({
+        auth: req.auth,
+        dryRun,
+        limit: limitNum,
+        backend: options.adminCleanupBackend,
+      });
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.post(
+    '/api/account/delete',
+    makeIpLimiter('account-delete', FIFTEEN_MINUTES_MS, 10),
+    authMiddleware,
+    makeUidLimiter('account-delete', FIFTEEN_MINUTES_MS, 5),
+    express.json({ limit: '4kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) {
+        return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      }
+      const result = await deleteAccountServerSide({
+        auth: req.auth,
+        backend: options.adminCleanupBackend,
+      });
+      return res.status(result.status).json(result.body);
     })
   );
 

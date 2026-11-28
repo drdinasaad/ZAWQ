@@ -42,6 +42,14 @@ service cloud.firestore {
       );
     }
 
+    function parentPostExists(postId) {
+      return exists(/databases/$(database)/documents/feed_posts/$(postId));
+    }
+
+    function parentCommentExists(postId, commentId) {
+      return exists(/databases/$(database)/documents/feed_posts/$(postId)/comments/$(commentId));
+    }
+
     function isStringListUpTo10(arr, maxItemLen) {
       return arr is list
         && arr.size() <= 10
@@ -252,6 +260,18 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.role == 'admin'
         && data.createdAt is timestamp;
+    }
+
+    function isValidAccountDeletionTombstone(data, uid) {
+      return data.keys().hasAll(['uid', 'status', 'requestedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'status', 'reason', 'requestedAt', 'completedCleanupAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.status in ['cleanup_pending', 'auth_pending']
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 160))
+        && data.requestedAt is timestamp
+        && (!('completedCleanupAt' in data) || data.completedCleanupAt is timestamp)
+        && data.updatedAt is timestamp;
     }
 
     function isValidUser(data) {
@@ -644,7 +664,7 @@ service cloud.firestore {
     function isValidFeedPostShape(data) {
       return data.keys().hasAll(['id', 'userName', 'productId', 'tier', 'likesCount', 'comments'])
         && data.keys().hasOnly([
-          'id', 'authorUid', 'userName', 'userAvatar', 'userCity', 'userTag', 'isVerified',
+          'id', 'authorUid', 'identityType', 'userName', 'userAvatar', 'userCity', 'userTag', 'isVerified',
           'timestamp', 'productId', 'productName', 'productBrand', 'productImage',
           'beforeImage', 'afterImage', 'benefitTag', 'rating', 'samplePriceEgp', 'tier',
           'reviewTextEn', 'reviewTextAr', 'likesCount', 'isLiked', 'isFollowed',
@@ -658,6 +678,7 @@ service cloud.firestore {
         && data.tier in ['favorite', 'recommend', 'maybe', 'skip']
         && data.likesCount is number && data.likesCount >= 0
         && isValidLegacyCommentsUpTo100(data.comments)
+        && (!('identityType' in data) || data.identityType in ['real', 'editorial', 'demo'])
         && (!('userAvatar' in data) || isValidFeedImageUrl(data.userAvatar, 500))
         && (!('userCity' in data) || (data.userCity is string && data.userCity.size() <= 80))
         && (!('userTag' in data) || (data.userTag is string && data.userTag.size() <= 80))
@@ -691,6 +712,9 @@ service cloud.firestore {
         && data.keys().hasAll(['authorUid', 'createdAt', 'updatedAt'])
         && isValidId(data.authorUid)
         && (data.authorUid == request.auth.uid || isAdmin())
+        && (isAdmin() || !data.authorUid.matches('^curated-.*'))
+        && (isAdmin() || !('identityType' in data) || data.identityType == 'real')
+        && (!('identityType' in data) || data.identityType == 'real' || !('isVerified' in data) || data.isVerified == false)
         && data.likesCount == 0
         && (!('isLiked' in data) || data.isLiked == false)
         && data.comments.size() == 0
@@ -759,12 +783,48 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(uid);
     }
 
+    // Durable Cross-Device Account Deletion Tombstones (Prevents profile resurrection across devices/browsers)
+    match /account_deletions/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidAccountDeletionTombstone(incoming(), uid)
+        && incoming().status == 'cleanup_pending'
+        && incoming().requestedAt == request.time
+        && incoming().updatedAt == request.time
+        && !('completedCleanupAt' in incoming());
+      allow update: if isValidId(uid)
+        && (isOwner(uid) || isAdmin())
+        && isValidAccountDeletionTombstone(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().requestedAt == existing().requestedAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().status == existing().status ||
+          (existing().status == 'cleanup_pending' && incoming().status == 'auth_pending')
+        )
+        && (
+          incoming().status != 'auth_pending' ||
+          (
+            'completedCleanupAt' in incoming()
+            && (
+              ('completedCleanupAt' in existing() && incoming().completedCleanupAt == existing().completedCleanupAt) ||
+              (!('completedCleanupAt' in existing()) && incoming().completedCleanupAt == request.time)
+            )
+          )
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reason', 'completedCleanupAt', 'updatedAt']);
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
     // Private User Profiles & UID-Scoped Personal Library
     match /users/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(uid)
         && isOwner(uid)
+        && !exists(/databases/$(database)/documents/account_deletions/$(uid))
         && isValidUser(incoming())
         && !('deletingAt' in incoming())
         && incoming().uid == uid
@@ -1328,7 +1388,7 @@ service cloud.firestore {
         );
       allow delete: if isValidSlug(username) && (
         isAdmin() ||
-        (isVerified() && 'ownerUid' in existing() && existing().ownerUid == request.auth.uid)
+        (isSignedIn() && 'ownerUid' in existing() && existing().ownerUid == request.auth.uid)
       );
     }
 
@@ -1348,6 +1408,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().likesCount == existing().likesCount
         && incoming().comments == existing().comments
+        && (!('identityType' in incoming()) || incoming().identityType == 'real' || !('isVerified' in incoming()) || incoming().isVerified == false)
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
@@ -1357,6 +1418,7 @@ service cloud.firestore {
             && existing().authorUid == request.auth.uid
             && incoming().authorUid == existing().authorUid
             && incoming().createdAt == existing().createdAt
+            && (!('identityType' in incoming()) || ('identityType' in existing() && incoming().identityType == existing().identityType))
             && (
               !('isVerified' in existing())
               || existing().isVerified == false
@@ -1372,33 +1434,33 @@ service cloud.firestore {
         );
       allow delete: if isValidId(postId) && (
         isAdmin() ||
-        (isVerified() && 'authorUid' in existing() && existing().authorUid == request.auth.uid)
+        (isSignedIn() && 'authorUid' in existing() && existing().authorUid == request.auth.uid)
       );
 
       match /likes/{uid} {
-        allow get: if isValidId(postId) && isValidId(uid);
-        allow list: if isValidId(postId);
+        allow get: if isValidId(postId) && isValidId(uid) && (isAdmin() || parentPostExists(postId));
+        allow list: if isValidId(postId) && (isAdmin() || parentPostExists(postId));
         allow create: if isVerified()
           && isValidId(postId)
           && isValidId(uid)
           && isOwner(uid)
-          && exists(/databases/$(database)/documents/feed_posts/$(postId))
+          && parentPostExists(postId)
           && isValidFeedLike(incoming(), postId, uid)
           && incoming().createdAt == request.time;
         allow update: if false;
         allow delete: if isValidId(postId) && isValidId(uid) && (
           isAdmin() ||
-          (isVerified() && isOwner(uid))
+          (isOwner(uid) && parentPostExists(postId))
         );
       }
 
       match /comments/{commentId} {
-        allow get: if isValidId(postId) && isValidId(commentId);
-        allow list: if isValidId(postId);
+        allow get: if isValidId(postId) && isValidId(commentId) && (isAdmin() || parentPostExists(postId));
+        allow list: if isValidId(postId) && (isAdmin() || parentPostExists(postId));
         allow create: if isVerified()
           && isValidId(postId)
           && isValidId(commentId)
-          && exists(/databases/$(database)/documents/feed_posts/$(postId))
+          && parentPostExists(postId)
           && isValidFeedComment(incoming(), postId, commentId)
           && incoming().authorUid == request.auth.uid
           && (
@@ -1414,7 +1476,7 @@ service cloud.firestore {
         allow update: if isVerified()
           && isValidId(postId)
           && isValidId(commentId)
-          && exists(/databases/$(database)/documents/feed_posts/$(postId))
+          && parentPostExists(postId)
           && isValidFeedComment(incoming(), postId, commentId)
           && incoming().id == existing().id
           && incoming().postId == existing().postId
@@ -1430,24 +1492,31 @@ service cloud.firestore {
           );
         allow delete: if isValidId(postId) && isValidId(commentId) && (
           isAdmin() ||
-          (isVerified() && existing().authorUid == request.auth.uid)
+          (isSignedIn() && existing().authorUid == request.auth.uid && parentPostExists(postId))
         );
 
         match /likes/{uid} {
-          allow get: if isValidId(postId) && isValidId(commentId) && isValidId(uid);
-          allow list: if isValidId(postId) && isValidId(commentId);
+          allow get: if isValidId(postId) && isValidId(commentId) && isValidId(uid) && (
+            isAdmin() ||
+            (parentPostExists(postId) && parentCommentExists(postId, commentId))
+          );
+          allow list: if isValidId(postId) && isValidId(commentId) && (
+            isAdmin() ||
+            (parentPostExists(postId) && parentCommentExists(postId, commentId))
+          );
           allow create: if isVerified()
             && isValidId(postId)
             && isValidId(commentId)
             && isValidId(uid)
             && isOwner(uid)
-            && exists(/databases/$(database)/documents/feed_posts/$(postId)/comments/$(commentId))
+            && parentPostExists(postId)
+            && parentCommentExists(postId, commentId)
             && isValidFeedCommentLike(incoming(), postId, commentId, uid)
             && incoming().createdAt == request.time;
           allow update: if false;
           allow delete: if isValidId(postId) && isValidId(commentId) && isValidId(uid) && (
             isAdmin() ||
-            (isVerified() && isOwner(uid))
+            (isOwner(uid) && parentPostExists(postId) && parentCommentExists(postId, commentId))
           );
         }
       }

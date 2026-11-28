@@ -30,6 +30,7 @@ import {
   limit,
   query,
   serverTimestamp,
+  setDoc,
   startAfter,
   updateDoc,
   where,
@@ -99,6 +100,17 @@ export interface DeletionPageDoc {
   data: Record<string, unknown>;
 }
 
+export type AccountDeletionTombstoneStatus = 'cleanup_pending' | 'auth_pending';
+
+export interface AccountDeletionTombstone {
+  uid: string;
+  status: AccountDeletionTombstoneStatus;
+  reason?: string;
+  requestedAt?: unknown;
+  completedCleanupAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface FirestoreDeletionBackend {
   getDocData(path: readonly string[]): Promise<Record<string, unknown> | null>;
   listDocs(
@@ -117,6 +129,17 @@ export interface FirestoreDeletionBackend {
     pageSize: number,
     cursor?: unknown | null
   ): Promise<{ docs: DeletionPageDoc[]; nextCursor: unknown | null }>;
+  setDocWithServerTimestamps?(
+    path: readonly string[],
+    data: Record<string, unknown>,
+    serverTimestampFields: readonly string[],
+    options?: { merge?: boolean }
+  ): Promise<void>;
+  updateDocWithServerTimestamps?(
+    path: readonly string[],
+    data: Record<string, unknown>,
+    serverTimestampFields: readonly string[]
+  ): Promise<void>;
   markDeleting(
     path: readonly string[],
     options?: { includeUpdatedAt?: boolean }
@@ -152,6 +175,7 @@ export interface SafeAccountDataDeleteOptions extends SafeDeleteOptions {
   sharedLibraryUsername?: string | null;
   storage?: StorageLike | null;
   clearLocalScope?: boolean;
+  tombstoneReason?: string;
 }
 
 export interface SafeAccountDataDeleteResult {
@@ -284,6 +308,26 @@ export function createFirebaseDeletionBackend(db: Firestore): FirestoreDeletionB
       return { docs, nextCursor };
     },
 
+    async setDocWithServerTimestamps(pathSegments, data, serverTimestampFields, options) {
+      const payload: Record<string, unknown> = { ...data };
+      for (const field of serverTimestampFields) {
+        payload[field] = serverTimestamp();
+      }
+      if (options?.merge) {
+        await setDoc(buildDocRef(pathSegments), payload, { merge: true });
+      } else {
+        await setDoc(buildDocRef(pathSegments), payload);
+      }
+    },
+
+    async updateDocWithServerTimestamps(pathSegments, data, serverTimestampFields) {
+      const payload: Record<string, unknown> = { ...data };
+      for (const field of serverTimestampFields) {
+        payload[field] = serverTimestamp();
+      }
+      await updateDoc(buildDocRef(pathSegments), payload);
+    },
+
     async markDeleting(pathSegments, options) {
       const payload: Record<string, unknown> = {
         deletingAt: serverTimestamp(),
@@ -325,6 +369,92 @@ function resolveBackend(dbOrBackend: Firestore | FirestoreDeletionBackend): Fire
     return dbOrBackend as FirestoreDeletionBackend;
   }
   return createFirebaseDeletionBackend(dbOrBackend as Firestore);
+}
+
+export async function getAccountDeletionTombstone(
+  dbOrBackend: Firestore | FirestoreDeletionBackend,
+  uid: string
+): Promise<AccountDeletionTombstone | null> {
+  if (!isNonEmptyId(uid)) return null;
+  const backend = resolveBackend(dbOrBackend);
+  const raw = await backend.getDocData(['account_deletions', uid]);
+  if (!raw) return null;
+  const status = raw.status === 'auth_pending' ? 'auth_pending' : 'cleanup_pending';
+  return {
+    uid: typeof raw.uid === 'string' && raw.uid ? raw.uid : uid,
+    status,
+    ...(typeof raw.reason === 'string' ? { reason: raw.reason } : {}),
+    requestedAt: raw.requestedAt,
+    completedCleanupAt: raw.completedCleanupAt,
+    updatedAt: raw.updatedAt,
+  };
+}
+
+export async function writeAccountDeletionTombstone(
+  dbOrBackend: Firestore | FirestoreDeletionBackend,
+  uid: string,
+  status: AccountDeletionTombstoneStatus,
+  reason?: string
+): Promise<boolean> {
+  if (!isNonEmptyId(uid)) return false;
+  const backend = resolveBackend(dbOrBackend);
+  if (!backend.setDocWithServerTimestamps || !backend.updateDocWithServerTimestamps) {
+    return false;
+  }
+
+  const cleanReason =
+    typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 160) : undefined;
+  const tombstonePath = ['account_deletions', uid];
+  const existing = await backend.getDocData(tombstonePath);
+
+  if (!existing) {
+    await backend.setDocWithServerTimestamps(
+      tombstonePath,
+      {
+        uid,
+        status: 'cleanup_pending',
+        ...(cleanReason ? { reason: cleanReason } : {}),
+      },
+      ['requestedAt', 'updatedAt']
+    );
+    if (status === 'auth_pending') {
+      await backend.updateDocWithServerTimestamps(
+        tombstonePath,
+        {
+          status: 'auth_pending',
+          ...(cleanReason ? { reason: cleanReason } : {}),
+        },
+        ['completedCleanupAt', 'updatedAt']
+      );
+    }
+    return true;
+  }
+
+  if (existing.status === 'auth_pending') {
+    return true;
+  }
+
+  if (status === 'auth_pending') {
+    await backend.updateDocWithServerTimestamps(
+      tombstonePath,
+      {
+        status: 'auth_pending',
+        ...(cleanReason ? { reason: cleanReason } : {}),
+      },
+      ['completedCleanupAt', 'updatedAt']
+    );
+    return true;
+  }
+
+  await backend.updateDocWithServerTimestamps(
+    tombstonePath,
+    {
+      status: 'cleanup_pending',
+      ...(cleanReason ? { reason: cleanReason } : {}),
+    },
+    ['updatedAt']
+  );
+  return true;
 }
 
 /**
@@ -871,6 +1001,17 @@ export async function deleteUserAccountDataSafely(
 
   let userExists = false;
   try {
+    await writeAccountDeletionTombstone(
+      backend,
+      uid,
+      'cleanup_pending',
+      options.tombstoneReason || 'user_requested_account_deletion'
+    );
+  } catch (err) {
+    return emptyResult(extractErrorMessage(err), 'write_tombstone');
+  }
+
+  try {
     const lockRes = await lockParentForDeletion(backend, userPath, {
       includeUpdatedAt: true,
       skipParentLock: options.skipParentLock,
@@ -1199,6 +1340,29 @@ export async function deleteUserAccountDataSafely(
     }
   }
 
+  try {
+    await writeAccountDeletionTombstone(
+      backend,
+      uid,
+      'auth_pending',
+      options.tombstoneReason || 'user_requested_account_deletion'
+    );
+  } catch (err) {
+    failedStages.push('finalize_tombstone');
+    return {
+      ok: false,
+      deletedDocs,
+      pagesCommitted,
+      userDocDeleted,
+      sharedLibraryDeleted,
+      deletedSharedLibrariesCount,
+      deletedPublicDocs,
+      localKeysRemoved: 0,
+      failedStages,
+      error: extractErrorMessage(err),
+    };
+  }
+
   if (options.clearLocalScope !== false) {
     localKeysRemoved = clearUidScopedStorage(uid, options.storage);
   }
@@ -1317,8 +1481,40 @@ export async function resumePendingDeletions(
   const errors: string[] = [];
 
   try {
-    const userDoc = await backend.getDocData(['users', uid]);
-    if (userDoc && userDoc.deletingAt !== undefined && userDoc.deletingAt !== null) {
+    const [tombstone, userDoc] = await Promise.all([
+      getAccountDeletionTombstone(backend, uid),
+      backend.getDocData(['users', uid]),
+    ]);
+
+    if (tombstone?.status === 'auth_pending') {
+      setPendingAuthDeletionMarker(uid, options.storage);
+      if (userDoc) {
+        const fullRes = await deleteUserAccountDataSafely(backend, uid, options);
+        return {
+          ok: fullRes.ok,
+          resumedParents: fullRes.ok ? 1 : 0,
+          userAccountResumed: true,
+          pendingAuthDeletion: true,
+          deletedChildren: fullRes.deletedDocs,
+          pagesCommitted: fullRes.pagesCommitted,
+          errors: fullRes.ok ? [] : [fullRes.error || 'Failed finishing user doc cleanup'],
+        };
+      }
+      return {
+        ok: true,
+        resumedParents: 0,
+        userAccountResumed: true,
+        pendingAuthDeletion: true,
+        deletedChildren: 0,
+        pagesCommitted: 0,
+        errors: [],
+      };
+    }
+
+    if (
+      tombstone?.status === 'cleanup_pending' ||
+      (userDoc && userDoc.deletingAt !== undefined && userDoc.deletingAt !== null)
+    ) {
       const fullRes = await deleteUserAccountDataSafely(backend, uid, options);
       userAccountResumed = true;
       deletedChildren += fullRes.deletedDocs;

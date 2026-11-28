@@ -229,6 +229,20 @@
       },
       "required": ["uid", "email", "role", "createdAt"]
     },
+    "AccountDeletionTombstone": {
+      "title": "AccountDeletionTombstone",
+      "description": "Durable cross-device account deletion lock stored under account_deletions/{uid}",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["cleanup_pending", "auth_pending"] },
+        "reason": { "type": "string", "maxLength": 160 },
+        "requestedAt": { "type": "string", "format": "date-time" },
+        "completedCleanupAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "status", "requestedAt", "updatedAt"]
+    },
     "Product": {
       "title": "Product",
       "description": "Beauty, skincare, and fragrance product catalog document",
@@ -332,6 +346,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "identityType": { "type": "string", "enum": ["real", "editorial", "demo"] },
         "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "userAvatar": { "type": "string", "maxLength": 500 },
         "userCity": { "type": "string", "maxLength": 80 },
@@ -503,6 +518,10 @@
     "/admins/{uid}": {
       "schema": "AdminUser",
       "description": "Trusted administrator directory for role verification"
+    },
+    "/account_deletions/{uid}": {
+      "schema": "AccountDeletionTombstone",
+      "description": "Durable cross-device account deletion tombstone preventing profile resurrection before Firebase Auth deletion"
     },
     "/products/{productId}": {
       "schema": "Product",

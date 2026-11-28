@@ -1,10 +1,7 @@
-import { readFileSync } from 'node:fs';
 import { describe, it, before, after, beforeEach } from 'node:test';
 import {
-  initializeTestEnvironment,
   assertFails,
   assertSucceeds,
-  RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
   doc,
@@ -22,18 +19,23 @@ import {
   deleteShelfSafely,
   deleteUserAccountDataSafely,
 } from './src/services/firestoreDeletionService';
+import {
+  createIsolatedEmulatorEnv,
+  IsolatedEmulatorEnv,
+} from './tests/helpers/firestoreEmulatorHelper';
 
 /**
  * ZAWQ P0 Stage 2 Security Rules Emulator Test Suite
  *
  * Targets DRAFT_firestore.rules by default (overridable via FIRESTORE_RULES_PATH).
+ * Uses the configured named Firestore database on the local Firestore Emulator under `demo-zawq-stage2-rules-test`.
  * Requires Java + Firebase Firestore Emulator:
  *   FIRESTORE_RULES_PATH=DRAFT_firestore.rules npx firebase emulators:exec --only firestore "npx tsx --test stage2.firestore.rules.test.ts"
  */
 const PROJECT_ID = 'demo-zawq-stage2-rules-test';
 const RULES_PATH = process.env.FIRESTORE_RULES_PATH || 'DRAFT_firestore.rules';
 
-let testEnv: RulesTestEnvironment;
+let testEnv: IsolatedEmulatorEnv;
 
 function makeUserDoc(uid: string, email: string, emailVerified: boolean, now: Date) {
   return {
@@ -71,11 +73,9 @@ function validTasteDna(overrides: Record<string, unknown> = {}) {
 
 describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', () => {
   before(async () => {
-    testEnv = await initializeTestEnvironment({
+    testEnv = await createIsolatedEmulatorEnv({
       projectId: PROJECT_ID,
-      firestore: {
-        rules: readFileSync(RULES_PATH, 'utf8'),
-      },
+      rulesPath: RULES_PATH,
     });
   });
 

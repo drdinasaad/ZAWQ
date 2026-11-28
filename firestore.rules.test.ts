@@ -1,10 +1,7 @@
-import { readFileSync } from 'node:fs';
 import { describe, it, before, after, beforeEach } from 'node:test';
 import {
-  initializeTestEnvironment,
   assertFails,
   assertSucceeds,
-  RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
   doc,
@@ -18,24 +15,26 @@ import {
   where,
   serverTimestamp,
 } from 'firebase/firestore';
+import {
+  createIsolatedEmulatorEnv,
+  IsolatedEmulatorEnv,
+} from './tests/helpers/firestoreEmulatorHelper';
 
 /**
  * Dedicated local emulator demo project ID.
- * Note: These unit tests validate the generic Firestore Security Rules logic locally
- * against the Firestore Emulator `(default)` database under `demo-zawq-rules-test`.
- * They do NOT connect to or directly test the live named production database.
+ * Note: These unit tests validate the Firestore Security Rules locally
+ * against the Firestore Emulator configured named database under `demo-zawq-rules-test`.
+ * They do NOT connect to or directly test the live production project.
  */
 const PROJECT_ID = 'demo-zawq-rules-test';
 
-let testEnv: RulesTestEnvironment;
+let testEnv: IsolatedEmulatorEnv;
 
 describe('ZAWQ Firestore Security Rules - Phase 1.5 Local Emulator Test Suite', () => {
   before(async () => {
-    testEnv = await initializeTestEnvironment({
+    testEnv = await createIsolatedEmulatorEnv({
       projectId: PROJECT_ID,
-      firestore: {
-        rules: readFileSync('firestore.rules', 'utf8'),
-      },
+      rulesPath: 'firestore.rules',
     });
   });
 

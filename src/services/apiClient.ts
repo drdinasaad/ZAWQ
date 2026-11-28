@@ -66,14 +66,10 @@ function buildAuthRequiredResult<T>(
   };
 }
 
-/**
- * Sends a POST JSON request with a verified Firebase ID token in `Authorization: Bearer`.
- * Retries at most ONCE with `getIdToken(true)` when the server returns HTTP 401.
- * Never logs tokens or Authorization headers.
- */
-export async function postAuthenticatedJsonWithDeps<T = Record<string, unknown>>(
+async function sendAuthenticatedJsonWithDeps<T = Record<string, unknown>>(
+  method: 'POST' | 'DELETE',
   url: string,
-  payload: Record<string, unknown>,
+  payload: Record<string, unknown> | undefined,
   deps: ApiClientDeps,
   options?: { language?: 'en' | 'ar'; signal?: AbortSignal }
 ): Promise<AuthenticatedApiResult<T>> {
@@ -101,12 +97,12 @@ export async function postAuthenticatedJsonWithDeps<T = Record<string, unknown>>
 
   const executeRequest = (bearerToken: string) =>
     deps.fetchImpl(url, {
-      method: 'POST',
+      method,
       headers: {
-        'Content-Type': 'application/json',
+        ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}),
         Authorization: `Bearer ${bearerToken}`,
       },
-      body: JSON.stringify(payload),
+      ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
       signal: options?.signal,
     });
 
@@ -164,6 +160,20 @@ export async function postAuthenticatedJsonWithDeps<T = Record<string, unknown>>
   };
 }
 
+/**
+ * Sends a POST JSON request with a verified Firebase ID token in `Authorization: Bearer`.
+ * Retries at most ONCE with `getIdToken(true)` when the server returns HTTP 401.
+ * Never logs tokens or Authorization headers.
+ */
+export async function postAuthenticatedJsonWithDeps<T = Record<string, unknown>>(
+  url: string,
+  payload: Record<string, unknown>,
+  deps: ApiClientDeps,
+  options?: { language?: 'en' | 'ar'; signal?: AbortSignal }
+): Promise<AuthenticatedApiResult<T>> {
+  return sendAuthenticatedJsonWithDeps<T>('POST', url, payload, deps, options);
+}
+
 export async function postAuthenticatedJson<T = Record<string, unknown>>(
   url: string,
   payload: Record<string, unknown>,
@@ -176,6 +186,32 @@ export async function postAuthenticatedJson<T = Record<string, unknown>>(
   return postAuthenticatedJsonWithDeps<T>(
     url,
     payload,
+    {
+      ...defaultDeps,
+      onAuthRequired: options?.onAuthRequired,
+    },
+    options
+  );
+}
+
+export async function deleteAuthenticatedJsonWithDeps<T = Record<string, unknown>>(
+  url: string,
+  deps: ApiClientDeps,
+  options?: { language?: 'en' | 'ar'; signal?: AbortSignal }
+): Promise<AuthenticatedApiResult<T>> {
+  return sendAuthenticatedJsonWithDeps<T>('DELETE', url, undefined, deps, options);
+}
+
+export async function deleteAuthenticatedJson<T = Record<string, unknown>>(
+  url: string,
+  options?: {
+    language?: 'en' | 'ar';
+    signal?: AbortSignal;
+    onAuthRequired?: () => void;
+  }
+): Promise<AuthenticatedApiResult<T>> {
+  return deleteAuthenticatedJsonWithDeps<T>(
+    url,
     {
       ...defaultDeps,
       onAuthRequired: options?.onAuthRequired,

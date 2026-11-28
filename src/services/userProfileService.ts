@@ -87,9 +87,21 @@ function extractFirebaseErrorCode(err: unknown): string {
 
 export async function syncUserProfileOnAuth(firebaseUser: User): Promise<ProfileSyncResult> {
   const userDocRef = doc(db, 'users', firebaseUser.uid);
+  const tombstoneRef = doc(db, 'account_deletions', firebaseUser.uid);
   const path = `users/${firebaseUser.uid}`;
 
   try {
+    const tombstoneSnap = await getDoc(tombstoneRef);
+    if (tombstoneSnap.exists()) {
+      const tombstone = tombstoneSnap.data() as { status?: string };
+      return {
+        profile: buildFallbackProfile(firebaseUser),
+        syncedToFirestore: false,
+        syncErrorCode:
+          tombstone?.status === 'cleanup_pending' ? 'deleting' : 'pending-auth-deletion',
+      };
+    }
+
     const snap = await getDoc(userDocRef);
 
     if (!snap.exists()) {
