@@ -118,7 +118,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   return (
     <div
       onClick={() => onCardClick(product)}
-      className={`group relative flex flex-col justify-between rounded-2xl border p-4 transition-all duration-300 hover:-translate-y-1 cursor-pointer overflow-hidden ${
+      className={`group relative flex flex-col justify-between rounded-2xl border p-2.5 sm:p-4 transition-all duration-300 hover:-translate-y-1 cursor-pointer overflow-hidden ${
         isDark
           ? 'bg-[#1C2541]/90 hover:bg-[#222e50] border-slate-800 hover:border-[#D4AF37]/50 hover:shadow-xl hover:shadow-black/40'
           : 'bg-white hover:bg-white border-[#E5E5DF] hover:border-[#D4AF37] shadow-[0_4px_20px_rgba(10,17,40,0.04)] hover:shadow-[0_8px_25px_rgba(10,17,40,0.08)]'
@@ -166,17 +166,17 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       </div>
 
       {/* Details */}
-      <div className="flex-1 flex flex-col">
-        <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase mb-0.5">
-          <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
+      <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] font-semibold tracking-wider uppercase mb-0.5 min-w-0">
+          <span className={`truncate min-w-0 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
             {product.brand}
           </span>
-          <span className={`text-[10px] font-arabic font-normal ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
+          <span className={`text-[10px] font-arabic font-normal truncate shrink-0 max-w-[46%] ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
             {product.category}
           </span>
         </div>
         <h3
-          className={`text-sm font-semibold group-hover:text-[#D4AF37] transition-colors line-clamp-1 mb-1 font-arabic leading-snug ${
+          className={`text-xs sm:text-sm font-semibold group-hover:text-[#D4AF37] transition-colors line-clamp-1 mb-1 font-arabic leading-snug ${
             isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
           }`}
         >
@@ -184,7 +184,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         </h3>
 
         {/* Full-Size Volume & Price */}
-        <div className={`flex items-center gap-1.5 text-xs mb-2 font-mono tabular-nums ${
+        <div className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs mb-2 font-mono tabular-nums min-w-0 ${
           isDark ? 'text-slate-400' : 'text-slate-600'
         }`}>
           {product.size && (
@@ -195,7 +195,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           )}
           {typeof product.priceEgp === 'number' && product.priceEgp > 0 ? (
             <span
-              className={`font-bold flex items-center gap-1 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}
+              className={`font-bold flex flex-wrap items-center gap-1 ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}
               title={
                 product.priceVerified && product.priceSource
                   ? product.priceSource
@@ -228,11 +228,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
         {/* Tags: Vegan, Cruelty-free & Compare Action */}
         <div
-          className={`mt-auto pt-2 border-t flex items-center justify-between text-[11px] ${
+          className={`mt-auto pt-2 border-t flex flex-wrap items-center justify-between gap-1.5 text-[11px] min-w-0 ${
             isDark ? 'border-slate-800/60 text-slate-400' : 'border-[#E5E5DF] text-slate-500'
           }`}
         >
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center flex-wrap gap-x-2 gap-y-1 min-w-0">
             {product.isVegan && (
               <span className="flex items-center gap-1 hover:text-emerald-500 transition-colors">
                 <Sprout className="w-3.5 h-3.5 text-emerald-500" />
@@ -251,7 +251,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             <button
               type="button"
               onClick={(e) => onToggleCompare(product, e)}
-              className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+              className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer shrink-0 ${
                 isComparing
                   ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37] shadow-xs'
                   : isDark

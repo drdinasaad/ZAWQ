@@ -24,7 +24,7 @@ export const Toast: React.FC<ToastProps> = ({
   return (
     <aside
       aria-label="Notifications"
-      className="fixed bottom-20 md:bottom-8 right-4 md:right-8 z-50 flex items-center gap-3.5 px-5 py-3.5 rounded-xl bg-[#0e1627]/95 border border-[#d4a359]/40 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-4 text-slate-100 max-w-sm"
+      className="fixed bottom-20 md:bottom-8 end-4 md:end-8 z-50 flex items-center gap-3 px-4 sm:px-5 py-3 sm:py-3.5 rounded-xl bg-[#0e1627]/95 border border-[#d4a359]/40 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-4 text-slate-100 w-[calc(100vw-2rem)] sm:w-auto max-w-sm"
     >
       <div className="w-8 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 text-emerald-400">
         <CheckCircle2 className="w-5 h-5" />

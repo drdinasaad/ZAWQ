@@ -1381,7 +1381,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
               {/* Right Rail on Desktop / Top Strip on Mobile: Friends & Active Clubs */}
               <aside className="order-1 lg:order-2 lg:sticky lg:top-24 space-y-5 min-w-0">
                 {/* Unified Friends Strip + Latest Activity Highlight */}
-                <div className="rounded-2xl border border-[#E5DFD3] bg-[#FFFFFF] text-[#0A1128] p-5 shadow-[0_2px_12px_rgba(10,17,40,0.05)] space-y-4">
+                <div className="rounded-2xl border border-[#E5DFD3] bg-[#FFFFFF] text-[#0A1128] p-4 sm:p-5 shadow-[0_2px_12px_rgba(10,17,40,0.05)] space-y-4 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-xs sm:text-sm font-bold text-[#0A1128] font-arabic">
                       {isAr ? 'أصدقاء ومُراجِعات نشطات' : 'Friends & Active Reviewers'}
@@ -1391,7 +1391,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex items-start gap-4 overflow-x-auto no-scrollbar py-0.5 lg:grid lg:grid-cols-3 lg:gap-x-3 lg:gap-y-4 lg:overflow-visible">
+                  <div className="flex items-start gap-4 max-w-full overflow-x-auto no-scrollbar py-0.5 lg:grid lg:grid-cols-3 lg:gap-x-3 lg:gap-y-4 lg:overflow-visible">
                     {/* Add Experience Circle */}
                     <button
                       type="button"
@@ -2185,7 +2185,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                   </span>
                 </h4>
 
-                <div className="flex items-center gap-1 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1 text-[11px]">
                   {(
                     [
                       { id: 'newest', labelEn: 'Newest', labelAr: 'الأحدث', Icon: Clock },
@@ -2348,12 +2348,12 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                       ? 'أضيفي تعليقاً أو استفساراً...'
                       : 'Add a comment or ask a question...'
                   }
-                  className="flex-1 min-h-[42px] py-2 px-4 rounded-full bg-[#FAF8F4] border border-[#E5DFD3] text-xs text-[#0A1128] placeholder:text-[#64748B] focus:outline-none focus:border-[#D4AF37] font-arabic"
+                  className="flex-1 min-w-0 min-h-[42px] py-2 px-4 rounded-full bg-[#FAF8F4] border border-[#E5DFD3] text-xs text-[#0A1128] placeholder:text-[#64748B] focus:outline-none focus:border-[#D4AF37] font-arabic"
                 />
                 <button
                   type="submit"
                   disabled={!postDetailCommentInput.trim()}
-                  className="min-h-[42px] px-4 rounded-full bg-[#D4AF37] text-[#0A1128] font-bold text-xs disabled:opacity-40 cursor-pointer flex items-center gap-1.5 font-arabic"
+                  className="min-h-[42px] px-4 rounded-full bg-[#D4AF37] text-[#0A1128] font-bold text-xs disabled:opacity-40 cursor-pointer flex items-center gap-1.5 font-arabic shrink-0"
                 >
                   <span>{isAr ? 'إرسال' : 'Send'}</span>
                   <Send className={`w-3.5 h-3.5 ${isAr ? 'rotate-180' : ''}`} />

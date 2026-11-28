@@ -58,10 +58,10 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
   };
 
   return (
-    <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 animate-in fade-in duration-300 space-y-16">
+    <div className="w-full max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 animate-in fade-in duration-300 space-y-12 sm:space-y-16">
       {/* SECTION 1: HERO matching partner_with_zawq_0d81d52e.png */}
       <section
-        className={`relative rounded-3xl overflow-hidden border p-8 sm:p-12 lg:p-16 ${
+        className={`relative rounded-3xl overflow-hidden border p-5 sm:p-12 lg:p-16 ${
           isDark
             ? 'bg-[#0E162E] border-slate-700/80'
             : 'bg-white border-[#E5E5DF] shadow-[0_4px_30px_rgba(10,17,40,0.06)]'
@@ -102,10 +102,10 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
             <div className="pt-2">
               <button
                 onClick={() => handleOpenContact('General Partnership')}
-                className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 font-bold text-sm shadow-xl shadow-[#D4AF37]/25 hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 sm:px-6 py-3 sm:py-3.5 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 font-bold text-xs sm:text-sm shadow-xl shadow-[#D4AF37]/25 hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer"
               >
                 <span>Contact Us for Partnership</span>
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight className={`w-4 h-4 ${language === 'ar' ? 'rotate-180' : ''}`} />
               </button>
             </div>
           </div>
@@ -254,7 +254,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                 : 'bg-white border-[#E5E5DF] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
             }`}
           >
-            <div className="absolute top-4 left-4 w-7 h-7 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-xs flex items-center justify-center font-mono">
+            <div className="absolute top-4 start-4 w-7 h-7 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-xs flex items-center justify-center font-mono">
               1
             </div>
             <div className="w-14 h-14 rounded-2xl bg-[#0A1128] border border-slate-700 flex items-center justify-center text-[#D4AF37] mb-4 mt-2">
@@ -280,7 +280,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                 : 'bg-white border-[#E5E5DF] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
             }`}
           >
-            <div className="absolute top-4 left-4 w-7 h-7 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-xs flex items-center justify-center font-mono">
+            <div className="absolute top-4 start-4 w-7 h-7 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-xs flex items-center justify-center font-mono">
               2
             </div>
             <div className="w-14 h-14 rounded-2xl bg-[#0A1128] border border-slate-700 flex items-center justify-center text-[#D4AF37] mb-4 mt-2">
@@ -306,7 +306,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                 : 'bg-white border-[#E5E5DF] shadow-[0_4px_20px_rgba(10,17,40,0.04)]'
             }`}
           >
-            <div className="absolute top-4 left-4 w-7 h-7 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-xs flex items-center justify-center font-mono">
+            <div className="absolute top-4 start-4 w-7 h-7 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-xs flex items-center justify-center font-mono">
               3
             </div>
             <div className="w-14 h-14 rounded-2xl bg-[#0A1128] border border-slate-700 flex items-center justify-center text-[#D4AF37] mb-4 mt-2">
@@ -372,20 +372,20 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                 className="w-full py-2.5 rounded-xl border border-[#D4AF37]/50 hover:border-[#D4AF37] text-xs font-semibold text-[#D4AF37] hover:bg-[#D4AF37]/10 transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>Learn More</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className={`w-3.5 h-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />
               </button>
             </div>
           </div>
 
           {/* Model 2: Featured Brand Collection */}
           <div
-            className={`rounded-3xl border p-7 flex flex-col justify-between relative transition-all ${
+            className={`rounded-3xl border p-5 sm:p-7 flex flex-col justify-between relative transition-all ${
               isDark
                 ? 'bg-[#1C2541]/90 border-[#D4AF37]/60 shadow-xl shadow-[#D4AF37]/5 hover:border-[#D4AF37]'
                 : 'bg-white border-[#D4AF37]/60 shadow-[0_4px_25px_rgba(212,175,55,0.12)]'
             }`}
           >
-            <div className="absolute -top-3 right-6 px-3 py-0.5 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-[10px] uppercase tracking-wider">
+            <div className="absolute -top-3 end-6 px-3 py-0.5 rounded-full bg-[#D4AF37] text-slate-950 font-bold text-[10px] uppercase tracking-wider">
               Most Popular
             </div>
             <div className="space-y-4">
@@ -410,7 +410,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                 className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 text-xs font-bold hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-[#D4AF37]/20"
               >
                 <span>Learn More</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className={`w-3.5 h-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />
               </button>
             </div>
           </div>
@@ -445,7 +445,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                 className="w-full py-2.5 rounded-xl border border-[#D4AF37]/50 hover:border-[#D4AF37] text-xs font-semibold text-[#D4AF37] hover:bg-[#D4AF37]/10 transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>Learn More</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className={`w-3.5 h-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />
               </button>
             </div>
           </div>
@@ -454,13 +454,13 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
 
       {/* SECTION 5: IMPACT & EGYPT VISION 2030 matching partner_with_zawq_0d81d52e.png */}
       <section
-        className={`rounded-3xl border p-8 sm:p-10 relative overflow-hidden flex flex-col sm:flex-row items-center justify-between gap-6 ${
+        className={`rounded-3xl border p-5 sm:p-10 relative overflow-hidden flex flex-col sm:flex-row items-center justify-between gap-6 ${
           isDark
             ? 'bg-gradient-to-r from-[#0C142B] to-[#121B38] border-[#D4AF37]/30'
             : 'bg-white border-[#D4AF37]/30 shadow-[0_4px_25px_rgba(212,175,55,0.08)]'
         }`}
       >
-        <div className="flex items-center gap-5">
+        <div className="flex flex-col sm:flex-row items-center text-center sm:text-start gap-4 sm:gap-5">
           <div className="w-16 h-16 rounded-full border border-[#D4AF37] flex items-center justify-center text-[#D4AF37] shrink-0 bg-[#D4AF37]/10">
             <Sprout className="w-8 h-8" />
           </div>
@@ -483,7 +483,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
         </div>
 
         {/* Vision 2030 Emblem */}
-        <div className={`text-center sm:text-right border-t sm:border-t-0 sm:border-l pt-4 sm:pt-0 sm:pl-8 shrink-0 ${isDark ? 'border-slate-700/60' : 'border-[#E5E5DF]'}`}>
+        <div className={`text-center sm:text-end border-t sm:border-t-0 sm:border-s pt-4 sm:pt-0 sm:ps-8 shrink-0 ${isDark ? 'border-slate-700/60' : 'border-[#E5E5DF]'}`}>
           <div className={`font-serif-brand text-2xl font-bold tracking-wider ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
             VISION
           </div>
@@ -496,10 +496,10 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
       <div className="text-center pt-2">
         <button
           onClick={() => handleOpenContact('General Partnership')}
-          className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 font-bold text-sm shadow-xl shadow-[#D4AF37]/20 hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer"
+          className="inline-flex items-center gap-2 px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#E2C366] to-[#D4AF37] text-slate-950 font-bold text-xs sm:text-sm shadow-xl shadow-[#D4AF37]/20 hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer"
         >
           <span>Contact Us for Partnership</span>
-          <ArrowRight className="w-4 h-4" />
+          <ArrowRight className={`w-4 h-4 ${language === 'ar' ? 'rotate-180' : ''}`} />
         </button>
       </div>
 
@@ -507,11 +507,11 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
       {isContactModalOpen && (
         <div
           onClick={() => setIsContactModalOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`relative w-full max-w-lg rounded-3xl p-6 sm:p-8 shadow-2xl border ${
+            className={`relative w-full max-w-lg rounded-3xl p-4 sm:p-8 shadow-2xl border max-h-[92vh] overflow-y-auto my-auto ${
               isDark
                 ? 'bg-[#0E162E] border-slate-700 text-[#F5F5F0]'
                 : 'bg-white border-[#E5E5DF] text-[#0A1128]'
@@ -519,7 +519,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
           >
             <button
               onClick={() => setIsContactModalOpen(false)}
-              className={`absolute top-4 right-4 p-2 rounded-full transition-colors cursor-pointer ${
+              className={`absolute top-4 end-4 p-2 rounded-full transition-colors cursor-pointer ${
                 isDark
                   ? 'text-slate-400 hover:text-white hover:bg-slate-800'
                   : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
@@ -543,7 +543,7 @@ export const PartnerWithZawq: React.FC<PartnerWithZawqProps> = ({
                 </div>
 
                 <pre
-                  className={`p-3.5 rounded-xl border text-xs font-mono whitespace-pre-wrap leading-relaxed ${
+                  className={`p-3.5 rounded-xl border text-xs font-mono whitespace-pre-wrap break-words overflow-x-auto leading-relaxed ${
                     isDark ? 'bg-[#141E3D] border-slate-700 text-slate-200' : 'bg-[#F5F5F0] border-[#E5E5DF] text-slate-800'
                   }`}
                 >

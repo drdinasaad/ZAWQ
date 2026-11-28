@@ -176,6 +176,7 @@ export interface SafeAccountDataDeleteOptions extends SafeDeleteOptions {
   storage?: StorageLike | null;
   clearLocalScope?: boolean;
   tombstoneReason?: string;
+  skipAccountDeletion?: boolean;
 }
 
 export interface SafeAccountDataDeleteResult {
@@ -200,6 +201,7 @@ export interface AccountWithAuthDeleteResult {
   ok: boolean;
   authDeleted: boolean;
   requiresRecentLogin: boolean;
+  iamLimitation?: boolean;
   dataCleanup: SafeAccountDataDeleteResult;
   error?: string;
 }
@@ -1515,6 +1517,17 @@ export async function resumePendingDeletions(
       tombstone?.status === 'cleanup_pending' ||
       (userDoc && userDoc.deletingAt !== undefined && userDoc.deletingAt !== null)
     ) {
+      if (options.skipAccountDeletion) {
+        return {
+          ok: true,
+          resumedParents: 0,
+          userAccountResumed: true,
+          pendingAuthDeletion: false,
+          deletedChildren: 0,
+          pagesCommitted: 0,
+          errors: [],
+        };
+      }
       const fullRes = await deleteUserAccountDataSafely(backend, uid, options);
       userAccountResumed = true;
       deletedChildren += fullRes.deletedDocs;

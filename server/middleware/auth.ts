@@ -7,6 +7,7 @@ export interface AuthenticatedFirebaseUser {
   email: string;
   emailVerified: boolean;
   signInProvider: string | null;
+  authTimeSeconds?: number | null;
 }
 
 declare global {
@@ -112,12 +113,18 @@ export function createFirebaseAuthMiddleware(options?: {
         return;
       }
 
+      const authTimeSeconds =
+        typeof decoded?.auth_time === 'number' && Number.isFinite(decoded.auth_time)
+          ? decoded.auth_time
+          : null;
+
       // Derive identity exclusively from the verified Firebase ID token — never from req.body
       req.auth = {
         uid,
         email: typeof decoded.email === 'string' ? decoded.email : '',
         emailVerified: Boolean(decoded.email_verified),
         signInProvider,
+        authTimeSeconds,
       };
 
       next();

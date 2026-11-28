@@ -24,6 +24,21 @@ function readAppletConfigFile(): FirebaseAppletConfig | null {
   return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) as FirebaseAppletConfig;
 }
 
+export function assertValidAdminDatabaseId(rawDatabaseId?: string): string {
+  const resolved = typeof rawDatabaseId === 'string' ? rawDatabaseId.trim() : '';
+  if (!resolved) {
+    throw new Error(
+      'Firestore databaseId is missing. ZAWQ requires the configured named database ID.'
+    );
+  }
+  if (resolved === '(default)' || resolved === 'remixed-firestore-database-id') {
+    throw new Error(
+      `Invalid Firestore databaseId "${resolved}". Default or placeholder database IDs are not permitted.`
+    );
+  }
+  return resolved;
+}
+
 function loadConfiguredProjectId(): string {
   const envProjectId = (
     process.env.FIREBASE_PROJECT_ID ||
@@ -31,6 +46,11 @@ function loadConfiguredProjectId(): string {
     ''
   ).trim();
   if (envProjectId) {
+    if (envProjectId === 'remixed-project-id') {
+      throw new Error(
+        'Firebase projectId environment variable cannot be placeholder "remixed-project-id".'
+      );
+    }
     return envProjectId;
   }
 
@@ -61,18 +81,7 @@ function loadConfiguredDatabaseId(explicitDatabaseId?: string): string {
       ? fileConfig.firestoreDatabaseId.trim()
       : '';
 
-  const resolved = override || envDbId || fileDbId;
-  if (!resolved) {
-    throw new Error(
-      'Firestore databaseId is missing. ZAWQ requires the configured named database ID.'
-    );
-  }
-  if (resolved === '(default)' || resolved === 'remixed-firestore-database-id') {
-    throw new Error(
-      `Invalid Firestore databaseId "${resolved}". Default or placeholder database IDs are not permitted.`
-    );
-  }
-  return resolved;
+  return assertValidAdminDatabaseId(override || envDbId || fileDbId);
 }
 
 let cachedAdminApp: App | null = null;

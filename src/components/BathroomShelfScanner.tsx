@@ -760,7 +760,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
 
   return (
     <div
-      className={`rounded-3xl border p-5 sm:p-7 transition-all duration-300 relative overflow-hidden ${
+      className={`rounded-3xl border p-3.5 sm:p-7 transition-all duration-300 relative overflow-hidden ${
         isDark
           ? 'bg-gradient-to-b from-[#101932] via-[#0A1128] to-[#070D1E] border-[#D4AF37]/40 shadow-2xl shadow-black/50'
           : 'bg-gradient-to-b from-white via-[#FAF9F5] to-[#F3F2EA] border-[#E5E5DF] shadow-[0_10px_35px_rgba(10,17,40,0.06)]'
@@ -770,12 +770,12 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
       <div className="absolute top-0 right-0 w-72 h-72 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none" />
 
       {/* Header */}
-      <div className="flex items-center justify-between pb-4 border-b border-slate-700/30 mb-6">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] text-slate-950 flex items-center justify-center shadow-lg font-bold">
+      <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-700/30 mb-6">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] text-slate-950 flex items-center justify-center shadow-lg font-bold shrink-0">
             <Camera className="w-5 h-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h3
               className={`text-lg sm:text-xl font-bold font-serif-brand ${
                 isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
@@ -794,7 +794,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
         {onClose && (
           <button
             onClick={onClose}
-            className={`p-2 rounded-xl transition-colors cursor-pointer ${
+            className={`p-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
               isDark
                 ? 'text-slate-400 hover:text-white hover:bg-slate-800'
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
@@ -929,7 +929,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
 
                   {/* Pulsing Center Guide */}
                   <div className="absolute inset-0 flex items-center justify-center">
-                    <div className="w-48 h-32 border border-[#D4AF37]/50 rounded-2xl flex items-center justify-center text-center p-2 bg-[#D4AF37]/5 backdrop-blur-[0.5px]">
+                    <div className="w-48 max-w-[75%] h-32 border border-[#D4AF37]/50 rounded-2xl flex items-center justify-center text-center p-2 bg-[#D4AF37]/5 backdrop-blur-[0.5px]">
                       <span className="text-xs text-[#D4AF37] font-bold font-arabic drop-shadow-md">
                         {language === 'ar' ? 'ضعي عبوات المستحضرات داخل الإطار' : 'Align bottles inside frame'}
                       </span>
@@ -941,7 +941,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                 </div>
 
                 {/* Floating Snap Button */}
-                <div className="absolute bottom-4 left-0 right-0 flex items-center justify-center gap-3 z-20">
+                <div className="absolute bottom-4 start-0 end-0 flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-2 z-20">
                   <button
                     onClick={capturePhoto}
                     className="flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] text-slate-950 font-bold text-xs sm:text-sm shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer font-arabic"
@@ -1077,7 +1077,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                 className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl object-cover border border-[#D4AF37]/40 shrink-0 shadow-md"
               />
             )}
-            <div className="space-y-1.5 text-center sm:text-left flex-1">
+            <div className="space-y-1.5 text-center sm:text-start flex-1 min-w-0">
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                 <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/40 text-[11px] font-bold flex items-center gap-1 font-arabic">
                   <CheckCircle2 className="w-3.5 h-3.5" />
@@ -1098,7 +1098,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                   onClick={() => onContinueInAdvisor(scanResult)}
                   className="px-3.5 py-2 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 hover:brightness-105 transition-all cursor-pointer font-arabic"
                 >
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <ArrowRight className={`w-3.5 h-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />
                   <span>{language === 'ar' ? 'متابعة النقاش مع الخبيرة' : 'Discuss in Advisor'}</span>
                 </button>
               )}
@@ -1151,7 +1151,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => {
                     if (selectedIndices.length === detectedItems.length) {
@@ -1319,7 +1319,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                           value={currentStatus}
                           onChange={(e) => handleChangeItemStatus(idx, e.target.value as ProductStatus)}
                           disabled={!isChecked}
-                          className={`px-2 py-1 rounded-lg border text-[11px] font-medium outline-hidden cursor-pointer ${
+                          className={`px-2 py-1 rounded-lg border text-[11px] font-medium outline-hidden cursor-pointer max-w-full min-w-0 ${
                             isDark
                               ? 'bg-[#0A1128] border-slate-700 text-slate-200'
                               : 'bg-white border-slate-300 text-slate-800'

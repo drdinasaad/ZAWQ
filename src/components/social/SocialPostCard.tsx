@@ -175,7 +175,7 @@ export const SocialPostCard: React.FC<SocialPostCardProps> = ({
 
   return (
     <article
-      className="w-full rounded-2xl border border-[#E5DFD3] bg-[#FFFFFF] text-[#0A1128] p-5 sm:p-6 shadow-[0_2px_14px_rgba(10,17,40,0.06)] flex flex-col gap-4 relative text-start transition-colors hover:border-[#D4AF37]/60"
+      className="w-full rounded-2xl border border-[#E5DFD3] bg-[#FFFFFF] text-[#0A1128] p-3.5 sm:p-6 shadow-[0_2px_14px_rgba(10,17,40,0.06)] flex flex-col gap-4 relative text-start transition-colors hover:border-[#D4AF37]/60"
     >
       {/* 1. AUTHOR INFO */}
       <header
@@ -400,7 +400,7 @@ export const SocialPostCard: React.FC<SocialPostCardProps> = ({
       <section data-section="post-product">
         <div
           onClick={() => onOpenProductDetail(resolvedProduct)}
-          className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3.5 sm:p-4 hover:border-[#D4AF37] transition-colors cursor-pointer group flex items-center gap-3.5 sm:gap-4"
+          className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 sm:p-4 hover:border-[#D4AF37] transition-colors cursor-pointer group flex items-center gap-2.5 sm:gap-4"
         >
           <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-lg bg-[#FFFFFF] border border-[#E5DFD3] p-2 shrink-0 flex items-center justify-center overflow-hidden">
             <MediaWithFallback
@@ -462,7 +462,7 @@ export const SocialPostCard: React.FC<SocialPostCardProps> = ({
         className="pt-3.5 border-t border-[#EFECE4] space-y-3"
       >
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-1 sm:gap-2">
+          <div className="flex flex-wrap items-center gap-1 sm:gap-2">
             <button
               type="button"
               onClick={(e) => onToggleLike(post, e)}
@@ -588,7 +588,7 @@ export const SocialPostCard: React.FC<SocialPostCardProps> = ({
             value={inlineCommentValue}
             onChange={(e) => onInlineCommentChange(post.id, e.target.value)}
             placeholder={isAr ? 'أضيفي تعليقاً أو سؤالاً...' : 'Write a quick comment...'}
-            className="flex-1 min-h-[40px] py-2 px-3.5 bg-[#FAF8F4] border border-[#E5DFD3] rounded-full text-xs text-[#0A1128] placeholder:text-[#64748B] focus:outline-none focus:border-[#D4AF37] font-arabic"
+            className="flex-1 min-w-0 min-h-[40px] py-2 px-3.5 bg-[#FAF8F4] border border-[#E5DFD3] rounded-full text-xs text-[#0A1128] placeholder:text-[#64748B] focus:outline-none focus:border-[#D4AF37] font-arabic"
           />
           <button
             type="submit"

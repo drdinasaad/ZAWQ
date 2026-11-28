@@ -32,8 +32,25 @@ import {
   sanitizeMerchantUrl,
 } from './catalogSanitizer';
 
+export function assertValidConfiguredDatabaseId(rawDatabaseId: unknown): string {
+  const clean = typeof rawDatabaseId === 'string' ? rawDatabaseId.trim() : '';
+  if (!clean) {
+    throw new Error(
+      'Fail-closed: Missing Firestore database ID in firebase-applet-config.json.'
+    );
+  }
+  if (clean === '(default)' || clean === 'remixed-firestore-database-id') {
+    throw new Error(
+      `Fail-closed: Invalid Firestore database ID "${clean}". Default or placeholder database IDs are not allowed.`
+    );
+  }
+  return clean;
+}
+
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
-export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
+export const FIRESTORE_DATABASE_ID = assertValidConfiguredDatabaseId(
+  firebaseConfig.firestoreDatabaseId
+);
 
 // Centralized Firebase App initialization (singleton)
 export const firebaseApp: FirebaseApp = getApps().length
@@ -51,7 +68,7 @@ function isBrowserRuntime(): boolean {
 function createFirestoreDb(): Firestore {
   // CRITICAL: Always bind to the named Firestore database ID, never (default)
   if (!isBrowserRuntime()) {
-    return getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+    return getFirestore(firebaseApp, FIRESTORE_DATABASE_ID);
   }
 
   try {
@@ -62,11 +79,11 @@ function createFirestoreDb(): Firestore {
       {
         experimentalForceLongPolling: true,
       },
-      firebaseConfig.firestoreDatabaseId
+      FIRESTORE_DATABASE_ID
     );
   } catch {
     // Fallback if Firestore was already initialized on this app instance (e.g. HMR)
-    return getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+    return getFirestore(firebaseApp, FIRESTORE_DATABASE_ID);
   }
 }
 

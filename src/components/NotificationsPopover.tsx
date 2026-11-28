@@ -65,16 +65,16 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
 
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`fixed top-20 right-4 sm:right-12 z-50 w-80 sm:w-96 rounded-2xl border shadow-2xl p-4 animate-in fade-in slide-in-from-top-3 ${
+        className={`fixed top-20 end-4 sm:end-12 z-50 w-[calc(100vw-2rem)] sm:w-96 max-w-sm rounded-2xl border shadow-2xl p-4 animate-in fade-in slide-in-from-top-3 ${
           isDark
             ? 'bg-[#1C2541] border-[#D4AF37]/30 text-[#F5F5F0]'
             : 'bg-white border-[#E5E5DF] text-[#0A1128] shadow-[0_10px_35px_rgba(10,17,40,0.12)]'
         }`}
       >
-        <div className={`flex items-center justify-between pb-3 border-b mb-3 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
-          <div className="flex items-center gap-2">
-            <Bell className="w-4 h-4 text-[#D4AF37]" />
-            <h4 className="text-xs font-bold uppercase tracking-wider">
+        <div className={`flex items-center justify-between gap-2 pb-3 border-b mb-3 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
+          <div className="flex items-center gap-2 min-w-0">
+            <Bell className="w-4 h-4 text-[#D4AF37] shrink-0" />
+            <h4 className="text-xs font-bold uppercase tracking-wider truncate">
               {language === 'ar' ? 'التنبيهات الذكية' : 'Smart Alerts & Restocks'}
             </h4>
           </div>
@@ -99,7 +99,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
                   onSelectNotification(n.type);
                   onClose();
                 }}
-                className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer group flex items-start gap-3 ${
+                className={`w-full text-start p-3 rounded-xl border transition-colors cursor-pointer group flex items-start gap-3 ${
                   isDark
                     ? 'bg-[#10192d] hover:bg-[#15233d] border-slate-800 hover:border-[#D4AF37]/40'
                     : 'bg-[#F5F5F0] hover:bg-white border-[#E5E5DF] hover:border-[#D4AF37]'

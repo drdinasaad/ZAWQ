@@ -144,20 +144,20 @@ export const LibrarySourcesModal: React.FC<LibrarySourcesModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-2xl max-h-[90vh] rounded-3xl border shadow-2xl p-5 sm:p-6 overflow-hidden flex flex-col ${
+        className={`relative w-full max-w-2xl max-h-[90vh] rounded-3xl border shadow-2xl p-4 sm:p-6 overflow-hidden flex flex-col ${
           isDark
             ? 'bg-[#0E162E] border-[#D4AF37]/40 text-[#F5F5F0]'
             : 'bg-white border-[#E5E5DF] text-[#0A1128]'
         }`}
       >
         {/* Header */}
-        <div className={`flex items-center justify-between pb-3 border-b mb-3 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-[#D4AF37]/20 border border-[#D4AF37]/50 flex items-center justify-center text-[#D4AF37]">
+        <div className={`flex items-center justify-between gap-2 pb-3 border-b mb-3 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-[#D4AF37]/20 border border-[#D4AF37]/50 flex items-center justify-center text-[#D4AF37] shrink-0">
               <Library className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="text-lg font-bold font-serif-brand font-arabic flex items-center gap-2">
+            <div className="min-w-0">
+              <h3 className="text-lg font-bold font-serif-brand font-arabic flex items-center flex-wrap gap-2">
                 <span>{language === 'ar' ? 'مكتبات المجتمع والمؤثرين' : 'Community & Creator Libraries'}</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] font-sans font-bold">
                   Curated
@@ -182,10 +182,10 @@ export const LibrarySourcesModal: React.FC<LibrarySourcesModalProps> = ({
         </div>
 
         {/* Filter Pills */}
-        <div className="flex items-center gap-1.5 pb-3 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5 pb-3 max-w-full overflow-x-auto no-scrollbar">
           <button
             onClick={() => setFilterType('all')}
-            className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+            className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
               filterType === 'all'
                 ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
                 : isDark
@@ -197,7 +197,7 @@ export const LibrarySourcesModal: React.FC<LibrarySourcesModalProps> = ({
           </button>
           <button
             onClick={() => setFilterType('editor')}
-            className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
+            className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
               filterType === 'editor'
                 ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
                 : isDark
@@ -210,7 +210,7 @@ export const LibrarySourcesModal: React.FC<LibrarySourcesModalProps> = ({
           </button>
           <button
             onClick={() => setFilterType('vlogger')}
-            className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
+            className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
               filterType === 'vlogger'
                 ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
                 : isDark
@@ -223,7 +223,7 @@ export const LibrarySourcesModal: React.FC<LibrarySourcesModalProps> = ({
           </button>
           <button
             onClick={() => setFilterType('user')}
-            className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
+            className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
               filterType === 'user'
                 ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
                 : isDark
@@ -237,7 +237,7 @@ export const LibrarySourcesModal: React.FC<LibrarySourcesModalProps> = ({
         </div>
 
         {/* Real Community Libraries Grid */}
-        <div className="flex-1 overflow-y-auto pr-1 space-y-3">
+        <div className="flex-1 overflow-y-auto pe-1 space-y-3">
           {filteredLibraries.map((lib) => (
             <div
               key={lib.id}
@@ -257,7 +257,7 @@ export const LibrarySourcesModal: React.FC<LibrarySourcesModalProps> = ({
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                     referrerPolicy="no-referrer"
                   />
-                  <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md bg-slate-950/80 backdrop-blur-xs text-[#D4AF37] text-[10px] font-mono font-bold">
+                  <span className="absolute bottom-1 end-1 px-1.5 py-0.5 rounded-md bg-slate-950/80 backdrop-blur-xs text-[#D4AF37] text-[10px] font-mono font-bold">
                     {lib.itemCount} items
                   </span>
                 </div>
@@ -265,7 +265,7 @@ export const LibrarySourcesModal: React.FC<LibrarySourcesModalProps> = ({
                 {/* Details */}
                 <div className="min-w-0 flex-1">
                   {/* Curator Bar */}
-                  <div className="flex items-center gap-2 mb-1">
+                  <div className="flex items-center flex-wrap gap-1.5 mb-1">
                     <img
                       src={lib.curatorAvatar}
                       alt={lib.curatorName}
@@ -305,7 +305,7 @@ export const LibrarySourcesModal: React.FC<LibrarySourcesModalProps> = ({
                         #{tag}
                       </span>
                     ))}
-                    <span className="text-[10px] text-slate-400 flex items-center gap-1 ml-1 font-mono">
+                    <span className="text-[10px] text-slate-400 flex items-center gap-1 ms-1 font-mono">
                       <Heart className="w-3 h-3 text-rose-500 fill-rose-500" />
                       <span>{lib.likesCount}</span>
                     </span>

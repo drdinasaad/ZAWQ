@@ -64,11 +64,11 @@ export const Header: React.FC<HeaderProps> = ({
           : 'bg-[#FFFFFF]/95 border-b border-[#E5DFD3] shadow-[0_2px_12px_rgba(10,17,40,0.04)]'
       }`}
     >
-      <div className="w-full max-w-7xl mx-auto px-3 sm:px-5 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-3 lg:gap-5">
+      <div className="w-full max-w-7xl mx-auto px-2 min-[360px]:px-3 sm:px-5 lg:px-8 h-16 flex items-center justify-between gap-1 min-[360px]:gap-2 sm:gap-3 lg:gap-5">
         {/* COMPACT SEARCH BAR (Mobile & Tablet < 1024px) */}
         {isMobileSearchExpanded ? (
           <div className="lg:hidden w-full flex items-center gap-2">
-            <div className="relative flex-1 flex items-center">
+            <div className="relative flex-1 min-w-0 flex items-center">
               <Search className="absolute start-3 w-4 h-4 text-slate-400 pointer-events-none" />
               <input
                 type="text"
@@ -114,7 +114,7 @@ export const Header: React.FC<HeaderProps> = ({
         ) : (
           <>
             {/* Brand & Desktop Navigation Zone */}
-            <div className="flex items-center gap-3 lg:gap-6 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-3 lg:gap-6 min-w-0 shrink-0">
               <button
                 type="button"
                 onClick={() => onTabChange('home')}
@@ -212,12 +212,12 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
 
             {/* Right Utility Controls (Accessible on Mobile & Desktop) */}
-            <div className="flex items-center gap-1 sm:gap-1.5 lg:gap-2 shrink-0">
+            <div className="flex items-center gap-0.5 min-[360px]:gap-1 sm:gap-1.5 lg:gap-2 min-w-0 shrink-0">
               {/* Compact Search Trigger (Mobile & Tablet) */}
               <button
                 type="button"
                 onClick={() => setIsMobileSearchExpanded(true)}
-                className={`lg:hidden p-2 rounded-xl transition-colors cursor-pointer ${
+                className={`lg:hidden p-1.5 min-[360px]:p-2 rounded-xl transition-colors cursor-pointer ${
                   isDark
                     ? 'text-slate-300 hover:text-[#D4AF37] hover:bg-[#1C2541]'
                     : 'text-slate-700 hover:text-[#8C6D1F] hover:bg-[#F6F3ED]'
@@ -232,7 +232,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onOpenAIAgent}
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1 min-[360px]:gap-1.5 px-2 min-[360px]:px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   currentTab === 'ai-agent'
                     ? 'bg-[#D4AF37] text-[#0A1128]'
                     : isDark
@@ -245,7 +245,10 @@ export const Header: React.FC<HeaderProps> = ({
                 <Sparkles className={`w-3.5 h-3.5 ${currentTab === 'ai-agent' ? 'text-[#0A1128]' : 'text-[#D4AF37]'}`} />
                 <span className="font-arabic text-[11px] sm:text-xs">
                   {isAr ? (
-                    'مستشارة زوق'
+                    <>
+                      <span className="min-[360px]:hidden">مستشارة</span>
+                      <span className="hidden min-[360px]:inline">مستشارة زوق</span>
+                    </>
                   ) : (
                     <>
                       <span className="hidden lg:inline">Beauty </span>Advisor
@@ -293,7 +296,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onToggleLanguage}
-                className={`flex px-2 py-1.5 rounded-xl transition-colors items-center gap-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex px-1.5 min-[360px]:px-2 py-1.5 rounded-xl transition-colors items-center gap-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
                   isDark
                     ? 'text-slate-200 hover:text-[#F5F5F0] hover:bg-[#1C2541]'
                     : 'text-[#0A1128] hover:bg-[#F6F3ED]'
@@ -332,44 +335,46 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   type="button"
                   onClick={onOpenAuth}
-                  className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-[#0A1128] font-bold text-[11px] sm:text-xs shadow-sm hover:brightness-105 transition-all cursor-pointer whitespace-nowrap shrink-0 font-arabic"
+                  className="flex items-center gap-1 px-2 min-[360px]:px-2.5 sm:px-3 py-1.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-[#0A1128] font-bold text-[11px] sm:text-xs shadow-sm hover:brightness-105 transition-all cursor-pointer whitespace-nowrap shrink-0 font-arabic"
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   <span>{isAr ? 'دخول' : 'Sign In'}</span>
                 </button>
               )}
 
-              {/* Profile Button */}
-              <button
-                type="button"
-                onClick={onOpenProfile}
-                className={`p-1 sm:p-1.5 rounded-full border transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
-                  currentTab === 'profile'
-                    ? 'bg-[#D4AF37] text-[#0A1128] border-[#D4AF37]'
-                    : isDark
-                    ? 'bg-[#1C2541] hover:bg-[#253256] border-slate-700 text-[#F5F5F0] hover:text-[#D4AF37]'
-                    : 'bg-white hover:bg-[#F6F3ED] border-[#E5DFD3] text-[#0A1128] hover:text-[#8C6D1F]'
-                }`}
-                aria-label={isAr ? 'الملف الشخصي والإعدادات' : 'Profile & Settings'}
-                title={
-                  isAuthenticated && userName
-                    ? userName
-                    : isAr
-                    ? 'الملف الشخصي والإعدادات'
-                    : 'Profile & Settings'
-                }
-              >
-                {isAuthenticated && userPhotoUrl ? (
-                  <img
-                    src={userPhotoUrl}
-                    alt={userName || 'User'}
-                    className="w-5 h-5 rounded-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <User className="w-4 h-4 m-0.5" />
-                )}
-              </button>
+              {/* Profile Button (Authenticated Users Only) */}
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  onClick={onOpenProfile}
+                  className={`p-1 sm:p-1.5 rounded-full border transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
+                    currentTab === 'profile'
+                      ? 'bg-[#D4AF37] text-[#0A1128] border-[#D4AF37]'
+                      : isDark
+                      ? 'bg-[#1C2541] hover:bg-[#253256] border-slate-700 text-[#F5F5F0] hover:text-[#D4AF37]'
+                      : 'bg-white hover:bg-[#F6F3ED] border-[#E5DFD3] text-[#0A1128] hover:text-[#8C6D1F]'
+                  }`}
+                  aria-label={isAr ? 'الملف الشخصي والإعدادات' : 'Profile & Settings'}
+                  title={
+                    userName
+                      ? userName
+                      : isAr
+                      ? 'الملف الشخصي والإعدادات'
+                      : 'Profile & Settings'
+                  }
+                >
+                  {userPhotoUrl ? (
+                    <img
+                      src={userPhotoUrl}
+                      alt={userName || 'User'}
+                      className="w-5 h-5 rounded-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <User className="w-4 h-4 m-0.5" />
+                  )}
+                </button>
+              )}
             </div>
           </>
         )}

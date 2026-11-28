@@ -479,20 +479,22 @@ test('Deletion Service 4: deleteAccountWithAuthOrderSafely NEVER calls Auth dele
   assert.equal(badUidRes.ok, false);
 });
 
-test('Deletion Service 5: AuthContext, userProfileService, and ProfileView wire re-auth, resumePendingDeletions, and confirmed UI deletion safely', () => {
+test('Deletion Service 5: AuthContext, userProfileService, and ProfileView wire re-auth, unified server account deletion, and confirmed UI deletion safely', () => {
   const authCtxSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/contexts/AuthContext.tsx'), 'utf8');
   assert.ok(authCtxSrc.includes('deleteAccount:'));
   assert.ok(authCtxSrc.includes('reauthenticateWithCredential'));
   assert.ok(authCtxSrc.includes('reauthenticateWithPopup'));
-  assert.ok(authCtxSrc.includes('deleteAccountWithAuthOrderSafely'));
-  assert.ok(authCtxSrc.includes('resumePendingDeletions'));
+  assert.ok(authCtxSrc.includes('requestServerAccountDeletionWithDeps'));
+  assert.ok(authCtxSrc.includes('skipAccountDeletion: true'));
+  assert.equal(authCtxSrc.includes('deleteAccountWithAuthOrderSafely'), false);
   const reauthIdx = authCtxSrc.indexOf('reauthenticateWithCredential');
-  const cleanupIdx = authCtxSrc.indexOf('deleteAccountWithAuthOrderSafely(');
-  assert.ok(reauthIdx > 0 && cleanupIdx > reauthIdx, 'Re-authentication must precede Firestore cleanup');
+  const serverReqIdx = authCtxSrc.indexOf('requestServerAccountDeletionWithDeps(');
+  assert.ok(reauthIdx > 0 && serverReqIdx > reauthIdx, 'Re-authentication must precede server deletion request');
 
   const profileSvcSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/services/userProfileService.ts'), 'utf8');
   assert.ok(profileSvcSrc.includes("'deletingAt' in existing"));
   assert.ok(profileSvcSrc.includes('hasPendingAuthDeletionMarker'));
+  assert.ok(profileSvcSrc.includes("'account_deletions'"));
 
   const profileViewSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ProfileView.tsx'), 'utf8');
   assert.ok(profileViewSrc.includes('Delete Account Permanently'));

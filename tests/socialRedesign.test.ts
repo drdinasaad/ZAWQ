@@ -568,7 +568,7 @@ test('Social 6: CommunityChatRoom bubbles/timestamps, SocialPostCard 4-tier hier
   const actionsIdx = postCardHtml.indexOf('data-section="post-actions"');
   assert.ok(authorIdx !== -1 && contentIdx > authorIdx && productIdx > contentIdx && actionsIdx > productIdx);
   assert.ok(postCardHtml.includes('w-full rounded-2xl'));
-  assert.ok(postCardHtml.includes('p-5 sm:p-6'));
+  assert.ok(postCardHtml.includes('p-3.5 sm:p-6'));
 
   // 3. Friends Feed balanced editorial container, desktop 2-col layout, and uniform card stream spacing
   const feedHtml = renderToStaticMarkup(

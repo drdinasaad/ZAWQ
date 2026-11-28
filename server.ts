@@ -1498,9 +1498,39 @@ Respond naturally and concisely in ${replyLang === 'ar' ? 'Arabic (warm Egyptian
       if (!req.auth) {
         return res.status(401).json({ error: 'AUTH_REQUIRED' });
       }
+      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        return res.status(400).json({
+          error: 'INVALID_REQUEST_BODY',
+          messageEn: 'Account deletion request body must be a JSON object.',
+          messageAr: 'تنسيق طلب حذف الحساب غير صالح.',
+        });
+      }
+      const bodyRecord = req.body as Record<string, unknown>;
+      const forbiddenUidFields = [
+        'uid',
+        'targetUid',
+        'userId',
+        'targetUserId',
+        'accountUid',
+        'ownerUid',
+      ];
+      if (
+        forbiddenUidFields.some(
+          (field) =>
+            Object.prototype.hasOwnProperty.call(bodyRecord, field) &&
+            bodyRecord[field] !== undefined
+        )
+      ) {
+        return res.status(400).json({
+          error: 'TARGET_UID_NOT_ALLOWED',
+          messageEn: 'Account deletion identity is derived exclusively from your verified session token.',
+          messageAr: 'يتم تحديد الحساب للحذف حصرياً من رمز الجلسة الموثق.',
+        });
+      }
       const result = await deleteAccountServerSide({
         auth: req.auth,
         backend: options.adminCleanupBackend,
+        nowMs: now,
       });
       return res.status(result.status).json(result.body);
     })

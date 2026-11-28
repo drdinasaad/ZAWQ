@@ -321,7 +321,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         }`}
       >
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center flex-wrap gap-2.5">
             <h2
               className={`text-2xl sm:text-3xl font-bold font-serif-brand ${
                 isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
@@ -361,7 +361,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
 
         {/* Action Buttons: Compare + Share Dynamic Card + Rank More */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           {onOpenCompare && (
             <button
               onClick={onOpenCompare}
@@ -465,7 +465,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {/* 3 Main Information Architecture Tabs (Separating Status from Organization) */}
       <div className="flex flex-wrap items-center justify-between gap-4 mt-6 mb-4">
         <div
-          className={`flex items-center p-1 rounded-2xl border ${
+          className={`flex items-center p-1 rounded-2xl border max-w-full overflow-x-auto no-scrollbar ${
             isDark ? 'bg-[#0E162E] border-slate-800' : 'bg-white border-[#E5E5DF] shadow-sm'
           }`}
         >
@@ -475,7 +475,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               setMainTab('tried');
               setSelectedShelf(null);
             }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 font-arabic ${
+            className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 font-arabic ${
               mainTab === 'tried'
                 ? 'bg-[#D4AF37] text-slate-950 shadow-md shadow-[#D4AF37]/20'
                 : isDark
@@ -494,7 +494,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               setMainTab('want_to_try');
               setSelectedShelf(null);
             }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 font-arabic ${
+            className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 font-arabic ${
               mainTab === 'want_to_try'
                 ? 'bg-[#D4AF37] text-slate-950 shadow-md shadow-[#D4AF37]/20'
                 : isDark
@@ -510,7 +510,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           {/* Tab 3: My Shelves (Organization) */}
           <button
             onClick={() => setMainTab('my_shelves')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 font-arabic ${
+            className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 font-arabic ${
               mainTab === 'my_shelves'
                 ? 'bg-[#D4AF37] text-slate-950 shadow-md shadow-[#D4AF37]/20'
                 : isDark
@@ -527,13 +527,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         {/* Local Search Input */}
         {mainTab !== 'my_shelves' && (
           <div className="relative w-full sm:w-64">
-            <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-slate-400" />
+            <Search className="absolute start-3 top-2.5 w-3.5 h-3.5 text-slate-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={language === 'ar' ? 'ابحثي بالاسم أو الماركة...' : 'Filter by name or brand...'}
-              className={`w-full py-2 pl-9 pr-3 rounded-xl text-xs border focus:outline-none focus:border-[#D4AF37] ${
+              className={`w-full py-2 ps-9 pe-3 rounded-xl text-xs border focus:outline-none focus:border-[#D4AF37] ${
                 isDark ? 'bg-[#121B38] border-slate-700 text-white' : 'bg-white border-[#E5E5DF] text-black'
               }`}
             />
@@ -546,7 +546,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <div className="flex flex-wrap items-center gap-1.5 pb-2 mb-3 text-xs">
           {availableCategories.length > 2 && (
             <>
-              <span className={`text-[11px] shrink-0 mr-1 font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+              <span className={`text-[11px] shrink-0 me-1 font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                 {language === 'ar' ? 'القسم:' : 'Category:'}
               </span>
               {availableCategories.map((cat) => (
@@ -685,7 +685,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">
               {filteredTriedProducts.map((p) => {
                 const meta = getProductMeta(p.id, libraryMeta);
                 const hasNote = Boolean(
@@ -724,7 +724,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   )}
 
                   {/* Card Action Controls: Add to Shelf + Remove from Library */}
-                  <div className="absolute top-3 left-3 z-20 flex items-center gap-1">
+                  <div className="absolute top-3 start-3 z-20 flex items-center gap-1">
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -779,7 +779,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">
               {filteredWantToTryProducts.map((p) => {
                 const meta = getProductMeta(p.id, libraryMeta);
                 const hasNote = Boolean(
@@ -818,7 +818,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   )}
 
                   {/* Card Action Controls: Add to Shelf + Remove from Library */}
-                  <div className="absolute top-3 left-3 z-20 flex items-center gap-1">
+                  <div className="absolute top-3 start-3 z-20 flex items-center gap-1">
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -869,7 +869,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {selectedShelf && (
                 <>
                   <button
@@ -1118,11 +1118,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           {selectedShelf ? (
             <div className="space-y-4">
               <div
-                className={`p-4 rounded-2xl border flex items-center justify-between ${
+                className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
                   isDark ? 'bg-[#0E162E] border-slate-700/80' : 'bg-white border-[#E5E5DF]'
                 }`}
               >
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-900 border border-slate-700 shrink-0 flex items-center justify-center">
                     {selectedShelf.coverImage ? (
                       <img src={selectedShelf.coverImage} alt={selectedShelf.name} className="w-full h-full object-cover" />
@@ -1176,7 +1176,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">
                   {selectedShelfProducts.map((p) => (
                     <div key={p.id} className="relative group flex flex-col">
                       <ProductCard
@@ -1192,7 +1192,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {/* Remove from Shelf button: Explicitly does NOT delete from userRanks */}
                       <button
                         onClick={(e) => handleRemoveFromShelf(p.id, e)}
-                        className="absolute top-3 left-3 z-20 px-2 py-1 rounded-lg bg-rose-950/85 hover:bg-rose-600 text-rose-300 hover:text-white text-[10px] font-semibold flex items-center gap-1 backdrop-blur-sm transition-all border border-rose-500/40 shadow-sm cursor-pointer"
+                        className="absolute top-3 start-3 z-20 px-2 py-1 rounded-lg bg-rose-950/85 hover:bg-rose-600 text-rose-300 hover:text-white text-[10px] font-semibold flex items-center gap-1 backdrop-blur-sm transition-all border border-rose-500/40 shadow-sm cursor-pointer"
                         title={language === 'ar' ? 'إزالة من هذا الرف فقط' : 'Remove from this shelf'}
                       >
                         <X className="w-3 h-3" />
@@ -1233,7 +1233,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       </div>
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-                    <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white">
+                    <div className="absolute bottom-3 start-3 end-3 flex items-center justify-between text-white">
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#D4AF37] text-slate-950 font-bold uppercase tracking-wider font-mono">
                         {shelf.productIds.length} {language === 'ar' ? 'منتج' : 'items'}
                       </span>
@@ -1273,7 +1273,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </p>
                     <div className="pt-2 flex items-center justify-between text-[11px] text-[#D4AF37] font-semibold font-arabic">
                       <span>{language === 'ar' ? 'استعراض المجموعة' : 'Open Shelf'}</span>
-                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+                      <ArrowRight className={`w-3.5 h-3.5 transition-transform ${language === 'ar' ? 'rotate-180 group-hover:-translate-x-1' : 'group-hover:translate-x-1'}`} />
                     </div>
                   </div>
                 </div>

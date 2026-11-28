@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  assertValidConfiguredDatabaseId,
   db,
   firebaseApp,
   FIRESTORE_DATABASE_ID,
@@ -10,6 +11,18 @@ import {
   testFirestoreConnection,
   handleFirestoreError,
 } from '../src/services/firebase';
+import {
+  assertValidAdminDatabaseId,
+  getConfiguredFirestoreDatabaseId,
+} from '../server/firebaseAdmin';
+import {
+  assertIsolatedDemoProjectId,
+  buildEmulatorMockUserToken,
+  CONFIGURED_APP_DATABASE_ID,
+  PRODUCTION_PROJECT_ID,
+  resolveIsolatedEmulatorConfig,
+} from './helpers/firestoreEmulatorHelper';
+import os from 'node:os';
 import firebaseConfig from '../firebase-applet-config.json';
 
 test('firebase.ts initializes safely in Node without triggering browser-only long-polling error', () => {
@@ -53,4 +66,81 @@ test('App.tsx clears isSyncingFromFirestore with a fallback timer if offline', (
 
   assert.match(appSource, /offlineFallbackTimer/);
   assert.match(appSource, /setIsSyncingFromFirestore\(false\)/);
+});
+
+test('Named database isolation fails closed on missing, (default), placeholder, or production targets across client, admin, and emulator helpers', () => {
+  // 1. Client & Admin named database assertions reject empty, (default), and placeholder values
+  for (const invalidDb of ['', '   ', '(default)', 'remixed-firestore-database-id']) {
+    assert.throws(() => assertValidConfiguredDatabaseId(invalidDb), /Fail-closed/);
+    assert.throws(() => assertValidAdminDatabaseId(invalidDb), /databaseId/);
+  }
+  assert.equal(
+    assertValidConfiguredDatabaseId(CONFIGURED_APP_DATABASE_ID),
+    CONFIGURED_APP_DATABASE_ID
+  );
+  assert.equal(
+    getConfiguredFirestoreDatabaseId(),
+    firebaseConfig.firestoreDatabaseId
+  );
+
+  // 2. Emulator helper rejects production project ID and requires demo-* prefix
+  assert.throws(() => assertIsolatedDemoProjectId(PRODUCTION_PROJECT_ID), /Fail-closed/);
+  assert.throws(() => assertIsolatedDemoProjectId('some-live-project'), /demo-/);
+  assert.equal(assertIsolatedDemoProjectId('demo-zawq-test'), 'demo-zawq-test');
+
+  // 3. Emulator mock token helper builds valid EmulatorMockTokenOptions & rejects explicit uid
+  const token = buildEmulatorMockUserToken('user_123', {
+    email: 'user@example.com',
+    email_verified: true,
+    auth_time: 1700000000,
+  });
+  assert.equal(token.sub, 'user_123');
+  assert.equal(token.user_id, 'user_123');
+  assert.equal(token.email, 'user@example.com');
+  assert.equal(token.email_verified, true);
+  assert.throws(() => buildEmulatorMockUserToken('', { email: 'x@example.com' }), /non-empty uid/);
+  const invalidTokenWithUid: Record<string, unknown> = { uid: 'spoof' };
+  assert.throws(
+    () => buildEmulatorMockUserToken('user_123', invalidTokenWithUid as Parameters<typeof buildEmulatorMockUserToken>[1]),
+    /cannot define "uid"/
+  );
+
+  // 4. resolveIsolatedEmulatorConfig binds the configured named database and rejects (default) override
+  const resolved = resolveIsolatedEmulatorConfig({
+    projectId: 'demo-zawq-isolation',
+    env: { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' },
+  });
+  assert.equal(resolved.databaseId, CONFIGURED_APP_DATABASE_ID);
+  assert.throws(
+    () =>
+      resolveIsolatedEmulatorConfig({
+        projectId: 'demo-zawq-isolation',
+        env: {
+          FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080',
+          FIRESTORE_EMULATOR_DATABASE_ID: '(default)',
+        },
+      }),
+    /cannot be "\(default\)"/
+  );
+
+  // 5. Missing firebase.json database ID fails closed
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zawq-emu-cfg-'));
+  try {
+    fs.writeFileSync(
+      path.join(tmpDir, 'firebase.json'),
+      JSON.stringify({ firestore: { rules: 'firestore.rules' } })
+    );
+    fs.writeFileSync(path.join(tmpDir, 'firestore.rules'), 'rules_version = "2";');
+    assert.throws(
+      () =>
+        resolveIsolatedEmulatorConfig({
+          projectId: 'demo-zawq-isolation',
+          workspaceRoot: tmpDir,
+          env: { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' },
+        }),
+      /Missing Firestore database ID/
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

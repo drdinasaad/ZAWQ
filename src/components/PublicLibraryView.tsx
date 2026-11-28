@@ -270,12 +270,12 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
         <div className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-3 animate-in fade-in duration-200 ${
           isDark ? 'bg-[#0E162E] border-[#D4AF37]/50 text-[#F5F5F0]' : 'bg-amber-50/90 border-amber-300 text-amber-950'
         }`}>
-          <div className="flex items-center gap-2.5 text-xs font-arabic">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
+          <div className="flex flex-wrap items-center gap-2 text-xs font-arabic min-w-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping shrink-0" />
             <span className="font-bold">
               {language === 'ar' ? 'أنتِ تعاينين النسخة العامة من مكتبتكِ كما تظهر لأصدقائكِ' : 'You are previewing your public library as shared with friends'}
             </span>
-            <span className="opacity-75 font-mono text-[11px]">({getDisplayLibraryUrl(username)})</span>
+            <span className="opacity-75 font-mono text-[11px] break-all">({getDisplayLibraryUrl(username)})</span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -302,7 +302,7 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
         {/* Soft Background Radial Gradient */}
         <div className="absolute -top-24 -right-24 w-64 h-64 bg-[#D4AF37]/15 rounded-full blur-3xl pointer-events-none" />
 
-        <div className="relative flex flex-col md:flex-row items-center md:items-start gap-6 text-center md:text-left">
+        <div className="relative flex flex-col md:flex-row items-center md:items-start gap-6 text-center md:text-start">
           {/* Avatar with Gold Trim Ring */}
           <div className="relative shrink-0">
             <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full p-1 bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] shadow-xl shadow-[#D4AF37]/25 mx-auto">
@@ -319,7 +319,7 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
                 </div>
               )}
             </div>
-            <span className="absolute bottom-1 right-1 p-1 rounded-full bg-[#D4AF37] text-slate-950 border-2 border-[#1C2541]" title="Verified Taste Curator">
+            <span className="absolute bottom-1 end-1 p-1 rounded-full bg-[#D4AF37] text-slate-950 border-2 border-[#1C2541]" title="Verified Taste Curator">
               <Sparkles className="w-3.5 h-3.5 fill-current" />
             </span>
           </div>
@@ -424,10 +424,10 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
 
       {/* FILTER TABS STRIP */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-slate-700/60">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+        <div className="flex items-center gap-2 w-full max-w-full min-w-0 overflow-x-auto no-scrollbar pb-1">
           <button
             onClick={() => setActiveFilter('all')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap font-arabic ${
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
               activeFilter === 'all'
                 ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
                 : isDark
@@ -440,7 +440,7 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
 
           <button
             onClick={() => setActiveFilter('favorite')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap font-arabic ${
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
               activeFilter === 'favorite'
                 ? 'bg-rose-500 text-white font-bold shadow-xs'
                 : isDark
@@ -455,7 +455,7 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
 
           <button
             onClick={() => setActiveFilter('recommend')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap font-arabic ${
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
               activeFilter === 'recommend'
                 ? 'bg-amber-500 text-slate-950 font-bold shadow-xs'
                 : isDark
@@ -471,7 +471,7 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
           {maybeProducts.length > 0 && (
             <button
               onClick={() => setActiveFilter('maybe')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap font-arabic ${
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
                 activeFilter === 'maybe'
                   ? 'bg-slate-600 text-white font-bold shadow-xs'
                   : isDark
@@ -488,7 +488,7 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
           {profile.shareWishlist && wishlistProducts.length > 0 && (
             <button
               onClick={() => setActiveFilter('wishlist')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap font-arabic ${
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
                 activeFilter === 'wishlist'
                   ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-xs'
                   : isDark
@@ -505,7 +505,7 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
           {sharedShelves.length > 0 && (
             <button
               onClick={() => setActiveFilter('shelves')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap font-arabic ${
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 font-arabic ${
                 activeFilter === 'shelves'
                   ? 'bg-sky-500 text-white font-bold shadow-xs'
                   : isDark
@@ -662,9 +662,9 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
                   >
                     <div>
                       {/* Top Tier Badge & Brand */}
-                      <div className="flex items-center justify-between mb-2">
-                        {getTierBadge()}
-                        <span className={`text-[10px] uppercase font-semibold font-mono tracking-wider truncate max-w-[90px] ${
+                      <div className="flex items-center justify-between gap-1 mb-2 min-w-0">
+                        <div className="shrink-0">{getTierBadge()}</div>
+                        <span className={`text-[10px] uppercase font-semibold font-mono tracking-wider truncate min-w-0 text-end ${
                           isDark ? 'text-slate-400' : 'text-slate-500'
                         }`}>
                           {product.brand}
@@ -696,8 +696,8 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
                     </div>
 
                     {/* Full-size Pricing & Details Cue */}
-                    <div className={`mt-2 pt-2 border-t flex items-center justify-between gap-1 ${isDark ? 'border-slate-700/60' : 'border-slate-200'}`}>
-                      <div>
+                    <div className={`mt-2 pt-2 border-t flex flex-wrap items-center justify-between gap-1 min-w-0 ${isDark ? 'border-slate-700/60' : 'border-slate-200'}`}>
+                      <div className="min-w-0">
                         <span className={`text-xs font-bold font-mono block ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                           {typeof product.priceEgp === 'number' && product.priceEgp > 0
                             ? `${product.priceEgp} EGP${product.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
@@ -710,9 +710,9 @@ export const PublicLibraryView: React.FC<PublicLibraryViewProps> = ({
                         </span>
                       </div>
 
-                      <span className={`inline-flex items-center gap-0.5 text-[11px] font-semibold font-arabic ${isDark ? 'text-slate-300 group-hover:text-[#D4AF37]' : 'text-slate-700 group-hover:text-[#8C6D1F]'}`}>
+                      <span className={`inline-flex items-center gap-0.5 text-[11px] font-semibold font-arabic shrink-0 ${isDark ? 'text-slate-300 group-hover:text-[#D4AF37]' : 'text-slate-700 group-hover:text-[#8C6D1F]'}`}>
                         <span>{language === 'ar' ? 'التفاصيل' : 'Details'}</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
+                        <ChevronRight className={`w-3.5 h-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />
                       </span>
                     </div>
                   </div>

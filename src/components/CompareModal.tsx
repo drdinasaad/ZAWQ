@@ -169,21 +169,21 @@ export const CompareModal: React.FC<CompareModalProps> = ({
       >
         {/* Modal Top Header */}
         <div
-          className={`flex items-center justify-between px-5 py-4 border-b ${
+          className={`flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3.5 sm:py-4 border-b ${
             isDark ? 'border-slate-800/80 bg-slate-950/40' : 'border-[#E5E5DF] bg-[#FAF9F5]'
           }`}
         >
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#D4AF37] to-[#C79448] text-slate-950 flex items-center justify-center shadow-md font-bold">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#D4AF37] to-[#C79448] text-slate-950 flex items-center justify-center shadow-md font-bold shrink-0">
               <ArrowRightLeft className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-bold font-serif-brand font-arabic">
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-bold font-serif-brand font-arabic truncate">
                 {language === 'ar'
                   ? `مقارنة ذكية (${items.length} مستحضرات)`
                   : `Smart Product Comparison (${items.length} Items)`}
               </h2>
-              <p className={`text-[11px] font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+              <p className={`text-[11px] font-arabic line-clamp-2 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                 {language === 'ar'
                   ? 'مقارنة تفاعلية تتكيف مع الفئة: المكونات الفعالة، الملامح العطرية، وبيانات الكتالوج المتوفرة.'
                   : 'Category-adaptive side-by-side comparison using available catalog specifications.'}
@@ -191,12 +191,12 @@ export const CompareModal: React.FC<CompareModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {items.length < 3 && (
               <button
                 type="button"
                 onClick={() => setSelectingSlot(selectingSlot === 'add' ? null : 'add')}
-                className="px-3 py-1.5 rounded-xl border border-[#D4AF37]/50 text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                className="px-2.5 sm:px-3 py-1.5 rounded-xl border border-[#D4AF37]/50 text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{language === 'ar' ? 'إضافة منتج ثالث' : 'Add 3rd Product'}</span>
@@ -315,7 +315,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                         }
                         setSelectingSlot(null);
                       }}
-                      className={`p-2 rounded-xl border hover:border-[#D4AF37] flex items-center gap-2 text-left cursor-pointer transition-all ${
+                      className={`p-2 rounded-xl border hover:border-[#D4AF37] flex items-center gap-2 text-start min-w-0 overflow-hidden cursor-pointer transition-all ${
                         isDark ? 'bg-slate-950 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
                       }`}
                     >
@@ -403,8 +403,8 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                     </h3>
                   </div>
 
-                  <div className={`mt-3 pt-2.5 border-t flex items-center justify-between ${isDark ? 'border-slate-800/80' : 'border-[#E5E5DF]'}`}>
-                    <div>
+                  <div className={`mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 ${isDark ? 'border-slate-800/80' : 'border-[#E5E5DF]'}`}>
+                    <div className="min-w-0">
                       <span className={`text-sm font-extrabold font-mono tabular-nums ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
                         {typeof prod.priceEgp === 'number' && prod.priceEgp > 0
                           ? `${prod.priceEgp.toLocaleString()} EGP${!prod.priceVerified ? (language === 'ar' ? ' (تقديري)' : ' (est.)') : ''}`
@@ -422,7 +422,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                     <button
                       type="button"
                       onClick={() => onToggleWishlist(prod.id)}
-                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer font-arabic ${
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer font-arabic shrink-0 ${
                         isWishlisted
                           ? 'bg-[#D4AF37] text-slate-950 border-[#D4AF37]'
                           : isDark

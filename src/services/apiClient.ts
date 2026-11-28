@@ -71,7 +71,7 @@ async function sendAuthenticatedJsonWithDeps<T = Record<string, unknown>>(
   url: string,
   payload: Record<string, unknown> | undefined,
   deps: ApiClientDeps,
-  options?: { language?: 'en' | 'ar'; signal?: AbortSignal }
+  options?: { language?: 'en' | 'ar'; signal?: AbortSignal; forceRefreshToken?: boolean }
 ): Promise<AuthenticatedApiResult<T>> {
   const language: 'en' | 'ar' =
     options?.language === 'ar' || payload?.language === 'ar' ? 'ar' : 'en';
@@ -84,7 +84,7 @@ async function sendAuthenticatedJsonWithDeps<T = Record<string, unknown>>(
 
   let token: string;
   try {
-    token = await user.getIdToken(false);
+    token = await user.getIdToken(Boolean(options?.forceRefreshToken));
   } catch {
     deps.onAuthRequired?.();
     return buildAuthRequiredResult<T>(language, 'AUTH_TOKEN_UNAVAILABLE');
@@ -109,7 +109,7 @@ async function sendAuthenticatedJsonWithDeps<T = Record<string, unknown>>(
   let response = await executeRequest(token);
 
   // Retry at most once with a refreshed token if the cached token just expired
-  if (response.status === 401) {
+  if (response.status === 401 && !options?.forceRefreshToken) {
     try {
       const freshToken = await user.getIdToken(true);
       if (freshToken && freshToken !== token) {
@@ -169,7 +169,7 @@ export async function postAuthenticatedJsonWithDeps<T = Record<string, unknown>>
   url: string,
   payload: Record<string, unknown>,
   deps: ApiClientDeps,
-  options?: { language?: 'en' | 'ar'; signal?: AbortSignal }
+  options?: { language?: 'en' | 'ar'; signal?: AbortSignal; forceRefreshToken?: boolean }
 ): Promise<AuthenticatedApiResult<T>> {
   return sendAuthenticatedJsonWithDeps<T>('POST', url, payload, deps, options);
 }
@@ -180,6 +180,7 @@ export async function postAuthenticatedJson<T = Record<string, unknown>>(
   options?: {
     language?: 'en' | 'ar';
     signal?: AbortSignal;
+    forceRefreshToken?: boolean;
     onAuthRequired?: () => void;
   }
 ): Promise<AuthenticatedApiResult<T>> {

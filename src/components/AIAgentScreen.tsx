@@ -829,7 +829,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
       className="w-full max-w-3xl mx-auto px-3 sm:px-6 py-4 sm:py-6 animate-in fade-in duration-300"
     >
       {/* Top Minimal Navigation Bar */}
-      <div className="flex items-center justify-between gap-3 mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 mb-4">
         <button
           type="button"
           onClick={onBack}
@@ -843,7 +843,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
           <span className="font-arabic">{language === 'ar' ? 'الرجوع للاستكشاف' : 'Back to Discovery'}</span>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {hasStartedChat && (
             <button
               type="button"
@@ -888,7 +888,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
       >
         {/* Minimalist Unified Header */}
         <div
-          className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${
+          className={`px-4 sm:px-5 py-3.5 sm:py-4 border-b flex items-center justify-between gap-3 ${
             isDark ? 'border-slate-800/80 bg-[#0A1128]' : 'border-[#E5E5DF] bg-[#FAF9F5]'
           }`}
         >
@@ -992,13 +992,13 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
 
         {/* HISTORY VIEW (Preserves Consultation History & Clear History) */}
         {showHistory ? (
-          <div className="flex-1 overflow-y-auto p-5 space-y-4 font-arabic">
-            <div className="flex items-center justify-between gap-2">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 font-arabic">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className={`text-sm font-bold ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
                 {language === 'ar' ? 'سجل الاستشارات السابقة' : 'Saved Consultation History'}
               </h2>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {totalHistoryCount > 0 && (
                   <button
                     type="button"
@@ -1274,7 +1274,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                                         </div>
                                       )}
                                       <div className="min-w-0 flex-1">
-                                        <div className="flex items-center justify-between gap-2">
+                                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                                           <span
                                             className={`text-[10px] font-bold uppercase tracking-wide truncate ${
                                               isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
@@ -1444,7 +1444,7 @@ export const AIAgentScreen: React.FC<AIAgentScreenProps> = ({
                   ? 'اكتبي سؤالكِ هنا بحرية (مثال: لمعان، فراغات، تعارض مكونات، أو اسم منتج)...'
                   : 'Ask anything about your skin, hair, ingredients, or a product...'
               }
-              className={`flex-1 py-2.5 px-4 rounded-xl border text-xs sm:text-sm font-arabic focus:outline-none focus:border-[#D4AF37] transition-colors ${
+              className={`flex-1 min-w-0 py-2.5 px-3.5 sm:px-4 rounded-xl border text-xs sm:text-sm font-arabic focus:outline-none focus:border-[#D4AF37] transition-colors ${
                 isDark
                   ? 'bg-[#0E1736] border-slate-700/80 text-white placeholder:text-slate-500'
                   : 'bg-white border-[#E5E5DF] text-[#0A1128] placeholder:text-slate-400'

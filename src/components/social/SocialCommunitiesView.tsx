@@ -279,7 +279,7 @@ export const CommunityChatRoom: React.FC<CommunityChatRoomProps> = ({
   return (
     <div
       data-section="community-chat-room"
-      className="rounded-2xl border border-[#E5DFD3] bg-[#FFFFFF] text-[#0A1128] p-5 sm:p-6 shadow-[0_2px_14px_rgba(10,17,40,0.06)] flex flex-col gap-5"
+      className="rounded-2xl border border-[#E5DFD3] bg-[#FFFFFF] text-[#0A1128] p-3.5 sm:p-6 shadow-[0_2px_14px_rgba(10,17,40,0.06)] flex flex-col gap-5"
     >
       {/* Room Conversation Header */}
       <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[#EFECE4]">
@@ -299,7 +299,7 @@ export const CommunityChatRoom: React.FC<CommunityChatRoomProps> = ({
       <div
         ref={chatScrollRef}
         data-testid="chat-messages-list"
-        className="rounded-xl border border-[#E5DFD3] bg-[#F4F1EA] p-4 sm:p-6 overflow-y-auto min-h-[360px] max-h-[460px] flex flex-col gap-5"
+        className="rounded-xl border border-[#E5DFD3] bg-[#F4F1EA] p-3 sm:p-6 overflow-y-auto min-h-[360px] max-h-[460px] flex flex-col gap-5"
       >
         {club.chatMessages.length === 0 ? (
           <div className="my-auto py-12 text-center space-y-2">
@@ -435,7 +435,7 @@ export const CommunityChatRoom: React.FC<CommunityChatRoomProps> = ({
               value={clubChatInput}
               onChange={(e) => onChatInputChange(e.target.value)}
               placeholder={isAr ? 'اكتبي رسالة للمجموعة...' : 'Write a message...'}
-              className="flex-1 min-h-[44px] py-2.5 px-4 bg-[#FAF8F4] border border-[#E5DFD3] rounded-full text-sm text-[#0A1128] placeholder:text-[#64748B] focus:outline-none focus:border-[#D4AF37] font-arabic"
+              className="flex-1 min-w-0 min-h-[44px] py-2.5 px-4 bg-[#FAF8F4] border border-[#E5DFD3] rounded-full text-sm text-[#0A1128] placeholder:text-[#64748B] focus:outline-none focus:border-[#D4AF37] font-arabic"
             />
             <button
               type="button"
@@ -650,7 +650,7 @@ export const SocialClubRoom: React.FC<SocialClubRoomProps> = ({
           </div>
         ) : (
           /* Room Navigation Tabs: Chat | Shared Shelf | Info & Members */
-          <div className="flex items-center border-t border-[#E5DFD3] bg-[#FFFFFF] text-xs font-bold">
+          <div className="flex items-center border-t border-[#E5DFD3] bg-[#FFFFFF] text-xs font-bold overflow-x-auto no-scrollbar max-w-full">
             {(
               [
                 {
@@ -679,7 +679,7 @@ export const SocialClubRoom: React.FC<SocialClubRoomProps> = ({
                   key={id}
                   type="button"
                   onClick={() => onSelectDetailTab(id)}
-                  className={`flex-1 min-h-[44px] py-3 px-2 flex items-center justify-center gap-1.5 transition-colors cursor-pointer relative font-arabic ${
+                  className={`flex-1 min-h-[44px] py-3 px-2.5 whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 transition-colors cursor-pointer relative font-arabic ${
                     active ? 'text-[#0A1128]' : 'text-[#64748B] hover:text-[#0A1128]'
                   }`}
                 >
@@ -775,7 +775,7 @@ export const SocialClubRoom: React.FC<SocialClubRoomProps> = ({
                         onOpenProductDetail(products[0]);
                       }
                     }}
-                    className="group rounded-2xl border border-[#E5DFD3] bg-[#FFFFFF] text-[#0A1128] p-3.5 hover:border-[#D4AF37] transition-all cursor-pointer flex items-center gap-3.5 shadow-[0_2px_12px_rgba(10,17,40,0.05)]"
+                    className="group rounded-2xl border border-[#E5DFD3] bg-[#FFFFFF] text-[#0A1128] p-3 sm:p-3.5 hover:border-[#D4AF37] transition-all cursor-pointer flex items-center gap-2.5 sm:gap-3.5 min-w-0 shadow-[0_2px_12px_rgba(10,17,40,0.05)]"
                   >
                     <div className="w-20 h-20 rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] p-2 shrink-0 flex items-center justify-center overflow-hidden">
                       <MediaWithFallback

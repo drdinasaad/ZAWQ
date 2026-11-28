@@ -126,18 +126,18 @@ export const BeautyEducationModal: React.FC<BeautyEducationModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-3xl border shadow-2xl p-5 sm:p-7 my-auto space-y-5 ${
+        className={`relative w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-3xl border shadow-2xl p-4 sm:p-7 my-auto space-y-5 ${
           isDark ? 'bg-[#111936] border-[#D4AF37]/35 text-[#F5F5F0]' : 'bg-white border-[#E5E5DF] text-[#0A1128]'
         }`}
       >
         {/* Header */}
-        <div className={`flex items-start justify-between pb-4 border-b ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
-          <div className="flex items-center gap-3">
+        <div className={`flex items-start justify-between gap-2 pb-4 border-b ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0">
               <BookOpen className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="text-lg font-bold font-serif-brand font-arabic">
+            <div className="min-w-0">
+              <h3 className="text-base sm:text-lg font-bold font-serif-brand font-arabic">
                 {language === 'ar' ? 'دليل ذوق العلمي للعناية والعطور' : 'Zawq Beauty Science Guide'}
               </h3>
               <p className={`text-xs font-arabic ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -151,7 +151,7 @@ export const BeautyEducationModal: React.FC<BeautyEducationModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close education guide"
-            className={`p-2 rounded-full border cursor-pointer ${
+            className={`p-2 rounded-full border cursor-pointer shrink-0 ${
               isDark ? 'border-slate-700 text-slate-400 hover:text-white' : 'border-slate-200 text-slate-600 hover:text-black'
             }`}
           >
@@ -160,7 +160,7 @@ export const BeautyEducationModal: React.FC<BeautyEducationModalProps> = ({
         </div>
 
         {/* Topic Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        <div className="flex items-center gap-2 overflow-x-auto max-w-full pb-1 no-scrollbar">
           {BEAUTY_EDUCATION_CARDS.map((card) => {
             const active = card.topic === activeTopic;
             return (
@@ -226,7 +226,7 @@ export const BeautyEducationModal: React.FC<BeautyEducationModalProps> = ({
                     <span>
                       {p.brand} · {language === 'ar' && p.nameAr ? p.nameAr : p.name}
                     </span>
-                    <ArrowRight className="w-3 h-3 text-[#D4AF37]" />
+                    <ArrowRight className={`w-3 h-3 text-[#D4AF37] shrink-0 ${language === 'ar' ? 'rotate-180' : ''}`} />
                   </button>
                 ))}
               </div>
@@ -264,7 +264,7 @@ export const BeautyEducationModal: React.FC<BeautyEducationModalProps> = ({
                   ? 'مثال: هل ينفع استخدام النياسيناميد مع الساليسيليك في نفس اليوم؟'
                   : 'e.g., Can I layer Niacinamide with Salicylic Acid or what is the difference between EDP and EDT?'
               }
-              className={`flex-1 px-3.5 py-2.5 rounded-xl border text-xs font-arabic focus:outline-none focus:border-[#D4AF37] ${
+              className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border text-xs font-arabic focus:outline-none focus:border-[#D4AF37] ${
                 isDark
                   ? 'bg-[#0A1128] border-slate-700 text-white placeholder:text-slate-500'
                   : 'bg-[#FAF9F5] border-[#D5D5CE] text-[#0A1128] placeholder:text-slate-400'
@@ -275,7 +275,7 @@ export const BeautyEducationModal: React.FC<BeautyEducationModalProps> = ({
               disabled={isLoading || !question.trim()}
               className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
             >
-              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className={`w-3.5 h-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />}
               <span>{language === 'ar' ? 'اشرح لي' : 'Explain'}</span>
             </button>
           </form>

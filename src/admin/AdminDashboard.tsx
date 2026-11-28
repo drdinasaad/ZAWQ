@@ -151,8 +151,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
     <div className="min-h-screen bg-[#F8FAFC] text-slate-800 flex font-sans antialiased">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-5 right-5 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-semibold flex items-center gap-2 animate-in slide-in-from-top-3">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+        <div className="fixed top-5 end-4 sm:end-5 z-50 max-w-[calc(100vw-2rem)] bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-semibold flex items-center gap-2 animate-in slide-in-from-top-3">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
@@ -313,10 +313,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
       {/* MAIN CONTENT AREA */}
       <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
         {/* TOP BAR matching screenshots */}
-        <header className="h-18 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="min-h-16 py-2.5 sm:py-0 sm:h-18 bg-white border-b border-slate-200 px-3 sm:px-8 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-4 sticky top-0 z-30">
           {/* Mobile menu and Search Input */}
-          <div className="flex items-center gap-3 flex-1 max-w-md">
-            <div className="relative w-full">
+          <div className="flex items-center gap-3 w-full sm:w-auto sm:flex-1 sm:max-w-md min-w-0 order-2 sm:order-1">
+            <div className="relative w-full min-w-0">
               <Search className="absolute left-3.5 top-2.5 w-4 h-4 text-slate-400" />
               <input
                 type="text"
@@ -329,21 +329,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
           </div>
 
           {/* Right Header Status Badges */}
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
-              <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span>120 Eco Points</span>
+          <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto order-1 sm:order-2 shrink-0">
+            <div className="flex items-center gap-1.5 md:hidden">
+              <span className="font-serif-brand text-lg font-bold tracking-tight text-slate-900">
+                Zawq<span className="text-[#D4AF37]">.</span>
+              </span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-bold border border-amber-200">
+                Admin
+              </span>
             </div>
 
-            <button
-              onClick={onExitToStore}
-              className="px-3.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors flex items-center gap-1.5 cursor-pointer"
-            >
-              <span>View Storefront</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden min-[380px]:flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] sm:text-xs font-semibold">
+                <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <span>120 Eco Points</span>
+              </div>
+
+              <button
+                onClick={onExitToStore}
+                className="px-2.5 sm:px-3.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <span>View Storefront</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                onClick={onLogout}
+                className="md:hidden p-1.5 rounded-xl border border-slate-200 text-slate-500 hover:text-rose-600 cursor-pointer shrink-0"
+                title="Log Out"
+                aria-label="Log Out"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </header>
+
+        {/* Mobile Admin Tab Bar (sidebar is hidden on < md) */}
+        <nav
+          aria-label="Admin Navigation"
+          className="md:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full"
+        >
+          {[
+            { id: 'overview', label: 'Overview' },
+            { id: 'products', label: `Products (${products.length})` },
+            { id: 'orders', label: `Orders (${orders.filter((o) => o.status === 'Pending').length})` },
+            { id: 'reviews', label: `Reviews (${reviews.filter((r) => r.status === 'Pending').length})` },
+            { id: 'analytics', label: 'Analytics' },
+            { id: 'taste-insights', label: 'Taste' },
+            { id: 'market-reports', label: 'Reports' },
+            { id: 'ai-insights', label: 'AI Insights' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id as AdminTab)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activeTab === tab.id
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
 
         {/* TAB 1: OVERVIEW PAGE matching Zawq_Admin_Dashboard_Collection_0e476a01.png bottom right */}
         {activeTab === 'overview' && (
@@ -499,18 +549,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                 </p>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
                 <button
                   onClick={() => setIsFirebaseSyncOpen(true)}
-                  className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-amber-100/80 hover:from-amber-100 hover:to-amber-200 border border-amber-300 text-amber-950 font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer transition-all hover:scale-[1.02]"
+                  className="px-3 sm:px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-amber-100/80 hover:from-amber-100 hover:to-amber-200 border border-amber-300 text-amber-950 font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer transition-all hover:scale-[1.02]"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
+                  <Sparkles className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
                   <span>⚡ Sync 109 Products (JSON & Firestore)</span>
                 </button>
 
                 <button
                   onClick={() => setIsAddProductOpen(true)}
-                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer shrink-0"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Add Product</span>
@@ -519,9 +569,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
             </div>
 
             {/* Filters Row matching screenshot */}
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-3 flex-1 min-w-[200px]">
-                <div className="relative flex-1">
+            <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
+                <div className="relative flex-1 min-w-[160px]">
                   <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-slate-400" />
                   <input
                     type="text"
@@ -535,7 +585,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                 <select
                   value={brandFilter}
                   onChange={(e) => setBrandFilter(e.target.value)}
-                  className="py-1.5 px-3 rounded-xl border border-slate-200 bg-white cursor-pointer"
+                  className="py-1.5 px-3 rounded-xl border border-slate-200 bg-white cursor-pointer max-w-full"
                 >
                   <option value="All">All Brands</option>
                   <option value="The Ordinary">The Ordinary</option>
@@ -548,7 +598,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
-                  className="py-1.5 px-3 rounded-xl border border-slate-200 bg-white cursor-pointer"
+                  className="py-1.5 px-3 rounded-xl border border-slate-200 bg-white cursor-pointer max-w-full"
                 >
                   <option value="All">All Status</option>
                   <option value="Active">Active</option>
@@ -658,7 +708,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
               </div>
 
               {/* Table Pagination matching screenshot */}
-              <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+              <div className="p-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                 <span>
                   Showing {(currentPage - 1) * itemsPerPage + 1}-
                   {Math.min(currentPage * itemsPerPage, filteredProducts.length)} of {filteredProducts.length} products
@@ -834,14 +884,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
         {/* TAB 5: ANALYTICS matching my_dashboard_88ba90f1.jfif left */}
         {activeTab === 'analytics' && (
           <div className="p-4 sm:p-8 space-y-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="text-2xl font-bold font-serif-brand text-slate-900">Analytics</h1>
                 <p className="text-xs text-slate-500">Track performance, discover trends, and make data-driven decisions.</p>
               </div>
               <button
                 onClick={() => showToast('Exported CSV Analytics Summary')}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Export PDF</span>
@@ -849,32 +899,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
             </div>
 
             {/* Top 4 KPI Metrics */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
               <div className="bg-white p-4 rounded-2xl border border-slate-200">
                 <span className="text-[11px] text-slate-400">Total Visits</span>
-                <div className="text-2xl font-bold font-mono text-slate-900 mt-1">248,532</div>
+                <div className="text-xl sm:text-2xl font-bold font-mono text-slate-900 mt-1">248,532</div>
                 <span className="text-[10px] text-emerald-600 font-bold">&uarr; +15% vs previous 30 days</span>
               </div>
               <div className="bg-white p-4 rounded-2xl border border-slate-200">
                 <span className="text-[11px] text-slate-400">New Users</span>
-                <div className="text-2xl font-bold font-mono text-slate-900 mt-1">32,841</div>
+                <div className="text-xl sm:text-2xl font-bold font-mono text-slate-900 mt-1">32,841</div>
                 <span className="text-[10px] text-emerald-600 font-bold">&uarr; +22% vs previous 30 days</span>
               </div>
               <div className="bg-white p-4 rounded-2xl border border-slate-200">
                 <span className="text-[11px] text-slate-400">Shared Libraries</span>
-                <div className="text-2xl font-bold font-mono text-slate-900 mt-1">14,267</div>
+                <div className="text-xl sm:text-2xl font-bold font-mono text-slate-900 mt-1">14,267</div>
                 <span className="text-[10px] text-emerald-600 font-bold">&uarr; +18% viral loop</span>
               </div>
               <div className="bg-white p-4 rounded-2xl border border-slate-200">
                 <span className="text-[11px] text-slate-400">Sample Orders</span>
-                <div className="text-2xl font-bold font-mono text-slate-900 mt-1">8,432</div>
+                <div className="text-xl sm:text-2xl font-bold font-mono text-slate-900 mt-1">8,432</div>
                 <span className="text-[10px] text-emerald-600 font-bold">&uarr; +12% conversion</span>
               </div>
             </div>
 
             {/* Daily Traffic Graph matching my_dashboard_88ba90f1.jfif */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">Daily Traffic</h3>
                   <p className="text-[11px] text-slate-400">Total visits over the last 30 days</p>
@@ -959,19 +1009,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                   { term: 'eye cream', count: '1,542', status: 'In Stock' },
                   { term: 'rice toner', count: '1,369', status: 'High Demand Gap' },
                 ].map((item, idx) => (
-                  <div key={idx} className="flex items-center justify-between py-1.5 border-b border-slate-50">
-                    <span className="text-slate-400 w-6 font-mono">{idx + 1}</span>
-                    <span className="font-semibold text-slate-800 flex-1">{item.term}</span>
-                    <span className="font-mono text-slate-500 w-20 text-right">{item.count}</span>
-                    <span
-                      className={`ml-4 text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                        item.status.includes('Gap')
-                          ? 'bg-rose-100 text-rose-800'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {item.status}
-                    </span>
+                  <div key={idx} className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 py-1.5 border-b border-slate-50">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-slate-400 w-5 shrink-0 font-mono">{idx + 1}</span>
+                      <span className="font-semibold text-slate-800 truncate">{item.term}</span>
+                    </div>
+                    <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                      <span className="font-mono text-slate-500 text-end">{item.count}</span>
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded-full font-bold whitespace-nowrap ${
+                          item.status.includes('Gap')
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {item.status}
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -992,9 +1046,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                   { name: 'The Ordinary Niacinamide 10%', count: '2,987' },
                   { name: 'Beauty of Joseon Glow Serum', count: '2,764' },
                 ].map((item, i) => (
-                  <div key={i} className="flex items-center justify-between text-xs py-1">
-                    <span className="font-medium text-slate-800">{i + 1}. {item.name}</span>
-                    <span className="font-mono text-amber-600 font-bold">❤️ {item.count}</span>
+                  <div key={i} className="flex items-center justify-between gap-2 text-xs py-1">
+                    <span className="font-medium text-slate-800 min-w-0 truncate">{i + 1}. {item.name}</span>
+                    <span className="font-mono text-amber-600 font-bold shrink-0">❤️ {item.count}</span>
                   </div>
                 ))}
               </div>
@@ -1012,9 +1066,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                   { name: 'Alcohol Denat 70% Astringent', count: '1,542' },
                   { name: 'Greasy Sunscreen Bar', count: '1,200' },
                 ].map((item, i) => (
-                  <div key={i} className="flex items-center justify-between text-xs py-1">
-                    <span className="font-medium text-slate-800">{i + 1}. {item.name}</span>
-                    <span className="font-mono text-rose-600 font-bold">❌ {item.count}</span>
+                  <div key={i} className="flex items-center justify-between gap-2 text-xs py-1">
+                    <span className="font-medium text-slate-800 min-w-0 truncate">{i + 1}. {item.name}</span>
+                    <span className="font-mono text-rose-600 font-bold shrink-0">❌ {item.count}</span>
                   </div>
                 ))}
               </div>
@@ -1025,7 +1079,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
         {/* TAB 7: MARKET REPORTS matching my_dashboard_88ba90f1.jfif right */}
         {activeTab === 'market-reports' && (
           <div className="p-4 sm:p-8 space-y-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="text-2xl font-bold font-serif-brand text-slate-900">Market Reports</h1>
                 <p className="text-xs text-slate-500">In-depth market analysis and brand performance insights for Egypt.</p>
@@ -1033,7 +1087,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
 
               <button
                 onClick={() => setShowBrandReportModal(true)}
-                className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:brightness-105 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:brightness-105 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer shrink-0"
               >
                 <FileText className="w-4 h-4" />
                 <span>Generate Brand Report</span>
@@ -1042,7 +1096,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
 
             {/* Brand Sentiment Table matching screenshot */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Brand Sentiment Analysis</h3>
                 <span className="text-[11px] text-slate-400">Egyptian Consumer Perception</span>
               </div>
@@ -1102,7 +1156,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
         {/* TAB 8: AI INSIGHTS matching Zawq_AI_Insights_Dashboard_e977d441.png */}
         {activeTab === 'ai-insights' && (
           <div className="p-4 sm:p-8 space-y-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="text-2xl font-bold font-serif-brand text-slate-900">AI Insights</h1>
                 <p className="text-xs text-slate-500">Smart data. Better decisions. Powered by AI.</p>
@@ -1110,7 +1164,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
 
               <button
                 onClick={() => showToast('AI Market Report Generated!')}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer shrink-0"
               >
                 <Sparkles className="w-4 h-4" />
                 <span>Generate Report</span>
@@ -1118,8 +1172,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
             </div>
 
             {/* AI Agent Auto-Generated Report Box */}
-            <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6">
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+            <div className="bg-white rounded-3xl border border-slate-200 p-4 sm:p-8 shadow-sm space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-[#D4AF37]">
                     <Sparkles className="w-5 h-5" />

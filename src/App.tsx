@@ -1335,7 +1335,7 @@ export default function App() {
       />
 
       {/* MAIN VIEW CONTENT */}
-      <main className="flex-1">
+      <main className="flex-1 min-w-0 w-full">
         {sharedLibraryUsername ? (
           <PublicLibraryView
             username={sharedLibraryUsername}
@@ -1472,7 +1472,7 @@ export default function App() {
           const featuredExperiences = INITIAL_FEED_POSTS.slice(0, 3);
 
           return (
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8 animate-in fade-in duration-300">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-6 sm:space-y-8 animate-in fade-in duration-300">
             {/* SECTION 1: Editorial Hero */}
             <HeroBanner
               onExploreTaste={openBeautyDna}
@@ -1483,7 +1483,7 @@ export default function App() {
 
             {/* SECTION 2: The ZAWQ Journey (Four Visual Steps) */}
             <section aria-label={isAr ? 'رحلة ذوق' : 'The ZAWQ Journey'}>
-              <div className="flex items-baseline justify-between mb-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-1.5 mb-3">
                 <h2
                   className={`text-sm sm:text-base font-bold font-serif-brand ${
                     isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
@@ -1890,7 +1890,7 @@ export default function App() {
               </div>
 
               {/* Discovery Path Filter Tabs */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-3 mb-3 no-scrollbar">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-3 mb-3 no-scrollbar w-full max-w-full min-w-0">
                 {discoveryTabs.map((tab) => {
                   const active = discoveryPath === tab.id;
                   return (
@@ -1996,7 +1996,7 @@ export default function App() {
 
               {/* Loading Skeleton State */}
               {isSyncingFromFirestore && products.length === 0 ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6 py-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5 lg:gap-6 py-4">
                   {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                     <div key={n} className="rounded-2xl border border-slate-800 bg-[#1C2541]/40 p-4 animate-pulse">
                       <div className="w-full aspect-square rounded-xl bg-slate-800/60 mb-3" />
@@ -2039,7 +2039,7 @@ export default function App() {
                 </div>
               ) : (
                 /* Product Cards Grid */
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5 lg:gap-6">
                   {sortedTopPicks.map((product) => {
                     const tm = tasteMatchMap[product.id];
                     const showReason =

@@ -64,7 +64,7 @@ export const EcoPointsModal: React.FC<EcoPointsModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-lg rounded-3xl border shadow-2xl p-6 sm:p-8 overflow-hidden ${
+        className={`relative w-full max-w-lg rounded-3xl border shadow-2xl p-4 sm:p-8 overflow-hidden ${
           isDark
             ? 'bg-[#1C2541] border-[#D4AF37]/30 text-[#F5F5F0]'
             : 'bg-white border-[#E5E5DF] text-[#0A1128] shadow-[0_12px_45px_rgba(10,17,40,0.12)]'
@@ -74,23 +74,23 @@ export const EcoPointsModal: React.FC<EcoPointsModalProps> = ({
         <div className="absolute -top-20 -right-20 w-44 h-44 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
 
         {/* Top Header */}
-        <div className={`flex items-center justify-between pb-4 border-b mb-6 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-500">
+        <div className={`flex items-center justify-between gap-2 pb-4 border-b mb-6 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-500 shrink-0">
               <Recycle className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="text-lg font-bold font-serif-brand font-arabic">
+            <div className="min-w-0">
+              <h3 className="text-base sm:text-lg font-bold font-serif-brand font-arabic truncate">
                 {language === 'ar' ? 'نقاط ذوق البيئية (Eco Points)' : 'Zawq Eco Points & Profile'}
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-400 truncate">
                 {userProfile.name} · {userProfile.email}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+            className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
               isDark
                 ? 'text-slate-400 hover:text-white hover:bg-slate-800'
                 : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
@@ -172,12 +172,12 @@ export const EcoPointsModal: React.FC<EcoPointsModalProps> = ({
               return (
                 <div
                   key={opt.points}
-                  className={`p-3.5 rounded-xl border flex items-center justify-between ${
+                  className={`p-3.5 rounded-xl border flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 ${
                     isDark ? 'bg-[#10192d] border-slate-800' : 'bg-[#F5F5F0] border-[#E5E5DF]'
                   }`}
                 >
-                  <div>
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-bold font-mono tabular-nums">
                         {opt.points} pts
                       </span>
@@ -192,7 +192,7 @@ export const EcoPointsModal: React.FC<EcoPointsModalProps> = ({
                   <button
                     onClick={() => handleRedeem(opt.points, opt.discount)}
                     disabled={!canAfford}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
                       canAfford
                         ? 'bg-gradient-to-r from-[#D4AF37] to-[#C79448] text-slate-950 shadow-md hover:brightness-105 active:scale-95'
                         : 'opacity-40 cursor-not-allowed'
@@ -230,7 +230,7 @@ export const EcoPointsModal: React.FC<EcoPointsModalProps> = ({
               <select
                 value={selectedMachine}
                 onChange={(e) => setSelectedMachine(e.target.value)}
-                className={`w-full text-xs p-2.5 rounded-xl border focus:border-emerald-500 focus:outline-none ${
+                className={`w-full max-w-full min-w-0 text-xs p-2.5 rounded-xl border focus:border-emerald-500 focus:outline-none ${
                   isDark ? 'bg-[#10192d] text-slate-200 border-slate-700' : 'bg-[#F5F5F0] text-[#0A1128] border-[#E5E5DF]'
                 }`}
               >

@@ -220,7 +220,7 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           {/* Category Filters */}
           <div
-            className={`flex items-center p-1 rounded-2xl border text-xs ${
+            className={`flex items-center p-1 rounded-2xl border text-xs max-w-full overflow-x-auto no-scrollbar ${
               isDark ? 'bg-[#0A1128]/80 border-slate-800' : 'bg-[#F6F3ED] border-[#E5DFD3]'
             }`}
           >
@@ -294,15 +294,15 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
       {/* Main Content Area */}
       <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         {/* RECHARTS BAR CHART VISUALIZATION */}
-        <div className={activeView === 'split' ? 'lg:col-span-7' : 'lg:col-span-12'}>
+        <div className={`${activeView === 'split' ? 'lg:col-span-7' : 'lg:col-span-12'} min-w-0`}>
           <div
-            className={`p-4 sm:p-5 rounded-2xl border ${
+            className={`p-3 sm:p-5 rounded-2xl border ${
               isDark ? 'bg-[#0A1128]/70 border-slate-800/80' : 'bg-white/80 border-[#E5E5DF]'
             }`}
           >
-            <div className="flex items-center justify-between mb-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 mb-3 text-xs">
               <span className={`font-semibold flex items-center gap-1.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                <Bookmark className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <Bookmark className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
                 {language === 'ar' ? 'عدد المراجعات والتفاعل المسجل في الكتالوج' : 'Catalog Review & Library Engagement'}
               </span>
               <span className="text-[11px] text-[#D4AF37] font-mono font-bold">
@@ -310,13 +310,13 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
               </span>
             </div>
 
-            {/* Recharts Container with explicit height */}
-            <div className="w-full h-[260px] sm:h-[280px]">
+            {/* Recharts Container with explicit height and LTR SVG coordinates */}
+            <div className="w-full h-[260px] sm:h-[280px]" dir="ltr">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={trendingData}
                   layout="vertical"
-                  margin={{ top: 5, right: 25, left: 20, bottom: 5 }}
+                  margin={{ top: 5, right: 12, left: 4, bottom: 5 }}
                   onClick={(e: any) => {
                     if (e && e.activePayload && e.activePayload.length) {
                       const item = e.activePayload[0].payload as TrendingItem;
@@ -347,10 +347,10 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                   <YAxis
                     type="category"
                     dataKey="shortName"
-                    tick={{ fill: isDark ? '#e2e8f0' : '#1e293b', fontSize: 11, fontWeight: 500 }}
+                    tick={{ fill: isDark ? '#e2e8f0' : '#1e293b', fontSize: 10, fontWeight: 500 }}
                     axisLine={false}
                     tickLine={false}
-                    width={90}
+                    width={76}
                   />
 
                   <Tooltip content={<CustomTooltip />} cursor={{ fill: isDark ? 'rgba(212, 175, 55, 0.08)' : 'rgba(212, 175, 55, 0.12)' }} />
@@ -382,10 +382,10 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
 
         {/* PODIUM / QUICK DISCOVERY CARDS */}
         {activeView === 'split' && (
-          <div className="lg:col-span-5 flex flex-col gap-3">
-            <div className="flex items-center justify-between text-xs px-1">
+          <div className="lg:col-span-5 min-w-0 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs px-1">
               <span className={`font-bold flex items-center gap-1.5 ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
-                <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <Sparkles className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
                 {language === 'ar' ? 'الأعلى تقييماً في الكتالوج' : 'Top Catalog Highlights'}
               </span>
               <span className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
@@ -401,13 +401,13 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                   <div
                     key={item.id}
                     onClick={() => onOpenProductDetail(item.product)}
-                    className={`group relative p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                    className={`group relative p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-2 sm:gap-3 min-w-0 ${
                       isDark
                         ? 'bg-[#0A1128]/80 hover:bg-[#131d38] border-slate-700/80 hover:border-[#D4AF37]'
                         : 'bg-white hover:bg-white border-[#E5DFD3] hover:border-[#8C6D1F] shadow-xs'
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                       {/* Rank Indicator */}
                       <span
                         className={`w-8 h-8 rounded-xl font-bold font-mono text-xs flex items-center justify-center shrink-0 border tabular-nums ${
@@ -445,7 +445,7 @@ export const TrendingNowSection: React.FC<TrendingNowSectionProps> = ({
                         <h4 className="text-xs font-bold truncate line-clamp-1 group-hover:text-[#D4AF37] transition-colors">
                           {language === 'ar' && item.nameAr ? item.nameAr : item.name}
                         </h4>
-                        <div className={`flex items-center gap-2 text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                        <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                           {item.reviewsCount !== null ? (
                             <span className="font-mono text-[#D4AF37] font-bold tabular-nums">
                               {item.reviewsCount.toLocaleString()} {language === 'ar' ? 'مراجعة بالكتالوج' : 'catalog reviews'}

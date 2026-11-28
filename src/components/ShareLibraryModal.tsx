@@ -213,7 +213,7 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-lg rounded-3xl border shadow-2xl p-5 sm:p-7 overflow-hidden my-auto ${
+        className={`relative w-full max-w-lg rounded-3xl border shadow-2xl p-4 sm:p-7 overflow-hidden my-auto ${
           isDark
             ? 'bg-[#1C2541] border-[#D4AF37]/35 text-[#F5F5F0]'
             : 'bg-white border-[#E5E5DF] text-[#0A1128] shadow-[0_12px_45px_rgba(10,17,40,0.12)]'
@@ -223,12 +223,12 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
         <div className="absolute -top-20 -right-20 w-44 h-44 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none" />
 
         {/* Modal Header */}
-        <div className={`flex items-center justify-between pb-3.5 border-b mb-5 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#D4AF37]/25 to-amber-500/20 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shadow-sm">
+        <div className={`flex items-center justify-between gap-2 pb-3.5 border-b mb-5 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#D4AF37]/25 to-amber-500/20 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shadow-sm shrink-0">
               <Share2 className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h3 className="text-base sm:text-lg font-bold font-serif-brand font-arabic">
                 {language === 'ar' ? 'مشاركة مكتبتي الشخصية' : 'Share My Beauty Library'}
               </h3>
@@ -284,7 +284,7 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
                 onChange={(e) => setDraftHandle(e.target.value)}
                 placeholder={language === 'ar' ? 'اختاري اسماً (مثال: mona_glow)' : 'Choose handle (e.g. mona_glow)'}
                 dir="ltr"
-                className={`flex-1 text-xs px-3 py-2.5 rounded-xl border focus:outline-none focus:border-[#D4AF37] ${
+                className={`flex-1 min-w-0 text-xs px-3 py-2.5 rounded-xl border focus:outline-none focus:border-[#D4AF37] ${
                   isDark ? 'bg-[#0E162E] border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-[#0A1128]'
                 }`}
               />
@@ -343,7 +343,7 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-[11px] pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1">
                 <span className={`font-arabic ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                   {language === 'ar' ? 'يبقى هذا الرابط ثابتاً تلقائياً عند تحديث تقييماتكِ' : 'Link stays permanent as you update your rankings'}
                 </span>
@@ -370,8 +370,8 @@ export const ShareLibraryModal: React.FC<ShareLibraryModalProps> = ({
             isDark ? 'bg-[#0E162E] border-slate-800' : 'bg-slate-50 border-slate-200'
           }`}
         >
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2 min-w-0">
               {isPublic ? (
                 <div className="w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center">
                   <Globe className="w-4 h-4" />

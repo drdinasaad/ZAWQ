@@ -253,7 +253,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       <div
         onClick={(e) => e.stopPropagation()}
         dir={isAr ? 'rtl' : 'ltr'}
-        className="relative w-full max-w-sm rounded-[36px] overflow-hidden shadow-2xl border border-[#D4AF37]/40 bg-[#070D1E] text-[#F5F5F0] flex flex-col p-6 animate-in zoom-in-95 duration-200 my-auto justify-between"
+        className="relative w-full max-w-sm rounded-[36px] overflow-hidden shadow-2xl border border-[#D4AF37]/40 bg-[#070D1E] text-[#F5F5F0] flex flex-col p-4 min-[360px]:p-6 animate-in zoom-in-95 duration-200 my-auto justify-between"
       >
         <div className="absolute inset-0 pointer-events-none opacity-30 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-amber-900/40 via-rose-950/20 to-slate-950" />
         <div
@@ -484,7 +484,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {isAr ? 'أو التسجيل السريع عبر Google' : 'Or sign up with Google'}
               </button>
 
-              <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-1">
                 <button
                   type="button"
                   onClick={() => handleSwitchMode('login')}
@@ -584,7 +584,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {isAr ? 'المتابعة بحساب Google' : 'Continue with Google'}
               </button>
 
-              <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-1">
                 <button
                   type="button"
                   onClick={() => handleSwitchMode('signup')}
@@ -647,7 +647,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   : isAr ? 'إرسال رابط التعيين' : 'Send Reset Link'}
               </button>
 
-              <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-1">
                 <button
                   type="button"
                   onClick={() => handleSwitchMode('login')}

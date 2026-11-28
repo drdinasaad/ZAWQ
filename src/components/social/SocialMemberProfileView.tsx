@@ -98,7 +98,7 @@ export const SocialMemberProfileView: React.FC<SocialMemberProfileViewProps> = (
   return (
     <div className="space-y-4 animate-in fade-in duration-200 text-start">
       {/* Header Bar */}
-      <div className="flex items-center justify-between pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
         <button
           type="button"
           onClick={onBack}
@@ -125,7 +125,7 @@ export const SocialMemberProfileView: React.FC<SocialMemberProfileViewProps> = (
       </div>
 
       {/* Editorial White / Warm Ivory Profile Card */}
-      <div className="rounded-2xl border border-[#E5DFD3] bg-[#FFFFFF] text-[#0A1128] p-5 sm:p-6 shadow-[0_2px_14px_rgba(10,17,40,0.06)] space-y-5">
+      <div className="rounded-2xl border border-[#E5DFD3] bg-[#FFFFFF] text-[#0A1128] p-4 sm:p-6 shadow-[0_2px_14px_rgba(10,17,40,0.06)] space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             <AvatarWithFallback
@@ -273,7 +273,7 @@ export const SocialMemberProfileView: React.FC<SocialMemberProfileViewProps> = (
 
       {/* Own Profile Tabs vs Member Reviews Heading */}
       {mode === 'own' ? (
-        <div className="flex items-center p-1 rounded-xl bg-[#FFFFFF] border border-[#E5DFD3] text-xs font-bold">
+        <div className="flex items-center p-1 rounded-xl bg-[#FFFFFF] border border-[#E5DFD3] text-xs font-bold overflow-x-auto no-scrollbar max-w-full">
           {(
             [
               { id: 'posts', labelEn: `My Reviews (${memberPosts.length})`, labelAr: `تجاربي (${memberPosts.length})` },
@@ -285,7 +285,7 @@ export const SocialMemberProfileView: React.FC<SocialMemberProfileViewProps> = (
               key={t.id}
               type="button"
               onClick={() => setOwnTab(t.id)}
-              className={`flex-1 py-2 rounded-lg text-center transition-all cursor-pointer font-arabic ${
+              className={`flex-1 py-2 px-2.5 sm:px-3 whitespace-nowrap shrink-0 rounded-lg text-center transition-all cursor-pointer font-arabic ${
                 ownTab === t.id
                   ? 'bg-[#0A1128] text-[#D4AF37]'
                   : 'text-[#475569] hover:text-[#0A1128]'

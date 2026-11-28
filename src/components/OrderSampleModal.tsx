@@ -61,7 +61,7 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-lg rounded-3xl border shadow-2xl p-6 sm:p-8 max-h-[90vh] overflow-y-auto ${
+        className={`relative w-full max-w-lg rounded-3xl border shadow-2xl p-4 sm:p-8 max-h-[90vh] overflow-y-auto ${
           isDark
             ? 'bg-[#1C2541] border-[#D4AF37]/30 text-[#F5F5F0]'
             : 'bg-white border-[#E5E5DF] text-[#0A1128] shadow-[0_12px_45px_rgba(10,17,40,0.12)]'
@@ -69,7 +69,7 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
       >
         <button
           onClick={onClose}
-          className={`absolute top-5 right-5 p-1.5 rounded-lg transition-colors cursor-pointer ${
+          className={`absolute top-4 sm:top-5 end-4 sm:end-5 p-1.5 rounded-lg transition-colors cursor-pointer ${
             isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
           }`}
         >
@@ -78,12 +78,12 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
 
         {!isOrdered ? (
           <div>
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-12 h-12 rounded-2xl bg-[#D4AF37]/20 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37]">
-                <FlaskConical className="w-6 h-6" />
+            <div className="flex items-start sm:items-center gap-3 mb-5 pe-7">
+              <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-[#D4AF37]/20 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0">
+                <FlaskConical className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
-              <div>
-                <h3 className="text-xl font-bold font-serif-brand font-arabic">
+              <div className="min-w-0">
+                <h3 className="text-lg sm:text-xl font-bold font-serif-brand font-arabic">
                   {language === 'ar' ? 'طلب حجز عينات التجربة' : 'Request Discovery Sample Reservation'}
                 </h3>
                 <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -104,24 +104,24 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
                 return (
                 <div
                   key={p.id}
-                  className={`flex items-center justify-between p-3 rounded-xl border ${
+                  className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-3 rounded-xl border ${
                     isDark ? 'bg-[#10192d] border-slate-800' : 'bg-[#F5F5F0] border-[#E5E5DF]'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     {cleanImg ? (
                       <img
                         src={cleanImg}
                         alt={p.name}
-                        className="w-10 h-10 rounded-lg object-cover"
+                        className="w-10 h-10 rounded-lg object-cover shrink-0"
                         referrerPolicy="no-referrer"
                       />
                     ) : (
-                      <div className="w-10 h-10 rounded-lg bg-slate-900/40 flex items-center justify-center">
+                      <div className="w-10 h-10 rounded-lg bg-slate-900/40 flex items-center justify-center shrink-0">
                         <FlaskConical className="w-4 h-4 text-[#D4AF37]/60" />
                       </div>
                     )}
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-xs font-bold line-clamp-1">{p.name}</p>
                       <p className="text-[11px] text-slate-400">
                         {p.brand} ·{' '}
@@ -135,7 +135,7 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
                       </p>
                     </div>
                   </div>
-                  <span className="text-xs font-mono font-bold tabular-nums text-right">
+                  <span className="text-xs font-mono font-bold tabular-nums text-end shrink-0">
                     {typeof p.samplePriceEgp === 'number' && p.samplePriceEgp > 0
                       ? `${p.samplePriceEgp} EGP${p.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
                       : language === 'ar'
@@ -244,25 +244,25 @@ export const OrderSampleModal: React.FC<OrderSampleModalProps> = ({
                   isDark ? 'bg-[#0A1128] border-slate-800' : 'bg-[#F5F5F0] border-[#E5E5DF]'
                 }`}
               >
-                <div className="flex justify-between text-slate-400">
+                <div className="flex items-center justify-between gap-2 text-slate-400">
                   <span>{language === 'ar' ? 'المجموع الفرعي المقدر للعينات:' : 'Estimated Samples Subtotal:'}</span>
-                  <span className="font-mono">
+                  <span className="font-mono shrink-0">
                     {basePrice} EGP{language === 'ar' ? ' (تقديري)' : ' (est.)'}
                   </span>
                 </div>
-                <div className="flex justify-between text-slate-400">
+                <div className="flex items-center justify-between gap-2 text-slate-400">
                   <span>Fast Courier Delivery:</span>
-                  <span className="font-mono">+{deliveryFee} EGP</span>
+                  <span className="font-mono shrink-0">+{deliveryFee} EGP</span>
                 </div>
                 {voucherDiscount > 0 && (
-                  <div className="flex justify-between text-emerald-500 font-semibold">
+                  <div className="flex items-center justify-between gap-2 text-emerald-500 font-semibold">
                     <span>Eco Points Discount:</span>
-                    <span className="font-mono">-{voucherDiscount} EGP</span>
+                    <span className="font-mono shrink-0">-{voucherDiscount} EGP</span>
                   </div>
                 )}
-                <div className={`pt-2 border-t flex justify-between font-bold text-sm ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
+                <div className={`pt-2 border-t flex items-center justify-between gap-2 font-bold text-sm ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
                   <span>{language === 'ar' ? 'الإجمالي المقدر (الدفع عند الاستلام):' : 'Estimated Total (Pay on Delivery):'}</span>
-                  <span className="text-[#8C6D1F] dark:text-[#D4AF37] font-mono tabular-nums">{finalTotal} EGP</span>
+                  <span className="text-[#8C6D1F] dark:text-[#D4AF37] font-mono tabular-nums shrink-0">{finalTotal} EGP</span>
                 </div>
               </div>
 

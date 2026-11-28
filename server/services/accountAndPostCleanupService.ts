@@ -398,13 +398,40 @@ export async function cleanupOrphanedFeedSubcollections(params: {
   }
 }
 
+export const RECENT_AUTH_MAX_AGE_SECONDS = 300;
+const MAX_CLOCK_SKEW_SECONDS = 60;
+
+export function isRecentAuthentication(
+  authTimeSeconds: number | null | undefined,
+  nowMs: number = Date.now(),
+  maxAgeSeconds: number = RECENT_AUTH_MAX_AGE_SECONDS
+): boolean {
+  if (typeof authTimeSeconds !== 'number' || !Number.isFinite(authTimeSeconds) || authTimeSeconds <= 0) {
+    return false;
+  }
+  const nowSeconds = Math.floor(nowMs / 1000);
+  const ageSeconds = nowSeconds - authTimeSeconds;
+  return ageSeconds >= -MAX_CLOCK_SKEW_SECONDS && ageSeconds <= maxAgeSeconds;
+}
+
+function getAuthErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string') {
+    return (err as { code: string }).code;
+  }
+  return '';
+}
+
 export async function deleteAccountServerSide(params: {
   auth: AuthenticatedFirebaseUser;
   backend?: AdminCleanupBackend;
+  nowMs?: () => number;
+  maxRecentAuthAgeSeconds?: number;
 }): Promise<ServiceResponse> {
   const { auth } = params;
   const uid = auth.uid;
   const backend = params.backend ?? createFirebaseAdminCleanupBackend();
+  const currentNowMs = (params.nowMs ?? (() => Date.now()))();
+  const maxRecentAuthAgeSeconds = params.maxRecentAuthAgeSeconds ?? RECENT_AUTH_MAX_AGE_SECONDS;
 
   if (!isValidFirestoreDocId(uid)) {
     return {
@@ -414,6 +441,23 @@ export async function deleteAccountServerSide(params: {
         error: 'INVALID_UID',
         messageEn: 'Invalid authenticated user identifier.',
         messageAr: 'معرف المستخدم غير صالح.',
+      },
+    };
+  }
+
+  if (!isRecentAuthentication(auth.authTimeSeconds, currentNowMs, maxRecentAuthAgeSeconds)) {
+    return {
+      ok: false,
+      status: 401,
+      body: {
+        error: 'RECENT_AUTH_REQUIRED',
+        requiresRecentLogin: true,
+        firestoreCleanupCompleted: false,
+        authDeleted: false,
+        messageEn:
+          'Recent re-authentication is required before permanently deleting your account. Please re-authenticate and try again.',
+        messageAr:
+          'يلزم إعادة تأكيد هويتكِ حديثاً قبل حذف الحساب نهائياً. أعيدي التحقق ثم حاولي مجدداً.',
       },
     };
   }
@@ -481,16 +525,15 @@ export async function deleteAccountServerSide(params: {
     }
 
     // 5. Advance durable tombstone to auth_pending BEFORE calling adminAuth.deleteUser(uid)
-    await backend.setDoc(
-      ['account_deletions', uid],
-      {
-        uid,
-        status: 'auth_pending',
-        completedCleanupAt: backend.serverTimestampValue(),
-        updatedAt: backend.serverTimestampValue(),
-      },
-      { merge: true }
-    );
+    const tombstonePatch: Record<string, unknown> = {
+      uid,
+      status: 'auth_pending',
+      updatedAt: backend.serverTimestampValue(),
+    };
+    if (!existingTombstone?.completedCleanupAt) {
+      tombstonePatch.completedCleanupAt = backend.serverTimestampValue();
+    }
+    await backend.setDoc(['account_deletions', uid], tombstonePatch, { merge: true });
     firestoreCleanupCompleted = true;
   } catch (err) {
     if (isStarterTierIamLimitationError(err)) {
@@ -501,6 +544,7 @@ export async function deleteAccountServerSide(params: {
           ...starterTierLimitationBody('account deletion'),
           firestoreCleanupCompleted: false,
           authDeleted: false,
+          tombstoneStatus: 'cleanup_pending',
         },
       };
     }
@@ -511,6 +555,7 @@ export async function deleteAccountServerSide(params: {
         error: 'ACCOUNT_CLEANUP_FAILED',
         firestoreCleanupCompleted: false,
         authDeleted: false,
+        tombstoneStatus: 'cleanup_pending',
         messageEn: 'Account data cleanup failed before removing authentication.',
         messageAr: 'تعذر إتمام حذف بيانات الحساب قبل حذف حساب المصادقة.',
       },
@@ -534,6 +579,23 @@ export async function deleteAccountServerSide(params: {
       },
     };
   } catch (err) {
+    if (getAuthErrorCode(err) === 'auth/user-not-found') {
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          ok: true,
+          uid,
+          firestoreCleanupCompleted,
+          authDeleted: true,
+          alreadyDeleted: true,
+          deletedSharedLibraries,
+          deletedFeedPosts,
+          deletedComments,
+          deletedLikes,
+        },
+      };
+    }
     if (isStarterTierIamLimitationError(err)) {
       return {
         ok: false,

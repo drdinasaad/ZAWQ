@@ -217,7 +217,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl border shadow-2xl p-5 sm:p-7 md:p-8 my-auto ${
+        className={`relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl border shadow-2xl p-4 sm:p-7 md:p-8 my-auto ${
           isDark
             ? 'bg-[#1C2541] border-[#D4AF37]/30 text-[#F5F5F0]'
             : 'bg-white border-[#E5E5DF] text-[#0A1128] shadow-[0_12px_45px_rgba(10,17,40,0.12)]'
@@ -249,7 +249,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         {/* 2-Column Split: Image Gallery Left, Purchase & Actions Module Right */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6 md:gap-8 items-start mb-8">
           {/* Gallery Col (5 cols) */}
-          <div className="md:col-span-5 flex flex-col-reverse sm:flex-row gap-3">
+          <div className="md:col-span-5 min-w-0 flex flex-col-reverse sm:flex-row gap-3">
             {/* Thumbnails */}
             {gallery.length > 1 && (
               <div className="flex sm:flex-col gap-2 overflow-x-auto sm:overflow-y-auto max-h-72">
@@ -303,7 +303,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </div>
 
           {/* Product Info & Purchase Module (7 cols) */}
-          <div className="md:col-span-7 flex flex-col">
+          <div className="md:col-span-7 min-w-0 flex flex-col">
             <div className="flex items-center gap-2 mb-1">
               <span className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-[#D4AF37]' : 'text-[#9A7B1C]'}`}>
                 {product.brand}
@@ -455,10 +455,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       : status}
                   </span>
                 </div>
-                <div className="grid grid-cols-5 gap-1">
+                <div className="grid grid-cols-2 min-[360px]:grid-cols-3 sm:grid-cols-5 gap-1.5 sm:gap-1">
                   <button
                     onClick={() => onUpdateRank && onUpdateRank(product.id, 'favorite')}
-                    className={`py-1.5 px-1 rounded-xl text-[11px] font-semibold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer font-arabic ${
+                    className={`py-1.5 px-1.5 min-w-0 w-full rounded-xl text-[11px] font-semibold flex flex-row sm:flex-col md:flex-row items-center justify-center gap-1 transition-all cursor-pointer font-arabic ${
                       status === 'favorite'
                         ? 'bg-rose-500 text-white shadow-sm'
                         : isDark
@@ -472,7 +472,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
                   <button
                     onClick={() => onUpdateRank && onUpdateRank(product.id, 'recommend')}
-                    className={`py-1.5 px-1 rounded-xl text-[11px] font-semibold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer font-arabic ${
+                    className={`py-1.5 px-1.5 min-w-0 w-full rounded-xl text-[11px] font-semibold flex flex-row sm:flex-col md:flex-row items-center justify-center gap-1 transition-all cursor-pointer font-arabic ${
                       status === 'recommend'
                         ? 'bg-amber-500 text-slate-950 shadow-sm'
                         : isDark
@@ -486,7 +486,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
                   <button
                     onClick={() => onUpdateRank && onUpdateRank(product.id, 'maybe')}
-                    className={`py-1.5 px-1 rounded-xl text-[11px] font-semibold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer font-arabic ${
+                    className={`py-1.5 px-1.5 min-w-0 w-full rounded-xl text-[11px] font-semibold flex flex-row sm:flex-col md:flex-row items-center justify-center gap-1 transition-all cursor-pointer font-arabic ${
                       status === 'maybe'
                         ? 'bg-slate-600 text-white shadow-sm'
                         : isDark
@@ -500,7 +500,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
                   <button
                     onClick={() => onToggleWishlist(product.id)}
-                    className={`py-1.5 px-1 rounded-xl text-[11px] font-semibold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer font-arabic ${
+                    className={`py-1.5 px-1.5 min-w-0 w-full rounded-xl text-[11px] font-semibold flex flex-row sm:flex-col md:flex-row items-center justify-center gap-1 transition-all cursor-pointer font-arabic ${
                       status === 'wishlist'
                         ? 'bg-[#D4AF37] text-slate-950 font-bold shadow-sm'
                         : isDark
@@ -514,7 +514,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
                   <button
                     onClick={() => onUpdateRank && onUpdateRank(product.id, 'skip')}
-                    className={`py-1.5 px-1 rounded-xl text-[11px] font-semibold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer font-arabic ${
+                    className={`py-1.5 px-1.5 min-w-0 w-full rounded-xl text-[11px] font-semibold flex flex-row sm:flex-col md:flex-row items-center justify-center gap-1 transition-all cursor-pointer font-arabic ${
                       status === 'skip'
                         ? 'bg-red-500 text-white shadow-sm'
                         : isDark
@@ -828,7 +828,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
         {/* Tabbed Area: Overview, Key Ingredients, Real Reviews */}
         <div className={`border-t pt-4 mb-6 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
-          <div className={`flex items-center gap-6 border-b mb-3 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
+          <div className={`flex items-center gap-4 sm:gap-6 border-b mb-3 overflow-x-auto no-scrollbar max-w-full ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
             {[
               { id: 'overview', labelEn: 'Overview', labelAr: 'نظرة عامة' },
               { id: 'ingredients', labelEn: 'Key Ingredients', labelAr: 'المكونات والتركيبة' },
@@ -841,7 +841,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`pb-2 text-xs sm:text-sm font-semibold transition-colors relative cursor-pointer font-arabic ${
+                className={`pb-2 text-xs sm:text-sm font-semibold transition-colors relative cursor-pointer font-arabic whitespace-nowrap shrink-0 ${
                   activeTab === tab.id
                     ? 'text-[#D4AF37]'
                     : isDark
@@ -851,7 +851,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               >
                 {language === 'ar' ? tab.labelAr : tab.labelEn}
                 {activeTab === tab.id && (
-                  <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full" />
+                  <span className="absolute bottom-0 start-0 end-0 h-0.5 bg-[#D4AF37] rounded-full" />
                 )}
               </button>
             ))}
@@ -985,7 +985,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                               ? 'سجلي ملاحظة بتاريخ اليوم (مثل: الأسبوع 2 — لا تهيج)...'
                               : 'Log a dated update (e.g., Week 2 — zero irritation)...'
                           }
-                          className={`flex-1 rounded-xl border px-3 py-1.5 text-xs font-arabic focus:outline-none focus:border-[#D4AF37] ${
+                          className={`flex-1 min-w-0 rounded-xl border px-3 py-1.5 text-xs font-arabic focus:outline-none focus:border-[#D4AF37] ${
                             isDark
                               ? 'bg-[#10192d] border-slate-700 text-slate-100 placeholder:text-slate-500'
                               : 'bg-white border-[#D5D5CE] text-[#0A1128] placeholder:text-slate-400'
@@ -999,7 +999,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                             setLogDraft('');
                           }}
                           disabled={!logDraft.trim()}
-                          className="px-3 py-1.5 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                          className="px-3 py-1.5 rounded-xl bg-[#D4AF37] text-slate-950 font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-40 shrink-0"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>{language === 'ar' ? 'إضافة' : 'Log'}</span>
@@ -1163,7 +1163,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <h4 className="text-xs font-bold line-clamp-1 group-hover:text-[#D4AF37] transition-colors font-arabic">
                     {language === 'ar' && rel.nameAr ? rel.nameAr : rel.name}
                   </h4>
-                  <div className="flex items-center justify-between text-[11px] font-mono mt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono mt-1 min-w-0">
                     <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>{rel.size || '—'}</span>
                     <span className={`font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                       {typeof rel.priceEgp === 'number' && rel.priceEgp > 0

@@ -1007,24 +1007,24 @@ export const RankBoard: React.FC<RankBoardProps> = ({
   };
 
   return (
-    <div id="rank-board-container" className="w-full max-w-7xl mx-auto px-4 sm:px-6 py-4 pb-24 animate-in fade-in duration-300">
+    <div id="rank-board-container" className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 pb-24 animate-in fade-in duration-300">
       {/* Top Header Controls */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-3">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-3">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
             onClick={() => onNavigateToLibrary()}
-            className={`p-2 rounded-xl border transition-colors cursor-pointer ${
+            className={`p-2 rounded-xl border transition-colors cursor-pointer shrink-0 ${
               isDark
                 ? 'bg-[#1C2541] border-slate-700 text-slate-300 hover:text-[#D4AF37]'
                 : 'bg-white border-[#E5E5DF] text-slate-700 hover:text-[#D4AF37] shadow-sm'
             }`}
             aria-label="Back to library"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className={`w-4 h-4 ${language === 'ar' ? 'rotate-180' : ''}`} />
           </button>
-          <div>
+          <div className="min-w-0">
             <h2
-              className={`text-xl font-bold font-serif-brand flex items-center gap-2 ${
+              className={`text-lg sm:text-xl font-bold font-serif-brand flex flex-wrap items-center gap-2 ${
                 isDark ? 'text-[#F5F5F0]' : 'text-[#0A1128]'
               }`}
             >
@@ -1727,7 +1727,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             onDragOver={(e) => handleDragOver(e, 'unranked')}
             onDragLeave={(e) => handleDragLeave(e, 'unranked')}
             onDrop={(e) => handleDropOnTier(e, 'unranked')}
-            className={`md:hidden fixed bottom-14 left-0 right-0 z-30 min-h-[150px] border-t shadow-2xl backdrop-blur-xl flex flex-col justify-between transition-all duration-300 ${
+            className={`md:hidden fixed bottom-14 start-0 end-0 z-30 min-h-[150px] border-t shadow-2xl backdrop-blur-xl flex flex-col justify-between transition-all duration-300 ${
               activeDropZone === 'unranked'
                 ? 'bg-[#D4AF37]/25 border-[#D4AF37]'
                 : isDark
@@ -1736,12 +1736,12 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             }`}
           >
             {/* Dock Header with Cycle counter, collapse toggle, and quick Save & Share button */}
-            <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/60 bg-slate-900/40">
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded-md bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#D4AF37] font-bold text-[10px] font-mono">
+            <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-2 border-b border-slate-800/60 bg-slate-900/40">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                <span className="px-2 py-0.5 rounded-md bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#D4AF37] font-bold text-[10px] font-mono shrink-0">
                   {language === 'ar' ? `دورة ${cycleNumber}` : `Cycle ${cycleNumber}`}
                 </span>
-                <span className="text-[11px] font-bold text-slate-300 font-mono">
+                <span className="text-[11px] font-bold text-slate-300 font-mono truncate">
                   {unrankedInCurrentBatch.length}{' '}
                   <span className="text-slate-400 font-normal font-arabic">
                     {language === 'ar' ? 'بانتظار التقييم' : 'unranked'}
@@ -1749,12 +1749,12 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 {/* Primary Save Action for Mobile */}
                 <button
                   onClick={handleSaveToLibrary}
                   disabled={isCapturing || isSaving}
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#C79448] text-slate-950 font-extrabold text-[11px] shadow-sm hover:brightness-105 active:scale-95 transition-all font-arabic disabled:opacity-50 cursor-pointer"
+                  className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#C79448] text-slate-950 font-extrabold text-[11px] shadow-sm hover:brightness-105 active:scale-95 transition-all font-arabic disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
                   {isSaving ? (
                     <Loader2 className="w-3 h-3 animate-spin text-slate-950" />
@@ -1988,7 +1988,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
         <div className="flex flex-col items-center justify-center min-h-[calc(100vh-220px)] px-2 sm:px-4 py-2 select-none relative">
           {/* Top Segmented Progress Bar (Resets after every 15 products) */}
           <div className="w-full max-w-[340px] sm:max-w-[440px] flex items-center justify-between mb-4 sm:mb-6 px-3">
-            <div className="flex items-center gap-2 flex-1 mr-4">
+            <div className="flex items-center gap-2 flex-1 me-4">
               {/* Segmented gold pill indicator on left */}
               <div className="w-6 h-2 rounded-full border border-[#D4AF37] bg-[#D4AF37]/40 shrink-0" />
               {/* Progress track */}
@@ -2077,67 +2077,49 @@ export const RankBoard: React.FC<RankBoardProps> = ({
             </div>
           ) : (
             /* Central Horizontal Arena: Left Wing (Skip) | Card Frame | Right Wing (Favorite) */
-            <div className="relative flex items-center justify-center my-auto w-full max-w-xl">
-              {/* LEFT WING: SKIP (Matching 6_d35dd700.png: Red glowing arc + arrow '<' + circle 'X' + 'Skip' text) */}
-              <div className="absolute left-0 sm:left-4 md:left-8 top-1/2 -translate-y-1/2 z-20 flex items-center gap-1.5 sm:gap-2">
+            <div dir="ltr" className="relative flex items-center justify-between sm:justify-center gap-1.5 sm:gap-0 my-auto w-full max-w-xl px-1 sm:px-0">
+              {/* LEFT WING: SKIP */}
+              <div className="relative sm:absolute sm:left-4 md:left-8 sm:top-1/2 sm:-translate-y-1/2 z-20 flex items-center gap-1 sm:gap-2 shrink-0">
                 <div className="relative flex flex-col items-center">
                   {/* Red Circular Glow Arc / Aura */}
-                  <div className="absolute -inset-2.5 sm:-inset-3.5 rounded-full border border-red-500/30 bg-gradient-to-r from-red-600/15 to-transparent pointer-events-none" />
+                  <div className="absolute -inset-1.5 sm:-inset-3.5 rounded-full border border-red-500/30 bg-gradient-to-r from-red-600/15 to-transparent pointer-events-none" />
                   <button
                     onClick={() => handleSwipeAction('skip')}
-                    className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full border border-red-500/70 bg-[#1A0A10]/90 hover:bg-red-950 text-rose-400 flex items-center justify-center shadow-xl shadow-red-950/60 transition-all hover:scale-110 active:scale-95 cursor-pointer"
+                    className="relative w-10 h-10 sm:w-14 sm:h-14 rounded-full border border-red-500/70 bg-[#1A0A10]/90 hover:bg-red-950 text-rose-400 flex items-center justify-center shadow-xl shadow-red-950/60 transition-all hover:scale-110 active:scale-95 cursor-pointer"
                     title="Skip"
                   >
-                    <X className="w-5 h-5 stroke-[2.5]" />
+                    <X className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
                   </button>
-                  <span className="text-[11px] font-bold text-rose-300 font-arabic mt-1.5 tracking-wide">
+                  <span className="text-[10px] sm:text-[11px] font-bold text-rose-300 font-arabic mt-1.5 tracking-wide">
                     {language === 'ar' ? 'تخطي' : 'Skip'}
                   </span>
                 </div>
 
                 {/* Directional arrow '<' pointing toward skip */}
-                <ChevronLeft className="w-5 h-5 text-[#D4AF37]/80 hidden xs:block" />
+                <ChevronLeft className="w-5 h-5 text-[#D4AF37]/80 hidden sm:block" />
               </div>
 
-              {/* RIGHT WING: FAVORITE (Matching 6_d35dd700.png: arrow '>' + Gold glowing arc + circle heart + 'Favorite' text) */}
-              <div className="absolute right-0 sm:right-4 md:right-8 top-1/2 -translate-y-1/2 z-20 flex items-center gap-1.5 sm:gap-2">
-                {/* Directional arrow '>' pointing toward favorite */}
-                <ChevronRight className="w-5 h-5 text-[#D4AF37]/80 hidden xs:block" />
-
-                <div className="relative flex flex-col items-center">
-                  {/* Gold Circular Glow Arc / Aura */}
-                  <div className="absolute -inset-2.5 sm:-inset-3.5 rounded-full border border-amber-500/30 bg-gradient-to-l from-amber-500/15 to-transparent pointer-events-none" />
-                  <button
-                    onClick={() => handleSwipeAction('favorite')}
-                    className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-[#D4AF37] bg-[#1A1408]/90 hover:bg-amber-950 text-[#D4AF37] flex items-center justify-center shadow-xl shadow-amber-950/60 transition-all hover:scale-110 active:scale-95 cursor-pointer"
-                    title="Favorite"
-                  >
-                    <Heart className="w-5 h-5 text-[#D4AF37] stroke-[2]" />
-                  </button>
-                  <span className="text-[11px] font-bold text-[#D4AF37] font-arabic mt-1.5 tracking-wide">
-                    {language === 'ar' ? 'مفضل' : 'Favorite'}
-                  </span>
-                </div>
-              </div>
-
-              {/* CENTER CARD (Matching 6_d35dd700.png compact cohesive card with centered text and 8-12px gap) */}
-              <div className="relative w-[240px] xs:w-[255px] sm:w-[270px] h-[330px] sm:h-[345px] flex items-center justify-center mx-auto">
-                {/* TOP: RECOMMEND PILL (With clear ThumbsUp semantic action) */}
+              {/* CENTER CARD */}
+              <div
+                dir={language === 'ar' ? 'rtl' : 'ltr'}
+                className="relative flex-1 sm:flex-initial max-w-[204px] min-[360px]:max-w-[232px] min-[400px]:max-w-[252px] sm:w-[270px] sm:max-w-none h-[310px] sm:h-[345px] flex items-center justify-center mx-auto"
+              >
+                {/* TOP: RECOMMEND PILL */}
                 <div className="absolute -top-6 left-1/2 -translate-x-1/2 z-20">
                   <button
                     onClick={() => handleSwipeAction('recommend')}
-                    className="px-5 py-1.5 rounded-2xl bg-[#142344]/95 hover:bg-[#1a2d56] border border-sky-500/40 text-sky-300 text-xs font-semibold shadow-xl flex flex-col items-center justify-center cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
+                    className="px-4 sm:px-5 py-1.5 rounded-2xl bg-[#142344]/95 hover:bg-[#1a2d56] border border-sky-500/40 text-sky-300 text-xs font-semibold shadow-xl flex flex-col items-center justify-center cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
                   >
                     <ThumbsUp className="w-3.5 h-3.5 text-sky-400 mb-0.5 fill-sky-400/20" />
                     <span>{language === 'ar' ? 'أوصي به' : 'Recommend'}</span>
                   </button>
                 </div>
 
-                {/* BOTTOM: MAYBE PILL (With thinking affordance) */}
+                {/* BOTTOM: MAYBE PILL */}
                 <div className="absolute -bottom-5 left-1/2 -translate-x-1/2 z-20">
                   <button
                     onClick={() => handleSwipeAction('maybe')}
-                    className="px-5 py-1.5 rounded-full bg-[#142344]/95 hover:bg-[#1a2d56] border border-purple-500/40 text-purple-300 text-xs font-semibold shadow-xl flex items-center gap-1.5 cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
+                    className="px-4 sm:px-5 py-1.5 rounded-full bg-[#142344]/95 hover:bg-[#1a2d56] border border-purple-500/40 text-purple-300 text-xs font-semibold shadow-xl flex items-center gap-1.5 cursor-pointer transition-all hover:scale-105 active:scale-95 whitespace-nowrap font-arabic"
                   >
                     <span className="text-xs">🤔</span>
                     <span>{language === 'ar' ? 'ممكن' : 'Maybe'}</span>
@@ -2152,7 +2134,7 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                       className="w-full h-full rounded-2xl border border-[#D4AF37]/50 bg-[#070D1E] overflow-hidden flex flex-col items-center justify-center p-2 sm:p-2.5 cursor-pointer group transition-all"
                     >
                       {/* Cinematic Product Photo Area */}
-                      <div className="relative w-full h-[195px] sm:h-[210px] bg-gradient-to-b from-[#0e172e] via-[#091024] to-[#050917] rounded-xl overflow-hidden flex items-center justify-center p-2 mb-2">
+                      <div className="relative w-full h-[180px] sm:h-[210px] bg-gradient-to-b from-[#0e172e] via-[#091024] to-[#050917] rounded-xl overflow-hidden flex items-center justify-center p-2 mb-2">
                         {sanitizeImageUrl(currentProduct.imageUrl) ? (
                           <img
                             src={sanitizeImageUrl(currentProduct.imageUrl)}
@@ -2166,9 +2148,9 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                             <span className="text-[10px] uppercase tracking-wider font-bold">{currentProduct.brand}</span>
                           </div>
                         )}
-                        {/* Rating Badge on top right — only displayed when rating exists */}
+                        {/* Rating Badge on top end — only displayed when rating exists */}
                         {hasVerifiedRating(currentProduct) && typeof currentProduct.rating === 'number' && (
-                          <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-slate-950/85 border border-[#D4AF37]/50 text-[#D4AF37] text-[11px] font-bold flex items-center gap-1 shadow-md">
+                          <div className="absolute top-2 end-2 px-2 py-0.5 rounded-full bg-slate-950/85 border border-[#D4AF37]/50 text-[#D4AF37] text-[11px] font-bold flex items-center gap-1 shadow-md">
                             <span>★</span>
                             <span className="font-mono tabular-nums">
                               {currentProduct.rating.toFixed(1)}
@@ -2214,12 +2196,33 @@ export const RankBoard: React.FC<RankBoardProps> = ({
                 </div>
               </div>
 
+              {/* RIGHT WING: FAVORITE */}
+              <div className="relative sm:absolute sm:right-4 md:right-8 sm:top-1/2 sm:-translate-y-1/2 z-20 flex items-center gap-1 sm:gap-2 shrink-0">
+                {/* Directional arrow '>' pointing toward favorite */}
+                <ChevronRight className="w-5 h-5 text-[#D4AF37]/80 hidden sm:block" />
+
+                <div className="relative flex flex-col items-center">
+                  {/* Gold Circular Glow Arc / Aura */}
+                  <div className="absolute -inset-1.5 sm:-inset-3.5 rounded-full border border-amber-500/30 bg-gradient-to-l from-amber-500/15 to-transparent pointer-events-none" />
+                  <button
+                    onClick={() => handleSwipeAction('favorite')}
+                    className="relative w-10 h-10 sm:w-14 sm:h-14 rounded-full border-2 border-[#D4AF37] bg-[#1A1408]/90 hover:bg-amber-950 text-[#D4AF37] flex items-center justify-center shadow-xl shadow-amber-950/60 transition-all hover:scale-110 active:scale-95 cursor-pointer"
+                    title="Favorite"
+                  >
+                    <Heart className="w-4 h-4 sm:w-5 sm:h-5 text-[#D4AF37] stroke-[2]" />
+                  </button>
+                  <span className="text-[10px] sm:text-[11px] font-bold text-[#D4AF37] font-arabic mt-1.5 tracking-wide">
+                    {language === 'ar' ? 'مفضل' : 'Favorite'}
+                  </span>
+                </div>
+              </div>
+
               {/* Skip for now without ranking button */}
               {currentProduct && swipeableProducts.length > 1 && (
-                <div className="absolute -bottom-10 left-1/2 -translate-x-1/2 z-10">
+                <div className="absolute -bottom-10 left-1/2 -translate-x-1/2 z-10 w-max max-w-full px-2 text-center">
                   <button
                     onClick={handleSkipWithoutRanking}
-                    className="text-[11px] text-slate-400 hover:text-[#D4AF37] transition-colors cursor-pointer font-arabic flex items-center gap-1 underline underline-offset-4 whitespace-nowrap"
+                    className="text-[11px] text-slate-400 hover:text-[#D4AF37] transition-colors cursor-pointer font-arabic inline-flex items-center justify-center gap-1 underline underline-offset-4"
                   >
                     <span>{language === 'ar' ? 'تخطي هذا المنتج بدون تقييم مؤقتاً' : 'Skip for now without ranking'}</span>
                   </button>

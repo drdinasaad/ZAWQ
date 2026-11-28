@@ -58,7 +58,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-md rounded-3xl p-6 shadow-2xl border transition-all ${
+        className={`relative w-full max-w-md rounded-3xl p-4 sm:p-6 shadow-2xl border transition-all ${
           isDark
             ? 'bg-[#0E162E] border-slate-700/80 text-[#F5F5F0]'
             : 'bg-white border-[#E5E5DF] text-[#0A1128] shadow-[0_4px_30px_rgba(10,17,40,0.08)]'
@@ -67,7 +67,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
         {/* Close Button */}
         <button
           onClick={onClose}
-          className={`absolute top-4 right-4 p-2 rounded-full transition-colors cursor-pointer ${
+          className={`absolute top-4 end-4 p-2 rounded-full transition-colors cursor-pointer ${
             isDark
               ? 'text-slate-400 hover:text-white hover:bg-white/10'
               : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
@@ -78,7 +78,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
         </button>
 
         {/* Product preview banner */}
-        <div className="flex items-center gap-3 pb-4 mb-4 border-b border-slate-700/40">
+        <div className="flex items-center gap-3 pb-4 mb-4 border-b border-slate-700/40 pe-8">
           <div className="w-12 h-14 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shrink-0 flex items-center justify-center">
             {sanitizeImageUrl(product.imageUrl) ? (
               <img src={sanitizeImageUrl(product.imageUrl)} alt={product.name} className="w-full h-full object-cover" />
@@ -86,7 +86,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
               <Sparkles className="w-4 h-4 text-[#D4AF37]/70" />
             )}
           </div>
-          <div className="overflow-hidden">
+          <div className="min-w-0 flex-1 overflow-hidden">
             <span className="text-[10px] text-[#D4AF37] font-semibold uppercase tracking-wider">
               {product.brand}
             </span>
@@ -98,7 +98,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
         </div>
 
         {/* Header */}
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between gap-2 mb-3">
           <h3 className="text-base font-bold font-serif-brand flex items-center gap-2">
             <Bookmark className="w-4 h-4 text-[#D4AF37]" />
             <span>{language === 'ar' ? 'مجموعاتي الخاصة' : 'My Shelves'}</span>
@@ -164,7 +164,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
         )}
 
         {/* Existing Shelves list */}
-        <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+        <div className="space-y-2 max-h-60 overflow-y-auto pe-1">
           {shelves.length === 0 ? (
             <div className={`text-center py-6 text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               {language === 'ar'
@@ -178,7 +178,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
                 <div
                   key={shelf.id}
                   onClick={() => handleToggleProductInShelf(shelf)}
-                  className={`flex items-center justify-between p-3 rounded-2xl border cursor-pointer transition-all ${
+                  className={`flex items-center justify-between gap-2 p-3 rounded-2xl border cursor-pointer transition-all ${
                     isIncluded
                       ? isDark
                         ? 'bg-[#18254A] border-[#D4AF37] shadow-sm'
@@ -188,7 +188,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
                       : 'bg-white border-[#E5E5DF] hover:border-[#D4AF37]/50'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div className="w-10 h-10 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shrink-0 flex items-center justify-center">
                       {shelf.coverImage ? (
                         <img src={shelf.coverImage} alt={shelf.name} className="w-full h-full object-cover" />
@@ -196,8 +196,8 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
                         <Sparkles className="w-4 h-4 text-[#D4AF37]/70" />
                       )}
                     </div>
-                    <div>
-                      <h5 className="text-xs font-bold leading-tight">{shelf.name}</h5>
+                    <div className="min-w-0">
+                      <h5 className="text-xs font-bold leading-tight truncate">{shelf.name}</h5>
                       <span className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                         {shelf.productIds.length} {language === 'ar' ? 'منتج' : 'products'}
                       </span>
@@ -205,7 +205,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
                   </div>
 
                   <div
-                    className={`w-6 h-6 rounded-full border flex items-center justify-center transition-colors ${
+                    className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
                       isIncluded
                         ? 'bg-[#D4AF37] border-[#D4AF37] text-slate-950'
                         : isDark

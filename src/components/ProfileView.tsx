@@ -538,7 +538,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             <div
               onClick={() => onNavigateToTab('library')}
-              className={`border-r cursor-pointer hover:opacity-80 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}
+              className={`border-e cursor-pointer hover:opacity-80 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}
             >
               <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block">{shelves.length}</span>
               <span className={`text-[11px] font-sans ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -576,7 +576,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {language === 'ar' ? 'نواديي' : 'My Clubs'}
             </span>
             {profileTab === 'clubs' && (
-              <span className="absolute -bottom-1 left-2 right-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
+              <span className="absolute -bottom-1 start-2 end-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
             )}
           </button>
 
@@ -594,7 +594,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {language === 'ar' ? 'مكتبتي' : 'My Library'}
             </span>
             {profileTab === 'library' && (
-              <span className="absolute -bottom-1 left-2 right-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
+              <span className="absolute -bottom-1 start-2 end-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
             )}
           </button>
 
@@ -609,13 +609,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           >
             <div className="relative">
               <MessageSquare className="w-4 h-4" />
-              <span className="absolute -top-1 -right-2 w-2 h-2 rounded-full bg-[#D4AF37] animate-pulse" />
+              <span className="absolute -top-1 -end-2 w-2 h-2 rounded-full bg-[#D4AF37] animate-pulse" />
             </div>
             <span className="text-[11px] sm:text-xs font-arabic">
               {language === 'ar' ? 'رسائل النظام' : 'Messages'}
             </span>
             {profileTab === 'messages' && (
-              <span className="absolute -bottom-1 left-2 right-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
+              <span className="absolute -bottom-1 start-2 end-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
             )}
           </button>
 
@@ -633,7 +633,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {language === 'ar' ? 'المحفوظات' : 'Saved'}
             </span>
             {profileTab === 'saved' && (
-              <span className="absolute -bottom-1 left-2 right-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
+              <span className="absolute -bottom-1 start-2 end-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
             )}
           </button>
 
@@ -651,7 +651,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {language === 'ar' ? 'مراجعاتي' : 'Reviews'}
             </span>
             {profileTab === 'reviews' && (
-              <span className="absolute -bottom-1 left-2 right-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
+              <span className="absolute -bottom-1 start-2 end-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
             )}
           </button>
 
@@ -669,7 +669,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {language === 'ar' ? 'الإعدادات' : 'Settings'}
             </span>
             {profileTab === 'settings' && (
-              <span className="absolute -bottom-1 left-2 right-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
+              <span className="absolute -bottom-1 start-2 end-2 h-0.5 rounded-full bg-[#D4AF37] shadow-sm shadow-[#D4AF37]" />
             )}
           </button>
         </div>
@@ -874,7 +874,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <Sparkles className="w-6 h-6 text-[#D4AF37]/70" />
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-[#090F24]/90 via-[#090F24]/30 to-transparent" />
-                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900/80 text-[#D4AF37] border border-[#D4AF37]/30">
+                    <span className="absolute top-2 start-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900/80 text-[#D4AF37] border border-[#D4AF37]/30">
                       {sh.badge}
                     </span>
                   </div>
@@ -898,13 +898,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {/* WhatsApp-Style Chat Container */}
             <div className="rounded-2xl border border-slate-800 bg-[#060B19] overflow-hidden flex flex-col shadow-inner">
               {/* WhatsApp Chat Header */}
-              <div className="p-3 bg-[#0D1630] border-b border-slate-800 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="relative">
+              <div className="p-3 bg-[#0D1630] border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="relative shrink-0">
                     <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] p-0.5 flex items-center justify-center text-slate-950 font-bold text-xs shadow-md">
                       <span className="font-serif-brand font-black">Z</span>
                     </div>
-                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-[#0D1630]" />
+                    <span className="absolute bottom-0 end-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-[#0D1630]" />
                   </div>
                   <div>
                     <div className="flex items-center gap-1.5">
@@ -1013,7 +1013,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 })}
 
                 {isTyping && (
-                  <div className="flex items-center gap-2 text-slate-400 text-xs pl-8">
+                  <div className="flex items-center gap-2 text-slate-400 text-xs ps-8">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce" />
                     <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:0.2s]" />
                     <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:0.4s]" />
@@ -1051,7 +1051,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       ? 'اكتبي رداً أو استفساراً لخدمة عملاء ذوق...'
                       : 'Reply or ask Zawq system concierge...'
                   }
-                  className="flex-1 text-xs px-3.5 py-2 rounded-full bg-[#1C2541] text-white placeholder:text-slate-500 border border-slate-700 focus:outline-none focus:border-[#D4AF37]"
+                  className="flex-1 min-w-0 text-xs px-3.5 py-2 rounded-full bg-[#1C2541] text-white placeholder:text-slate-500 border border-slate-700 focus:outline-none focus:border-[#D4AF37]"
                 />
                 <button
                   onClick={() => handleSendMessage()}
@@ -1243,11 +1243,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <div
                         key={entry.id}
                         onClick={() => prod && onOpenProductDetail && onOpenProductDetail(prod)}
-                        className={`flex items-center justify-between gap-2 p-2.5 rounded-2xl border transition-all ${
+                        className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2.5 rounded-2xl border transition-all ${
                           prod ? 'hover:border-[#D4AF37]/50 cursor-pointer' : ''
                         } ${isDark ? 'bg-[#090F24] border-slate-800' : 'bg-[#FAF9F5] border-[#E5E5DF]'}`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           {img ? (
                             <img
                               src={img}
@@ -1286,7 +1286,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0 ms-auto sm:ms-0">
                           <span className={`text-xs font-mono font-bold ${isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'}`}>
                             {prod && typeof prod.priceEgp === 'number' && prod.priceEgp > 0
                               ? `${prod.priceEgp.toLocaleString()} EGP${prod.priceVerified ? '' : language === 'ar' ? ' (تقديري)' : ' (est.)'}`
@@ -1378,7 +1378,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {/* 0. Authenticated Account & Profile Editor or Sign In */}
             {isAuthenticated ? (
               <div className={`${cardClass} space-y-3`}>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Edit3 className="w-4 h-4 text-[#D4AF37]" />
                     <span className={`text-xs font-bold ${titleClass}`}>
@@ -1478,12 +1478,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
             ) : (
               onOpenAuth && (
-                <div className={`${cardClass} flex items-center justify-between`}>
-                  <div className="flex items-center gap-3">
-                    <div className={iconBoxClass}>
+                <div className={`${cardClass} flex items-center justify-between gap-3`}>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`${iconBoxClass} shrink-0`}>
                       <Mail className="w-4 h-4" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <span className={`text-xs font-bold block ${titleClass}`}>
                         {language === 'ar' ? 'الحساب والمزامنة' : 'Account & Sync'}
                       </span>
@@ -1492,7 +1492,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       </span>
                     </div>
                   </div>
-                  <button type="button" onClick={onOpenAuth} className={btnClass}>
+                  <button type="button" onClick={onOpenAuth} className={`${btnClass} shrink-0`}>
                     {language === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
                   </button>
                 </div>
@@ -1500,12 +1500,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
 
             {/* 1. Language Selection */}
-            <div className={`${cardClass} flex items-center justify-between`}>
-              <div className="flex items-center gap-3">
-                <div className={iconBoxClass}>
+            <div className={`${cardClass} flex items-center justify-between gap-3`}>
+              <div className="flex items-center gap-3 min-w-0">
+                <div className={`${iconBoxClass} shrink-0`}>
                   <Globe className="w-4 h-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className={`text-xs font-bold block ${titleClass}`}>
                     {language === 'ar' ? 'لغة التطبيق' : 'App Language'}
                   </span>
@@ -1514,7 +1514,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </span>
                 </div>
               </div>
-              <button onClick={onToggleLanguage} className={btnClass}>
+              <button onClick={onToggleLanguage} className={`${btnClass} shrink-0`}>
                 {language === 'ar' ? 'Switch to English' : 'التحويل للعربية'}
               </button>
             </div>
@@ -1522,13 +1522,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {/* 2. Notifications & Messages */}
             <div
               onClick={() => setProfileTab('messages')}
-              className={`${cardClass} flex items-center justify-between cursor-pointer hover:border-[#D4AF37]/40 transition-all group`}
+              className={`${cardClass} flex items-center justify-between gap-3 cursor-pointer hover:border-[#D4AF37]/40 transition-all group`}
             >
-              <div className="flex items-center gap-3">
-                <div className={iconBoxClass}>
+              <div className="flex items-center gap-3 min-w-0">
+                <div className={`${iconBoxClass} shrink-0`}>
                   <Bell className="w-4 h-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className={`text-xs font-bold group-hover:text-[#D4AF37] transition-colors block ${titleClass}`}>
                     {language === 'ar' ? 'إشعارات النظام والرسائل' : 'System Notifications & Chat'}
                   </span>
@@ -1537,19 +1537,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </span>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <span className="text-xs text-[#8C6D1F] dark:text-[#D4AF37] font-semibold">Open</span>
-                <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-[#D4AF37]" />
+                <ChevronRight className={`w-4 h-4 text-slate-500 group-hover:text-[#D4AF37] ${language === 'ar' ? 'rotate-180' : ''}`} />
               </div>
             </div>
 
             {/* 4. Appearance Theme */}
-            <div className={`${cardClass} flex items-center justify-between`}>
-              <div className="flex items-center gap-3">
-                <div className={iconBoxClass}>
+            <div className={`${cardClass} flex items-center justify-between gap-3`}>
+              <div className="flex items-center gap-3 min-w-0">
+                <div className={`${iconBoxClass} shrink-0`}>
                   {isDark ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className={`text-xs font-bold block ${titleClass}`}>
                     {language === 'ar' ? 'المظهر' : 'Appearance'}
                   </span>
@@ -1558,7 +1558,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </span>
                 </div>
               </div>
-              <button onClick={onToggleTheme} className={`flex items-center gap-1.5 ${btnClass}`}>
+              <button onClick={onToggleTheme} className={`flex items-center gap-1.5 shrink-0 ${btnClass}`}>
                 {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 <span>{isDark ? (language === 'ar' ? 'نهاري' : 'Light') : (language === 'ar' ? 'ليلي' : 'Dark')}</span>
               </button>
@@ -1567,13 +1567,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {onOpenForBrands && (
               <div
                 onClick={onOpenForBrands}
-                className={`${cardClass} flex items-center justify-between cursor-pointer hover:border-[#D4AF37]/40 transition-all group`}
+                className={`${cardClass} flex items-center justify-between gap-3 cursor-pointer hover:border-[#D4AF37]/40 transition-all group`}
               >
-                <div className="flex items-center gap-3">
-                  <div className={iconBoxClass}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={`${iconBoxClass} shrink-0`}>
                     <Sparkles className="w-4 h-4" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <span className={`text-xs font-bold group-hover:text-[#D4AF37] transition-colors block ${titleClass}`}>
                       {language === 'ar' ? 'تعاون العلامات التجارية (For Brands)' : 'For Brands & Partners'}
                     </span>
@@ -1582,7 +1582,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </span>
                   </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-[#D4AF37]" />
+                <ChevronRight className={`w-4 h-4 text-slate-500 group-hover:text-[#D4AF37] shrink-0 ${language === 'ar' ? 'rotate-180' : ''}`} />
               </div>
             )}
 

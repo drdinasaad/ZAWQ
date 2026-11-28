@@ -33,13 +33,13 @@ export const BrandPage: React.FC<BrandPageProps> = ({
   );
 
   return (
-    <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-4 animate-in fade-in duration-300">
+    <div className="w-full max-w-5xl mx-auto px-3 sm:px-6 py-4 animate-in fade-in duration-300">
       {/* Top Bar with Brand Back Button */}
       <button
         onClick={onBack}
         className="flex items-center gap-2 text-sm font-semibold mb-4 text-slate-400 hover:text-[#D4AF37] transition-colors cursor-pointer"
       >
-        <ArrowLeft className="w-4 h-4" />
+        <ArrowLeft className={`w-4 h-4 ${language === 'ar' ? 'rotate-180' : ''}`} />
         <span>{brandName}</span>
       </button>
 
@@ -58,7 +58,7 @@ export const BrandPage: React.FC<BrandPageProps> = ({
             referrerPolicy="no-referrer"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#0A1128] via-transparent to-transparent opacity-80" />
-          <div className="absolute top-8 right-8 text-right hidden sm:block">
+          <div className="absolute top-8 end-8 text-end hidden sm:block">
             <h1 className="font-serif-brand text-2xl font-bold tracking-tight text-white">
               {brandName}
             </h1>
@@ -66,9 +66,9 @@ export const BrandPage: React.FC<BrandPageProps> = ({
         </div>
 
         {/* Brand Details Container */}
-        <div className="px-6 py-5 relative">
+        <div className="px-4 sm:px-6 py-5 relative">
           {/* Circular Brand Avatar */}
-          <div className="-mt-14 mb-3 flex items-center justify-between">
+          <div className="-mt-14 mb-3 flex flex-wrap items-center justify-between gap-2">
             <div
               className={`w-20 h-20 rounded-full border-4 shadow-xl flex items-center justify-center p-2 font-bold text-center text-xs ${
                 isDark
@@ -112,7 +112,7 @@ export const BrandPage: React.FC<BrandPageProps> = ({
           </div>
 
           {/* Navigation Tabs Matching Design */}
-          <div className={`flex items-center gap-8 border-b mt-6 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
+          <div className={`flex items-center gap-5 sm:gap-8 overflow-x-auto no-scrollbar max-w-full border-b mt-6 ${isDark ? 'border-slate-800' : 'border-[#E5E5DF]'}`}>
             {[
               { id: 'products', label: 'Products', labelAr: 'المنتجات' },
               { id: 'reviews', label: 'Reviews', labelAr: 'التقييمات' },
@@ -121,7 +121,7 @@ export const BrandPage: React.FC<BrandPageProps> = ({
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`pb-3 text-xs sm:text-sm font-semibold relative transition-colors cursor-pointer ${
+                className={`pb-3 text-xs sm:text-sm font-semibold relative whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   activeTab === tab.id
                     ? isDark ? 'text-[#D4AF37]' : 'text-[#8C6D1F]'
                     : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-[#0A1128]'
@@ -129,7 +129,7 @@ export const BrandPage: React.FC<BrandPageProps> = ({
               >
                 {language === 'ar' ? tab.labelAr : tab.label}
                 {activeTab === tab.id && (
-                  <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D4AF37] rounded-full" />
+                  <span className="absolute bottom-0 start-0 end-0 h-0.5 bg-[#D4AF37] rounded-full" />
                 )}
               </button>
             ))}
@@ -148,13 +148,13 @@ export const BrandPage: React.FC<BrandPageProps> = ({
             >
               {language === 'ar' ? 'جميع منتجات الماركة' : 'All Products'}
             </h3>
-            <span className="text-xs text-[#D4AF37] font-semibold flex items-center gap-1">
+            <span className="text-xs text-[#D4AF37] font-semibold flex items-center gap-1 shrink-0">
               <span>{brandProducts.length} items</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRight className={`w-3.5 h-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
             {brandProducts.map((p) => (
               <ProductCard
                 key={p.id}

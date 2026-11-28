@@ -88,7 +88,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-xl bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 sm:p-7 text-slate-800 max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-200"
+        className="relative w-full max-w-xl bg-white rounded-3xl border border-slate-200 shadow-2xl p-4 sm:p-7 text-slate-800 max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-200"
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
@@ -192,7 +192,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   <Package className="w-5 h-5 text-slate-400" />
                 )}
               </div>
-              <div className="flex-1 space-y-1">
+              <div className="flex-1 min-w-0 space-y-1">
                 <input
                   type="text"
                   value={imageUrl}
@@ -203,7 +203,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   placeholder="/assets/images/... or https://"
                   className="w-full py-2 px-3 rounded-xl border border-slate-200 focus:outline-none focus:border-[#D4AF37] text-[11px]"
                 />
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => setImageUrl('/assets/images/product_effaclar_blue_serum_1792766347482.jpg')}
@@ -239,7 +239,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
 
             <div className="space-y-2">
               {/* 2ml (Supported) */}
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3">
                 <label className="flex items-center gap-2 cursor-pointer w-20">
                   <input
                     type="checkbox"

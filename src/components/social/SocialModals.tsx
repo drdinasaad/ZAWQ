@@ -208,7 +208,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
             <select
               value={selectedProductId}
               onChange={(e) => onChangeProductId(e.target.value)}
-              className="w-full p-2.5 bg-[#FFFFFF] border border-t-0 border-[#E5DFD3] rounded-b-xl text-xs text-[#0A1128] focus:outline-none focus:border-[#D4AF37]"
+              className="w-full max-w-full min-w-0 truncate p-2.5 bg-[#FFFFFF] border border-t-0 border-[#E5DFD3] rounded-b-xl text-xs text-[#0A1128] focus:outline-none focus:border-[#D4AF37]"
             >
               {(filteredProducts.length > 0 ? filteredProducts : products).map((p) => (
                 <option key={p.id} value={p.id}>
@@ -361,7 +361,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
           </div>
 
           {/* Optional Image Upload Preview */}
-          <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#FAF8F4] border border-[#E5DFD3]">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#FAF8F4] border border-[#E5DFD3]">
             <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0A1128] cursor-pointer font-arabic">
               <Camera className="w-4 h-4 text-[#8C6D1F]" />
               <span>{isAr ? 'إرفاق صورة للتجربة (اختياري)' : 'Attach experience photo (optional)'}</span>
@@ -810,13 +810,13 @@ export const CommentsModal: React.FC<CommentsModalProps> = ({
         </div>
 
         {/* Sort Bar */}
-        <div className="px-4 py-2 border-b border-[#E5DFD3] bg-[#FFFFFF] flex items-center justify-between text-xs shrink-0">
+        <div className="px-4 py-2 border-b border-[#E5DFD3] bg-[#FFFFFF] flex flex-wrap items-center justify-between gap-1.5 text-xs shrink-0">
           <span className="text-[11px] font-bold text-[#64748B] flex items-center gap-1 font-arabic">
             <SlidersHorizontal className="w-3.5 h-3.5 text-[#8C6D1F]" />
             <span>{isAr ? 'الترتيب:' : 'Sort:'}</span>
           </span>
 
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {(
               [
                 { id: 'newest', labelEn: 'Newest', labelAr: 'الأحدث', Icon: Clock },
@@ -903,7 +903,7 @@ export const CommentsModal: React.FC<CommentsModalProps> = ({
                       type="text"
                       value={editingCommentText}
                       onChange={(e) => onChangeEditText(e.target.value)}
-                      className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D4AF37] text-xs text-[#0A1128] focus:outline-none"
+                      className="flex-1 min-w-0 py-1.5 px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D4AF37] text-xs text-[#0A1128] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -1079,7 +1079,7 @@ export const CommentsModal: React.FC<CommentsModalProps> = ({
                 ? 'أضيفي تعليقكِ أو سؤالكِ...'
                 : 'Add a comment or ask a question...'
             }
-            className="flex-1 min-h-[40px] py-2 px-3.5 bg-[#FAF8F4] border border-[#E5DFD3] rounded-full text-xs text-[#0A1128] placeholder:text-[#64748B] focus:outline-none focus:border-[#D4AF37] font-arabic"
+            className="flex-1 min-w-0 min-h-[40px] py-2 px-3.5 bg-[#FAF8F4] border border-[#E5DFD3] rounded-full text-xs text-[#0A1128] placeholder:text-[#64748B] focus:outline-none focus:border-[#D4AF37] font-arabic"
           />
           <button
             type="submit"

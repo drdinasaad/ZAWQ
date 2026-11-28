@@ -3,6 +3,7 @@ import path from 'node:path';
 import { deleteApp, FirebaseApp, initializeApp } from 'firebase/app';
 import {
   connectFirestoreEmulator,
+  EmulatorMockTokenOptions,
   Firestore,
   getFirestore,
   terminate,
@@ -15,6 +16,16 @@ import {
 export const PRODUCTION_PROJECT_ID = 'alert-cascade-78f9p';
 export const CONFIGURED_APP_DATABASE_ID =
   'ai-studio-zawqskincaredisc-689f95a0-a7aa-4b71-a1ef-efca92733c80';
+
+export type IsolatedEmulatorTokenClaims = Omit<
+  Partial<EmulatorMockTokenOptions>,
+  'sub' | 'user_id' | 'uid'
+> & {
+  sub?: never;
+  user_id?: never;
+  uid?: never;
+  [claim: string]: unknown;
+};
 
 export interface ResolveIsolatedEmulatorConfigOptions {
   projectId: string;
@@ -42,7 +53,7 @@ export interface IsolatedEmulatorEnv {
   unauthenticatedContext: () => NamedDbTestContext;
   authenticatedContext: (
     uid: string,
-    tokenOptions?: Record<string, unknown>
+    tokenOptions?: IsolatedEmulatorTokenClaims
   ) => NamedDbTestContext;
   withSecurityRulesDisabled: (
     callback: (context: NamedDbTestContext) => Promise<void>
@@ -225,6 +236,26 @@ export function resolveIsolatedEmulatorConfig(
   };
 }
 
+export function buildEmulatorMockUserToken(
+  uid: string,
+  tokenOptions: IsolatedEmulatorTokenClaims = {}
+): EmulatorMockTokenOptions {
+  const cleanUid = typeof uid === 'string' ? uid.trim() : '';
+  if (!cleanUid) {
+    throw new Error('authenticatedContext requires a non-empty uid.');
+  }
+  if ('uid' in tokenOptions && tokenOptions.uid !== undefined) {
+    throw new Error('Emulator mock token claims cannot define "uid"; pass uid as the first argument.');
+  }
+
+  const { sub: _ignoredSub, user_id: _ignoredUserId, uid: _ignoredUid, ...restClaims } = tokenOptions;
+  return {
+    ...restClaims,
+    sub: cleanUid,
+    user_id: cleanUid,
+  };
+}
+
 export async function createIsolatedEmulatorEnv(
   options: ResolveIsolatedEmulatorConfigOptions
 ): Promise<IsolatedEmulatorEnv> {
@@ -247,7 +278,7 @@ export async function createIsolatedEmulatorEnv(
 
   const getNamedDb = (
     cacheKey: string,
-    mockUserToken?: 'owner' | Record<string, unknown>
+    mockUserToken?: 'owner' | EmulatorMockTokenOptions
   ): Firestore => {
     const existing = cachedClients.get(cacheKey);
     if (existing) {
@@ -280,17 +311,9 @@ export async function createIsolatedEmulatorEnv(
     unauthenticatedContext: () => ({
       firestore: () => getNamedDb('anon'),
     }),
-    authenticatedContext: (uid: string, tokenOptions: Record<string, unknown> = {}) => {
-      const cleanUid = typeof uid === 'string' ? uid.trim() : '';
-      if (!cleanUid) {
-        throw new Error('authenticatedContext requires a non-empty uid.');
-      }
-      const tokenPayload: Record<string, unknown> = {
-        ...tokenOptions,
-        sub: cleanUid,
-        user_id: cleanUid,
-      };
-      const cacheKey = `auth:${cleanUid}:${JSON.stringify(tokenPayload)}`;
+    authenticatedContext: (uid: string, tokenOptions: IsolatedEmulatorTokenClaims = {}) => {
+      const tokenPayload = buildEmulatorMockUserToken(uid, tokenOptions);
+      const cacheKey = `auth:${uid.trim()}:${JSON.stringify(tokenPayload)}`;
       return {
         firestore: () => getNamedDb(cacheKey, tokenPayload),
       };

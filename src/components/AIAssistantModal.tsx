@@ -148,25 +148,25 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
         }`}
       >
         {/* Header */}
-        <div className={`flex items-center justify-between px-6 py-4 border-b ${isDark ? 'bg-[#0A1128] border-slate-800' : 'bg-[#F5F5F0] border-[#E5E5DF]'}`}>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] p-0.5 flex items-center justify-center text-slate-950 shadow-md">
+        <div className={`flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 sm:py-4 border-b ${isDark ? 'bg-[#0A1128] border-slate-800' : 'bg-[#F5F5F0] border-[#E5E5DF]'}`}>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#D4AF37] to-[#F3E5AB] p-0.5 flex items-center justify-center text-slate-950 shadow-md shrink-0">
               <Bot className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold font-serif-brand font-arabic">
+                <h3 className="text-base font-bold font-serif-brand font-arabic truncate">
                   {language === 'ar' ? 'مستشارة ذوق للروتين' : 'Zawq AI Beauty Advisor'}
                 </h3>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-400 truncate">
                 {language === 'ar' ? 'ترشيحات مخصصة وتوافق المكونات مع بشرتكِ' : 'Smart discovery & personalized routine guidance'}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -302,7 +302,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
                   ? 'اكتبي نوع بشرتكِ أو المنتج الذي ترغبين في استكشافه...'
                   : 'Ask about a routine, skin concern, or ingredient...'
               }
-              className={`flex-1 text-xs sm:text-sm px-4 py-3 rounded-xl border focus:border-[#D4AF37] focus:outline-none ${
+              className={`flex-1 min-w-0 text-xs sm:text-sm px-3.5 sm:px-4 py-3 rounded-xl border focus:border-[#D4AF37] focus:outline-none ${
                 isDark
                   ? 'bg-[#10192d] text-slate-100 border-slate-700 placeholder:text-slate-500'
                   : 'bg-[#F5F5F0] text-[#0A1128] border-[#E5E5DF] placeholder:text-slate-400'
@@ -311,13 +311,13 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
             <button
               type="submit"
               disabled={isLoading || !input.trim()}
-              className={`p-3 rounded-xl font-bold transition-all ${
+              className={`p-3 rounded-xl font-bold transition-all shrink-0 ${
                 input.trim()
                   ? 'bg-[#D4AF37] text-slate-950 hover:brightness-105 cursor-pointer shadow-md'
                   : 'opacity-40 cursor-not-allowed'
               }`}
             >
-              <Send className="w-4 h-4" />
+              <Send className={`w-4 h-4 ${language === 'ar' ? 'rotate-180' : ''}`} />
             </button>
           </form>
         </div>
