@@ -368,3 +368,27 @@ test('Frontend Deletion 3: AuthContext never imports or invokes deleteAccountWit
   assert.equal(deleteCalls, 0);
   assert.equal(hasPendingAuthDeletionMarker('uid_device2', secondDeviceStorage), true);
 });
+
+test('Frontend Deletion 4: no client module writes or deletes account_deletions tombstones directly', () => {
+  for (const relPath of [
+    'src/services/firestoreDeletionService.ts',
+    'src/services/userProfileService.ts',
+    'src/services/accountDeletionClient.ts',
+    'src/contexts/AuthContext.tsx',
+  ]) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+    assert.equal(
+      src.includes('writeAccountDeletionTombstone'),
+      false,
+      `${relPath} must not reference client-side writeAccountDeletionTombstone`
+    );
+    assert.equal(
+      /setDoc\([^)]*account_deletions|updateDoc\([^)]*account_deletions|deleteDoc\([^)]*account_deletions/.test(
+        src
+      ),
+      false,
+      `${relPath} must not write or delete account_deletions via client SDK`
+    );
+  }
+});
+

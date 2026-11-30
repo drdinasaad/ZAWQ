@@ -138,3 +138,132 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<DecodedIdT
   const adminAuth = getFirebaseAdminAuth();
   return adminAuth.verifyIdToken(idToken, false);
 }
+
+import { Category, Product } from '../src/types';
+import {
+  classifyCatalogProductPrice,
+  inferSkinTypes,
+  sanitizeAppProduct,
+} from '../src/services/catalogSanitizer';
+
+export function mapDocToProductSafe(
+  id: string,
+  data: Record<string, unknown>
+): Product {
+  const brand =
+    typeof data.brand === 'string' && data.brand.trim()
+      ? data.brand.trim()
+      : typeof data.brand_name === 'string' && data.brand_name.trim()
+      ? data.brand_name.trim()
+      : 'Unknown Brand';
+  const name =
+    typeof data.name === 'string' && data.name.trim()
+      ? data.name.trim()
+      : typeof data.product_name === 'string' && data.product_name.trim()
+      ? data.product_name.trim()
+      : 'Untitled Product';
+  const category = (
+    typeof data.category === 'string' && data.category.trim()
+      ? data.category.trim()
+      : 'Skincare'
+  ) as Category;
+
+  const rawPrice = data.priceEgp ?? data.full_price_egp;
+  const priceEgp =
+    typeof rawPrice === 'number' && Number.isFinite(rawPrice) && rawPrice > 0
+      ? rawPrice
+      : null;
+
+  const rawSample = data.samplePriceEgp ?? data.sample_price_egp;
+  const samplePriceEgp =
+    typeof rawSample === 'number' && Number.isFinite(rawSample) && rawSample > 0
+      ? rawSample
+      : null;
+
+  const rawInStock = data.inStock ?? data.in_stock;
+  const inStock = typeof rawInStock === 'boolean' ? rawInStock : null;
+
+  let availabilityStatus: Product['availabilityStatus'] = 'unavailable';
+  if (
+    data.availabilityStatus === 'in_stock' ||
+    data.availabilityStatus === 'out_of_stock' ||
+    data.availabilityStatus === 'unavailable'
+  ) {
+    availabilityStatus = data.availabilityStatus;
+  } else if (typeof rawInStock === 'boolean') {
+    availabilityStatus = rawInStock ? 'in_stock' : 'out_of_stock';
+  }
+
+  const priceClassification = classifyCatalogProductPrice({
+    priceVerified: data.priceVerified === true,
+    priceSource: typeof data.priceSource === 'string' ? data.priceSource : null,
+    lastVerifiedAt:
+      typeof data.lastVerifiedAt === 'string' ? data.lastVerifiedAt : null,
+  });
+
+  return sanitizeAppProduct({
+    id: id || (typeof data.id === 'string' ? data.id : ''),
+    name,
+    nameAr:
+      typeof (data.nameAr ?? data.name_ar) === 'string'
+        ? String(data.nameAr ?? data.name_ar)
+        : undefined,
+    brand,
+    category,
+    skinTypes: Array.isArray(data.skinTypes)
+      ? (data.skinTypes as Product['skinTypes'])
+      : inferSkinTypes(category, name),
+    size: typeof data.size === 'string' ? data.size.trim() : '',
+    sampleSize:
+      typeof (data.sampleSize ?? data.sample_size) === 'string'
+        ? String(data.sampleSize ?? data.sample_size).trim()
+        : null,
+    priceEgp,
+    samplePriceEgp,
+    ...priceClassification,
+    rating:
+      typeof data.rating === 'number' &&
+      Number.isFinite(data.rating) &&
+      data.rating > 0 &&
+      data.rating <= 5
+        ? data.rating
+        : null,
+    reviewsCount:
+      typeof (data.reviewsCount ?? data.reviews_count) === 'number'
+        ? Number(data.reviewsCount ?? data.reviews_count)
+        : null,
+    imageUrl:
+      typeof (data.imageUrl ?? data.image_url) === 'string'
+        ? String(data.imageUrl ?? data.image_url)
+        : '',
+    galleryUrls: Array.isArray(data.galleryUrls ?? data.gallery_urls)
+      ? ((data.galleryUrls ?? data.gallery_urls) as string[])
+      : [],
+    isVegan: Boolean(data.isVegan ?? data.is_vegan ?? false),
+    isCrueltyFree: Boolean(data.isCrueltyFree ?? data.is_cruelty_free ?? false),
+    inStock,
+    availabilityStatus,
+    storesCount:
+      typeof (data.storesCount ?? data.stores_count) === 'number'
+        ? Number(data.storesCount ?? data.stores_count)
+        : null,
+    description: typeof data.description === 'string' ? data.description : '',
+    descriptionAr:
+      typeof (data.descriptionAr ?? data.description_ar) === 'string'
+        ? String(data.descriptionAr ?? data.description_ar)
+        : undefined,
+    benefits: Array.isArray(data.benefits)
+      ? (data.benefits as Product['benefits'])
+      : [],
+    ingredients: Array.isArray(data.ingredients)
+      ? (data.ingredients as string[])
+      : [],
+    amazonUrl:
+      typeof (data.amazonUrl ?? data.affiliate_amazon) === 'string'
+        ? String(data.amazonUrl ?? data.affiliate_amazon)
+        : undefined,
+    sourceSeller:
+      typeof data.sourceSeller === 'string' ? data.sourceSeller : undefined,
+  });
+}
+

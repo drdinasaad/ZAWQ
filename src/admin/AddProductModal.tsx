@@ -23,6 +23,8 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   const [sample2mlPrice, setSample2mlPrice] = useState('60');
   const [amazonUrl, setAmazonUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('/assets/images/product_ordinary_niacinamide_1792766348241.jpg');
+  const [codEligibleInStock, setCodEligibleInStock] = useState(false);
+  const [priceSource, setPriceSource] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -61,6 +63,17 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
 
     const parsedFullPrice = parseFloat(fullPrice);
     const parsedSamplePrice = sample2ml ? parseFloat(sample2mlPrice) : NaN;
+    if (codEligibleInStock) {
+      if (!Number.isFinite(parsedFullPrice) || parsedFullPrice <= 0) {
+        setFormError('A valid full-size price in EGP is required for COD-eligible products.');
+        return;
+      }
+      if (!priceSource.trim()) {
+        setFormError('Merchant price source is required to verify full-size COD pricing.');
+        return;
+      }
+    }
+
     const newProd = zawqStore.addProduct({
       name: productName.trim(),
       nameAr: productName.trim(),
@@ -71,8 +84,12 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       sampleSize: sample2ml ? '2ml' : null,
       size: '30ml',
       imageUrl: cleanImageUrl,
-      inStock: null,
-      availabilityStatus: 'unavailable',
+      inStock: codEligibleInStock ? true : null,
+      availabilityStatus: codEligibleInStock ? 'in_stock' : 'unavailable',
+      priceVerified: codEligibleInStock,
+      priceType: codEligibleInStock ? 'verified_merchant' : 'estimated',
+      priceSource: codEligibleInStock ? priceSource.trim() : null,
+      lastVerifiedAt: codEligibleInStock ? new Date().toISOString() : null,
       description: `Original ${brand} formula.`,
       amazonUrl: sanitizeMerchantUrl(trimmedAmazonUrl),
     });
@@ -289,6 +306,33 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                 </span>
               </div>
             </div>
+          </div>
+
+          {/* Section: Optional Full-Size COD Merchant Verification */}
+          <div className="pt-2 border-t border-slate-100 space-y-2">
+            <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800">
+              <input
+                type="checkbox"
+                checked={codEligibleInStock}
+                onChange={(e) => setCodEligibleInStock(e.target.checked)}
+                className="rounded text-[#D4AF37]"
+              />
+              <span>Mark Full-Size Price Verified &amp; In Stock for COD Checkout</span>
+            </label>
+            {codEligibleInStock && (
+              <div>
+                <label className="text-[10px] text-slate-500 block mb-1">
+                  Merchant Price Verification Source (required for COD):
+                </label>
+                <input
+                  type="text"
+                  value={priceSource}
+                  onChange={(e) => setPriceSource(e.target.value)}
+                  placeholder="e.g. Verified Zawq Warehouse Stock"
+                  className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 text-[11px]"
+                />
+              </div>
+            )}
           </div>
 
           {/* Section: Verified Merchant Links */}

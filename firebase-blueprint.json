@@ -283,6 +283,9 @@
         "texture": { "type": "string", "maxLength": 120 },
         "fragranceProfile": { "type": "string", "maxLength": 200 },
         "priceSource": { "type": "string", "maxLength": 120 },
+        "priceVerified": { "type": "boolean" },
+        "priceType": { "type": "string", "enum": ["estimated", "verified_merchant"] },
+        "lastVerifiedAt": { "type": "string", "maxLength": 64 },
         "lastUpdatedAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "maxLength": 64 },
         "availabilityStatus": { "type": "string", "enum": ["in_stock", "out_of_stock", "unavailable"] },
@@ -444,6 +447,72 @@
       "properties": {
         "status": { "type": "string", "maxLength": 32 }
       }
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Server-authored full-size Cash-on-Delivery order persisted via Firebase Admin SDK",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "customerType": { "type": "string", "enum": ["authenticated", "guest"] },
+        "paymentMethod": { "type": "string", "enum": ["cash_on_delivery"] },
+        "status": {
+          "type": "string",
+          "enum": ["pending_confirmation", "confirmed", "preparing", "shipped", "delivered", "cancelled", "returned"]
+        },
+        "items": { "type": "array" },
+        "subtotalEgp": { "type": "number", "minimum": 0 },
+        "shippingFeeEgp": { "type": "number", "minimum": 0 },
+        "totalEgp": { "type": "number", "minimum": 0 },
+        "customer": { "type": "object" },
+        "trackingNumber": { "type": "string", "maxLength": 64 },
+        "statusHistory": { "type": "array" },
+        "idempotencyKeyHash": { "type": "string", "maxLength": 128 },
+        "notificationStatus": { "type": "string", "enum": ["not_configured", "sent", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orderNumber",
+        "customerType",
+        "paymentMethod",
+        "status",
+        "items",
+        "subtotalEgp",
+        "shippingFeeEgp",
+        "totalEgp",
+        "customer",
+        "statusHistory",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderIdempotency": {
+      "title": "OrderIdempotency",
+      "description": "Server-only atomic idempotency record preventing duplicate COD order submissions",
+      "type": "object",
+      "properties": {
+        "keyHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["keyHash", "orderId", "requestHash", "createdAt"]
+    },
+    "ShippingConfig": {
+      "title": "ShippingConfig",
+      "description": "Server-authoritative COD shipping fee settings stored under store_settings/shipping",
+      "type": "object",
+      "properties": {
+        "shippingFeeEgp": { "type": "number", "minimum": 0, "maximum": 10000 },
+        "codEnabled": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shippingFeeEgp", "codEnabled", "updatedAt"]
     }
   },
   "firestore": {
@@ -521,7 +590,7 @@
     },
     "/account_deletions/{uid}": {
       "schema": "AccountDeletionTombstone",
-      "description": "Durable cross-device account deletion tombstone preventing profile resurrection before Firebase Auth deletion"
+      "description": "Server/Admin-SDK-only durable account deletion tombstone (owner get read only) preventing profile resurrection before Firebase Auth deletion"
     },
     "/products/{productId}": {
       "schema": "Product",
@@ -558,6 +627,18 @@
     "/test/connection": {
       "schema": "ConnectionTest",
       "description": "Client Firestore connectivity probe document"
+    },
+    "/orders/{orderId}": {
+      "schema": "Order",
+      "description": "Server-authored full-size Cash-on-Delivery orders; direct client writes blocked; reads isolated to owner or verified admins"
+    },
+    "/order_idempotency/{keyHash}": {
+      "schema": "OrderIdempotency",
+      "description": "Server-only atomic idempotency lock collection preventing duplicate COD submissions"
+    },
+    "/store_settings/{settingId}": {
+      "schema": "ShippingConfig",
+      "description": "Store shipping and COD settings; publicly readable for checkout fee transparency, writable only by verified admins"
     }
   }
 }

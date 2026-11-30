@@ -392,72 +392,6 @@ export async function getAccountDeletionTombstone(
   };
 }
 
-export async function writeAccountDeletionTombstone(
-  dbOrBackend: Firestore | FirestoreDeletionBackend,
-  uid: string,
-  status: AccountDeletionTombstoneStatus,
-  reason?: string
-): Promise<boolean> {
-  if (!isNonEmptyId(uid)) return false;
-  const backend = resolveBackend(dbOrBackend);
-  if (!backend.setDocWithServerTimestamps || !backend.updateDocWithServerTimestamps) {
-    return false;
-  }
-
-  const cleanReason =
-    typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 160) : undefined;
-  const tombstonePath = ['account_deletions', uid];
-  const existing = await backend.getDocData(tombstonePath);
-
-  if (!existing) {
-    await backend.setDocWithServerTimestamps(
-      tombstonePath,
-      {
-        uid,
-        status: 'cleanup_pending',
-        ...(cleanReason ? { reason: cleanReason } : {}),
-      },
-      ['requestedAt', 'updatedAt']
-    );
-    if (status === 'auth_pending') {
-      await backend.updateDocWithServerTimestamps(
-        tombstonePath,
-        {
-          status: 'auth_pending',
-          ...(cleanReason ? { reason: cleanReason } : {}),
-        },
-        ['completedCleanupAt', 'updatedAt']
-      );
-    }
-    return true;
-  }
-
-  if (existing.status === 'auth_pending') {
-    return true;
-  }
-
-  if (status === 'auth_pending') {
-    await backend.updateDocWithServerTimestamps(
-      tombstonePath,
-      {
-        status: 'auth_pending',
-        ...(cleanReason ? { reason: cleanReason } : {}),
-      },
-      ['completedCleanupAt', 'updatedAt']
-    );
-    return true;
-  }
-
-  await backend.updateDocWithServerTimestamps(
-    tombstonePath,
-    {
-      status: 'cleanup_pending',
-      ...(cleanReason ? { reason: cleanReason } : {}),
-    },
-    ['updatedAt']
-  );
-  return true;
-}
 
 /**
  * Clears all localStorage keys belonging strictly to `uid:${uid}` (never touches guest or other UIDs).
@@ -1002,16 +936,7 @@ export async function deleteUserAccountDataSafely(
   const failedStages: string[] = [];
 
   let userExists = false;
-  try {
-    await writeAccountDeletionTombstone(
-      backend,
-      uid,
-      'cleanup_pending',
-      options.tombstoneReason || 'user_requested_account_deletion'
-    );
-  } catch (err) {
-    return emptyResult(extractErrorMessage(err), 'write_tombstone');
-  }
+
 
   try {
     const lockRes = await lockParentForDeletion(backend, userPath, {
@@ -1342,28 +1267,6 @@ export async function deleteUserAccountDataSafely(
     }
   }
 
-  try {
-    await writeAccountDeletionTombstone(
-      backend,
-      uid,
-      'auth_pending',
-      options.tombstoneReason || 'user_requested_account_deletion'
-    );
-  } catch (err) {
-    failedStages.push('finalize_tombstone');
-    return {
-      ok: false,
-      deletedDocs,
-      pagesCommitted,
-      userDocDeleted,
-      sharedLibraryDeleted,
-      deletedSharedLibrariesCount,
-      deletedPublicDocs,
-      localKeysRemoved: 0,
-      failedStages,
-      error: extractErrorMessage(err),
-    };
-  }
 
   if (options.clearLocalScope !== false) {
     localKeysRemoved = clearUidScopedStorage(uid, options.storage);
@@ -1490,7 +1393,7 @@ export async function resumePendingDeletions(
 
     if (tombstone?.status === 'auth_pending') {
       setPendingAuthDeletionMarker(uid, options.storage);
-      if (userDoc) {
+      if (userDoc && !options.skipAccountDeletion) {
         const fullRes = await deleteUserAccountDataSafely(backend, uid, options);
         return {
           ok: fullRes.ok,

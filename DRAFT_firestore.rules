@@ -262,17 +262,6 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    function isValidAccountDeletionTombstone(data, uid) {
-      return data.keys().hasAll(['uid', 'status', 'requestedAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'status', 'reason', 'requestedAt', 'completedCleanupAt', 'updatedAt'])
-        && isValidId(data.uid)
-        && data.uid == uid
-        && data.status in ['cleanup_pending', 'auth_pending']
-        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 160))
-        && data.requestedAt is timestamp
-        && (!('completedCleanupAt' in data) || data.completedCleanupAt is timestamp)
-        && data.updatedAt is timestamp;
-    }
 
     function isValidUser(data) {
       return data.keys().hasAll([
@@ -590,8 +579,8 @@ service cloud.firestore {
           'isVegan', 'isCrueltyFree', 'inStock', 'storesCount', 'description', 'descriptionAr',
           'benefits', 'ingredients', 'amazonUrl', 'sourceType', 'brand_name', 'product_name',
           'full_price_egp', 'sample_price_egp', 'image_url', 'is_vegan', 'is_cruelty_free',
-          'barcode', 'texture', 'fragranceProfile', 'priceSource', 'lastUpdatedAt', 'updatedAt',
-          'availabilityStatus', 'sourceSeller', 'claims', 'limitations'
+          'barcode', 'texture', 'fragranceProfile', 'priceSource', 'priceVerified', 'priceType', 'lastVerifiedAt',
+          'lastUpdatedAt', 'updatedAt', 'availabilityStatus', 'sourceSeller', 'claims', 'limitations'
         ])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
@@ -602,6 +591,9 @@ service cloud.firestore {
         && (!('sampleSize' in data) || data.sampleSize == null || (data.sampleSize is string && data.sampleSize.size() <= 64))
         && (!('priceEgp' in data) || data.priceEgp == null || (data.priceEgp is number && data.priceEgp >= 0))
         && (!('samplePriceEgp' in data) || data.samplePriceEgp == null || (data.samplePriceEgp is number && data.samplePriceEgp >= 0))
+        && (!('priceVerified' in data) || data.priceVerified is bool)
+        && (!('priceType' in data) || data.priceType in ['estimated', 'verified_merchant'])
+        && (!('lastVerifiedAt' in data) || data.lastVerifiedAt == null || (data.lastVerifiedAt is string && data.lastVerifiedAt.size() <= 64))
         && (!('rating' in data) || data.rating == null || (data.rating is number && data.rating >= 0 && data.rating <= 5))
         && (!('reviewsCount' in data) || data.reviewsCount == null || (data.reviewsCount is number && data.reviewsCount >= 0))
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 600))
@@ -614,6 +606,15 @@ service cloud.firestore {
         && (!('claims' in data) || isStringListUpTo20Len(data.claims, 300))
         && (!('limitations' in data) || isStringListUpTo20Len(data.limitations, 300))
         && (!('availabilityStatus' in data) || data.availabilityStatus in ['in_stock', 'out_of_stock', 'unavailable']);
+    }
+
+    function isValidShippingSettings(data) {
+      return data.keys().hasAll(['shippingFeeEgp', 'codEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['shippingFeeEgp', 'codEnabled', 'updatedByUid', 'updatedAt'])
+        && data.shippingFeeEgp is number && data.shippingFeeEgp >= 0 && data.shippingFeeEgp <= 10000
+        && data.codEnabled is bool
+        && (!('updatedByUid' in data) || isValidId(data.updatedByUid))
+        && data.updatedAt is timestamp;
     }
 
     function isValidProductOffer(data) {
@@ -783,39 +784,13 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(uid);
     }
 
-    // Durable Cross-Device Account Deletion Tombstones (Prevents profile resurrection across devices/browsers)
+    // Durable Cross-Device Account Deletion Tombstones (Server/Admin SDK write-only; owner get for cross-device recovery)
     match /account_deletions/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(uid)
-        && isOwner(uid)
-        && isValidAccountDeletionTombstone(incoming(), uid)
-        && incoming().status == 'cleanup_pending'
-        && incoming().requestedAt == request.time
-        && incoming().updatedAt == request.time
-        && !('completedCleanupAt' in incoming());
-      allow update: if isValidId(uid)
-        && (isOwner(uid) || isAdmin())
-        && isValidAccountDeletionTombstone(incoming(), uid)
-        && incoming().uid == existing().uid
-        && incoming().requestedAt == existing().requestedAt
-        && incoming().updatedAt == request.time
-        && (
-          incoming().status == existing().status ||
-          (existing().status == 'cleanup_pending' && incoming().status == 'auth_pending')
-        )
-        && (
-          incoming().status != 'auth_pending' ||
-          (
-            'completedCleanupAt' in incoming()
-            && (
-              ('completedCleanupAt' in existing() && incoming().completedCleanupAt == existing().completedCleanupAt) ||
-              (!('completedCleanupAt' in existing()) && incoming().completedCleanupAt == request.time)
-            )
-          )
-        )
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reason', 'completedCleanupAt', 'updatedAt']);
-      allow delete: if isValidId(uid) && isAdmin();
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
     }
 
     // Private User Profiles & UID-Scoped Personal Library
@@ -1520,6 +1495,43 @@ service cloud.firestore {
           );
         }
       }
+    }
+
+    // Cash-on-Delivery Full-Size Orders (Server/Admin SDK writes ONLY; owner or verified admin reads)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          resource != null &&
+          'customerUid' in existing() &&
+          existing().customerUid != null &&
+          existing().customerUid == request.auth.uid
+        )
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() &&
+        'customerUid' in existing() &&
+        existing().customerUid != null &&
+        existing().customerUid == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    // Internal Order Idempotency Keys (Server/Admin SDK only)
+    match /order_idempotency/{keyHash} {
+      allow read, write: if false;
+    }
+
+    // Store Configuration Settings (Shipping fee readable at checkout, admin writable)
+    match /store_settings/{settingId} {
+      allow get: if settingId == 'shipping' || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && settingId == 'shipping'
+        && isValidShippingSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
 
     // Frozen Legacy Collection (Preserved untouched prior to Phase 2 migration)

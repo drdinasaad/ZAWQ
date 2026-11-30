@@ -217,7 +217,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => setIsMobileSearchExpanded(true)}
-                className={`lg:hidden p-1.5 min-[360px]:p-2 rounded-xl transition-colors cursor-pointer ${
+                className={`lg:hidden p-1 min-[360px]:p-2 rounded-xl transition-colors cursor-pointer ${
                   isDark
                     ? 'text-slate-300 hover:text-[#D4AF37] hover:bg-[#1C2541]'
                     : 'text-slate-700 hover:text-[#8C6D1F] hover:bg-[#F6F3ED]'
@@ -232,7 +232,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onOpenAIAgent}
-                className={`flex items-center gap-1 min-[360px]:gap-1.5 px-2 min-[360px]:px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1 min-[360px]:gap-1.5 px-1.5 min-[360px]:px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   currentTab === 'ai-agent'
                     ? 'bg-[#D4AF37] text-[#0A1128]'
                     : isDark
@@ -246,8 +246,8 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="font-arabic text-[11px] sm:text-xs">
                   {isAr ? (
                     <>
-                      <span className="min-[360px]:hidden">مستشارة</span>
-                      <span className="hidden min-[360px]:inline">مستشارة زوق</span>
+                      <span className="sm:hidden">مستشارة</span>
+                      <span className="hidden sm:inline">مستشارة زوق</span>
                     </>
                   ) : (
                     <>
@@ -261,7 +261,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onToggleTheme}
-                className={`flex p-1.5 sm:p-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
+                className={`flex p-1 min-[360px]:p-1.5 sm:p-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
                   isDark
                     ? 'text-[#F5F5F0] hover:bg-[#1C2541]'
                     : 'text-[#0A1128] hover:bg-[#F6F3ED]'

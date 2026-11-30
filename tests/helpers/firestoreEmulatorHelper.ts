@@ -205,10 +205,7 @@ export function resolveIsolatedEmulatorConfig(
     typeof env.FIRESTORE_EMULATOR_DATABASE_ID === 'string'
       ? env.FIRESTORE_EMULATOR_DATABASE_ID.trim()
       : '';
-  const databaseId =
-    envDbId ||
-    (appletProjectId.startsWith('demo-') && appletDbId ? appletDbId : '') ||
-    firebaseJsonDb;
+  const databaseId = envDbId || firebaseJsonDb;
   assertValidNamedDatabaseId(databaseId, 'resolved emulator databaseId');
 
   const rawRulesPath =

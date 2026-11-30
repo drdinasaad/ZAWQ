@@ -24,6 +24,7 @@ export const USER_SCOPED_KEYS = {
   REMINDER_PREFS: 'zawq_reminder_prefs_v1',
   LAST_VIEWED_PRODUCT: 'zawq_last_viewed_product_v1',
   ADVISOR_SESSIONS: 'zawq_advisor_sessions_v1',
+  COD_CART: 'zawq_cod_cart_v1',
 } as const;
 
 export const SHARED_LIB_PREFIX = 'zawq_shared_lib_';

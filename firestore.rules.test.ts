@@ -16,6 +16,18 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import {
+  initializeApp as initializeAdminApp,
+  deleteApp as deleteAdminApp,
+} from 'firebase-admin/app';
+import {
+  FieldValue,
+  getFirestore as getAdminFirestore,
+} from 'firebase-admin/firestore';
+import {
+  AdminCleanupBackend,
+  deleteAccountServerSide,
+} from './server/services/accountAndPostCleanupService';
+import {
   createIsolatedEmulatorEnv,
   IsolatedEmulatorEnv,
 } from './tests/helpers/firestoreEmulatorHelper';
@@ -1453,5 +1465,454 @@ describe('ZAWQ Firestore Security Rules - Phase 1.5 Local Emulator Test Suite', 
       })
     );
   });
+
+  it('Edge Case #15: restricts /account_deletions/{uid} writes/deletes to server Admin SDK only, preserves owner get, blocks /users/{uid} recreation, and executes real Admin SDK cleanup against emulator', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    const attackerDb = testEnv
+      .authenticatedContext('attacker_uid', { email: 'attacker@example.com', email_verified: true })
+      .firestore();
+    const ownerCleanupDb = testEnv
+      .authenticatedContext('tomb_cleanup_uid', { email: 'cleanup@example.com', email_verified: true })
+      .firestore();
+    const ownerAuthPendingDb = testEnv
+      .authenticatedContext('tomb_auth_uid', { email: 'authpending@example.com', email_verified: true })
+      .firestore();
+    const adminDb = testEnv
+      .authenticatedContext('admin_1', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const bypassDb = ctx.firestore();
+      const now = new Date();
+      await setDoc(doc(bypassDb, 'account_deletions', 'tomb_cleanup_uid'), {
+        uid: 'tomb_cleanup_uid',
+        status: 'cleanup_pending',
+        reason: 'user_requested_account_deletion',
+        requestedAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(bypassDb, 'account_deletions', 'tomb_auth_uid'), {
+        uid: 'tomb_auth_uid',
+        status: 'auth_pending',
+        reason: 'user_requested_account_deletion',
+        requestedAt: now,
+        completedCleanupAt: now,
+        updatedAt: now,
+      });
+    });
+
+    // 1. Owner can get their own tombstone (cleanup_pending & auth_pending) for cross-device recovery, but cannot list
+    await assertSucceeds(getDoc(doc(ownerCleanupDb, 'account_deletions', 'tomb_cleanup_uid')));
+    await assertSucceeds(getDoc(doc(ownerAuthPendingDb, 'account_deletions', 'tomb_auth_uid')));
+    await assertFails(getDocs(collection(ownerCleanupDb, 'account_deletions')));
+
+    // 2. Other users & unauthenticated callers cannot read, list, create, update, or delete tombstones
+    for (const badDb of [anonDb, attackerDb]) {
+      await assertFails(getDoc(doc(badDb, 'account_deletions', 'tomb_cleanup_uid')));
+      await assertFails(getDocs(collection(badDb, 'account_deletions')));
+      await assertFails(
+        setDoc(doc(badDb, 'account_deletions', 'attacker_uid'), {
+          uid: 'attacker_uid',
+          status: 'cleanup_pending',
+          requestedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      await assertFails(
+        updateDoc(doc(badDb, 'account_deletions', 'tomb_cleanup_uid'), {
+          status: 'auth_pending',
+          completedCleanupAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      await assertFails(deleteDoc(doc(badDb, 'account_deletions', 'tomb_cleanup_uid')));
+    }
+
+    // 3. Owner CANNOT create, update/advance state, or delete their own tombstone via client SDK
+    const freshOwnerDb = testEnv
+      .authenticatedContext('fresh_tomb_owner', { email: 'fresh@example.com', email_verified: true })
+      .firestore();
+    await assertFails(
+      setDoc(doc(freshOwnerDb, 'account_deletions', 'fresh_tomb_owner'), {
+        uid: 'fresh_tomb_owner',
+        status: 'cleanup_pending',
+        requestedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(ownerCleanupDb, 'account_deletions', 'tomb_cleanup_uid'), {
+        status: 'auth_pending',
+        completedCleanupAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(
+        doc(ownerCleanupDb, 'account_deletions', 'tomb_cleanup_uid'),
+        { reason: 'tampered', updatedAt: serverTimestamp() },
+        { merge: true }
+      )
+    );
+    await assertFails(deleteDoc(doc(ownerCleanupDb, 'account_deletions', 'tomb_cleanup_uid')));
+    await assertFails(deleteDoc(doc(ownerAuthPendingDb, 'account_deletions', 'tomb_auth_uid')));
+
+    // 4. Even a verified Admin CANNOT create, update, or delete tombstones through the client SDK (server Admin SDK only)
+    await assertSucceeds(getDoc(doc(adminDb, 'account_deletions', 'tomb_cleanup_uid')));
+    await assertSucceeds(getDocs(collection(adminDb, 'account_deletions')));
+    await assertFails(
+      setDoc(doc(adminDb, 'account_deletions', 'admin_created_uid'), {
+        uid: 'admin_created_uid',
+        status: 'cleanup_pending',
+        requestedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(adminDb, 'account_deletions', 'tomb_cleanup_uid'), {
+        status: 'auth_pending',
+        completedCleanupAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(deleteDoc(doc(adminDb, 'account_deletions', 'tomb_auth_uid')));
+
+    // 5. /users/{uid} creation remains blocked whenever cleanup_pending or auth_pending tombstone exists
+    await assertFails(
+      setDoc(doc(ownerCleanupDb, 'users', 'tomb_cleanup_uid'), {
+        uid: 'tomb_cleanup_uid',
+        displayName: 'Cleanup Blocked',
+        email: 'cleanup@example.com',
+        photoURL: '',
+        emailVerified: true,
+        username: '',
+        bio: '',
+        isLibraryPublic: false,
+        shareWishlist: false,
+        shareShelves: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(ownerAuthPendingDb, 'users', 'tomb_auth_uid'), {
+        uid: 'tomb_auth_uid',
+        displayName: 'Auth Pending Blocked',
+        email: 'authpending@example.com',
+        photoURL: '',
+        emailVerified: true,
+        username: '',
+        bio: '',
+        isLibraryPublic: false,
+        shareWishlist: false,
+        shareShelves: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // 6. Real Firebase Admin SDK server deletion flow succeeds against the Firestore Emulator even with client rules locked
+    const serverUid = 'server_admin_del_uid';
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const bypassDb = ctx.firestore();
+      const now = new Date();
+      await setDoc(doc(bypassDb, 'users', serverUid), {
+        uid: serverUid,
+        displayName: 'Server Del',
+        email: 'serverdel@example.com',
+        photoURL: '',
+        emailVerified: true,
+        username: 'serverdel_slug',
+        bio: '',
+        isLibraryPublic: true,
+        shareWishlist: true,
+        shareShelves: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(bypassDb, 'users', serverUid, 'library', 'p1'), {
+        productId: 'p1',
+        category: 'favorite',
+        updatedAt: now,
+      });
+      await setDoc(doc(bypassDb, 'shared_libraries', 'serverdel_slug'), {
+        ownerUid: serverUid,
+        username: 'serverdel_slug',
+        displayName: 'Server Del',
+        isPublic: true,
+        shareWishlist: true,
+        shareShelves: true,
+        ranks: { p1: 'favorite' },
+        shelves: [],
+        updatedAt: now,
+      });
+      await setDoc(doc(bypassDb, 'feed_posts', 'post_server_del'), {
+        id: 'post_server_del',
+        authorUid: serverUid,
+        userName: 'Server Del',
+        productId: 'p1',
+        tier: 'favorite',
+        likesCount: 0,
+        comments: [],
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(bypassDb, 'feed_posts', 'post_abc', 'comments', 'c_server_del'), {
+        id: 'c_server_del',
+        postId: 'post_abc',
+        authorUid: serverUid,
+        userName: 'Server Del',
+        text: 'To be deleted by Admin SDK',
+        isAuthor: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(bypassDb, 'feed_posts', 'post_abc', 'likes', serverUid), {
+        uid: serverUid,
+        postId: 'post_abc',
+        createdAt: now,
+      });
+    });
+
+    const adminApp = initializeAdminApp({ projectId: PROJECT_ID }, 'rules-test-admin-sdk');
+    try {
+      const realAdminDb = getAdminFirestore(adminApp, testEnv.databaseId);
+      const deletedAuthUids: string[] = [];
+      const adminBackend: AdminCleanupBackend = {
+        async getDoc(segments) {
+          const snap = await realAdminDb.doc(segments.join('/')).get();
+          return snap.exists ? ((snap.data() || {}) as Record<string, unknown>) : null;
+        },
+        async setDoc(segments, data, opts) {
+          const ref = realAdminDb.doc(segments.join('/'));
+          if (opts?.merge) {
+            await ref.set(data, { merge: true });
+          } else {
+            await ref.set(data);
+          }
+        },
+        async deleteDoc(segments) {
+          await realAdminDb.doc(segments.join('/')).delete();
+        },
+        async recursiveDeleteDoc(segments) {
+          await realAdminDb.recursiveDelete(realAdminDb.doc(segments.join('/')));
+        },
+        async queryWhereEq(collectionPath, field, value) {
+          const snap = await realAdminDb.collection(collectionPath.join('/')).where(field, '==', value).get();
+          return snap.docs.map((d) => ({
+            id: d.id,
+            ref: { path: d.ref.path, id: d.id, rawRef: d.ref },
+            data: (d.data() || {}) as Record<string, unknown>,
+          }));
+        },
+        async listCollectionGroup(groupName, limitCount) {
+          const snap = await realAdminDb.collectionGroup(groupName).limit(limitCount).get();
+          return snap.docs.map((d) => ({
+            id: d.id,
+            ref: { path: d.ref.path, id: d.id, rawRef: d.ref },
+            data: (d.data() || {}) as Record<string, unknown>,
+          }));
+        },
+        async queryCollectionGroupWhereEq(groupName, field, value) {
+          const snap = await realAdminDb.collectionGroup(groupName).where(field, '==', value).get();
+          return snap.docs.map((d) => ({
+            id: d.id,
+            ref: { path: d.ref.path, id: d.id, rawRef: d.ref },
+            data: (d.data() || {}) as Record<string, unknown>,
+          }));
+        },
+        async deleteAuthUser(uid) {
+          deletedAuthUids.push(uid);
+        },
+        serverTimestampValue() {
+          return FieldValue.serverTimestamp();
+        },
+      };
+
+      const nowMs = Date.now();
+      const serverRes = await deleteAccountServerSide({
+        auth: {
+          uid: serverUid,
+          email: 'serverdel@example.com',
+          emailVerified: true,
+          authTimeSeconds: Math.floor(nowMs / 1000) - 10,
+        },
+        backend: adminBackend,
+        nowMs: () => nowMs,
+      });
+
+      if (!serverRes.ok || serverRes.status !== 200 || deletedAuthUids[0] !== serverUid) {
+        throw new Error(`Expected Admin SDK server deletion to succeed: ${JSON.stringify(serverRes)}`);
+      }
+
+      const tombstoneSnap = await realAdminDb.doc(`account_deletions/${serverUid}`).get();
+      if (!tombstoneSnap.exists || tombstoneSnap.data()?.status !== 'auth_pending') {
+        throw new Error(`Expected server-created auth_pending tombstone, got: ${JSON.stringify(tombstoneSnap.data())}`);
+      }
+      const deletedUserSnap = await realAdminDb.doc(`users/${serverUid}`).get();
+      const deletedSharedSnap = await realAdminDb.doc('shared_libraries/serverdel_slug').get();
+      const deletedPostSnap = await realAdminDb.doc('feed_posts/post_server_del').get();
+      const deletedCommentSnap = await realAdminDb.doc('feed_posts/post_abc/comments/c_server_del').get();
+      const deletedLikeSnap = await realAdminDb.doc(`feed_posts/post_abc/likes/${serverUid}`).get();
+      if (
+        deletedUserSnap.exists ||
+        deletedSharedSnap.exists ||
+        deletedPostSnap.exists ||
+        deletedCommentSnap.exists ||
+        deletedLikeSnap.exists
+      ) {
+        throw new Error('Expected Admin SDK server deletion to purge private and public records cleanly.');
+      }
+
+      // Owner cannot resurrect /users/{uid} after server deletion writes auth_pending tombstone
+      const serverUserClientDb = testEnv
+        .authenticatedContext(serverUid, { email: 'serverdel@example.com', email_verified: true })
+        .firestore();
+      await assertSucceeds(getDoc(doc(serverUserClientDb, 'account_deletions', serverUid)));
+      await assertFails(
+        setDoc(doc(serverUserClientDb, 'users', serverUid), {
+          uid: serverUid,
+          displayName: 'Resurrected',
+          email: 'serverdel@example.com',
+          photoURL: '',
+          emailVerified: true,
+          username: '',
+          bio: '',
+          isLibraryPublic: false,
+          shareWishlist: false,
+          shareShelves: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } finally {
+      await deleteAdminApp(adminApp).catch(() => undefined);
+    }
+  });
+
+  it('Edge Case #16: locks COD orders writes & order_idempotency to server Admin SDK while isolating customer order reads and validating admin store_settings writes', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    const ownerDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+    const attackerDb = testEnv
+      .authenticatedContext('attacker_uid', { email: 'attacker@example.com', email_verified: true })
+      .firestore();
+    const adminDb = testEnv
+      .authenticatedContext('admin_1', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const bypassDb = ctx.firestore();
+      const now = new Date();
+      await setDoc(doc(bypassDb, 'orders', 'order_user1_seed'), {
+        id: 'order_user1_seed',
+        orderNumber: 'ZWQ-20261129-AAAAAA',
+        customerUid: 'user_1',
+        customerType: 'authenticated',
+        paymentMethod: 'cash_on_delivery',
+        status: 'pending_confirmation',
+        subtotalEgp: 720,
+        shippingFeeEgp: 65,
+        totalEgp: 785,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(bypassDb, 'orders', 'order_guest_seed'), {
+        id: 'order_guest_seed',
+        orderNumber: 'ZWQ-20261129-BBBBBB',
+        customerUid: null,
+        customerType: 'guest',
+        paymentMethod: 'cash_on_delivery',
+        status: 'pending_confirmation',
+        subtotalEgp: 490,
+        shippingFeeEgp: 65,
+        totalEgp: 555,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(bypassDb, 'order_idempotency', 'hash_secret_1'), {
+        keyHash: 'hash_secret_1',
+        orderId: 'order_user1_seed',
+        requestHash: 'req_hash_1',
+        createdAt: now,
+      });
+      await setDoc(doc(bypassDb, 'store_settings', 'shipping'), {
+        shippingFeeEgp: 65,
+        codEnabled: true,
+        updatedByUid: 'admin_1',
+        updatedAt: now,
+      });
+    });
+
+    // 1. All client writes (create/update/delete) to /orders/* fail — even for owner or admin
+    for (const actorDb of [anonDb, ownerDb, attackerDb, adminDb]) {
+      await assertFails(
+        setDoc(doc(actorDb, 'orders', 'client_forged_order'), {
+          id: 'client_forged_order',
+          orderNumber: 'ZWQ-FAKE',
+          customerUid: 'user_1',
+          paymentMethod: 'cash_on_delivery',
+          status: 'pending_confirmation',
+          totalEgp: 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      await assertFails(
+        updateDoc(doc(actorDb, 'orders', 'order_user1_seed'), {
+          status: 'delivered',
+          totalEgp: 1,
+        })
+      );
+      await assertFails(deleteDoc(doc(actorDb, 'orders', 'order_user1_seed')));
+    }
+
+    // 2. Customer can read own authenticated order; cross-user & unauthenticated reads denied; admin reads all
+    await assertSucceeds(getDoc(doc(ownerDb, 'orders', 'order_user1_seed')));
+    await assertFails(getDoc(doc(ownerDb, 'orders', 'order_guest_seed')));
+    await assertFails(getDoc(doc(attackerDb, 'orders', 'order_user1_seed')));
+    await assertFails(getDoc(doc(anonDb, 'orders', 'order_user1_seed')));
+    await assertFails(getDoc(doc(anonDb, 'orders', 'order_guest_seed')));
+    await assertSucceeds(getDoc(doc(adminDb, 'orders', 'order_user1_seed')));
+    await assertSucceeds(getDoc(doc(adminDb, 'orders', 'order_guest_seed')));
+    await assertSucceeds(getDocs(collection(adminDb, 'orders')));
+
+    // 3. /order_idempotency/* denies all client reads/writes even for admin
+    for (const actorDb of [anonDb, ownerDb, adminDb]) {
+      await assertFails(getDoc(doc(actorDb, 'order_idempotency', 'hash_secret_1')));
+      await assertFails(
+        setDoc(doc(actorDb, 'order_idempotency', 'hash_secret_2'), {
+          keyHash: 'hash_secret_2',
+          orderId: 'order_user1_seed',
+        })
+      );
+    }
+
+    // 4. /store_settings/shipping: readable, writable only by verified admin with valid schema
+    await assertSucceeds(getDoc(doc(anonDb, 'store_settings', 'shipping')));
+    await assertFails(
+      updateDoc(doc(ownerDb, 'store_settings', 'shipping'), {
+        shippingFeeEgp: 0,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'store_settings', 'shipping'), {
+        shippingFeeEgp: 70,
+        codEnabled: true,
+        updatedByUid: 'admin_1',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(adminDb, 'store_settings', 'shipping'), {
+        shippingFeeEgp: -5,
+        codEnabled: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
 });
+
 

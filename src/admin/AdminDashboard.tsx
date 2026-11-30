@@ -32,15 +32,35 @@ import {
   Heart,
   Ban,
   ArrowUpRight,
-  Eye
+  Eye,
+  Truck,
+  Phone,
+  MapPin,
+  AlertTriangle,
+  Loader2,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { zawqStore, AdminOrder, AdminReview } from '../services/store';
-import { Product } from '../types';
+import { zawqStore, AdminReview } from '../services/store';
+import { CodOrder, CodShippingConfig, Product } from '../types';
 import { AddProductModal } from './AddProductModal';
 import { FirebaseSyncModal } from './FirebaseSyncModal';
-import { subscribeToProductsFromFirestore } from '../services/firebase';
+import { auth, subscribeToProductsFromFirestore } from '../services/firebase';
 import { isVerifiedAffiliateUrl, sanitizeImageUrl, sanitizeMerchantUrl } from '../services/catalogSanitizer';
+import {
+  ALLOWED_ORDER_STATUS_TRANSITIONS,
+  COD_ORDER_STATUSES,
+  COD_STATUS_LABELS,
+  CodOrderStatus,
+  PENDING_COD_ORDER_STATUSES,
+} from '../shared/orderConstants';
+import {
+  fetchAdminCodOrders,
+  fetchCodShippingConfig,
+  OrdersListResult,
+  updateAdminCodOrderStatus,
+  updateAdminCodShippingConfig,
+  UpdateOrderStatusResult,
+} from '../services/orderApiService';
 
 type AdminTab =
   | 'overview'
@@ -56,12 +76,53 @@ type AdminTab =
 interface AdminDashboardProps {
   onLogout: () => void;
   onExitToStore: () => void;
+  initialTab?: AdminTab;
+  initialCodOrders?: CodOrder[];
+  loadOrdersImpl?: () => Promise<OrdersListResult>;
+  updateOrderStatusImpl?: (
+    orderId: string,
+    payload: { status: CodOrderStatus; note?: string; trackingNumber?: string }
+  ) => Promise<UpdateOrderStatusResult>;
 }
 
-export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExitToStore }) => {
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+const ORDER_STATUS_BADGE_CLASSES: Record<CodOrderStatus, string> = {
+  pending_confirmation: 'bg-amber-50 text-amber-800 border border-amber-200',
+  confirmed: 'bg-sky-50 text-sky-800 border border-sky-200',
+  preparing: 'bg-indigo-50 text-indigo-800 border border-indigo-200',
+  shipped: 'bg-blue-50 text-blue-700 border border-blue-200',
+  delivered: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+  cancelled: 'bg-rose-50 text-rose-700 border border-rose-200',
+  returned: 'bg-slate-100 text-slate-700 border border-slate-200',
+};
+
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({
+  onLogout,
+  onExitToStore,
+  initialTab = 'overview',
+  initialCodOrders,
+  loadOrdersImpl,
+  updateOrderStatusImpl,
+}) => {
+  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
   const [products, setProducts] = useState<Product[]>(zawqStore.getProducts());
-  const [orders, setOrders] = useState<AdminOrder[]>(zawqStore.getOrders());
+  const [orders, setOrders] = useState<CodOrder[]>(initialCodOrders ?? []);
+  const [ordersLoading, setOrdersLoading] = useState<boolean>(false);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
+  const [ordersIamLimitation, setOrdersIamLimitation] = useState<boolean>(false);
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | CodOrderStatus>('all');
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(
+    initialCodOrders && initialCodOrders.length > 0 ? initialCodOrders[0].id : null
+  );
+  const [draftStatus, setDraftStatus] = useState<CodOrderStatus>('pending_confirmation');
+  const [draftTrackingNumber, setDraftTrackingNumber] = useState<string>('');
+  const [draftStatusNote, setDraftStatusNote] = useState<string>('');
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+
+  const [shippingConfig, setShippingConfig] = useState<CodShippingConfig | null>(null);
+  const [shippingFeeDraft, setShippingFeeDraft] = useState<string>('65');
+  const [codEnabledDraft, setCodEnabledDraft] = useState<boolean>(true);
+  const [shippingSaving, setShippingSaving] = useState<boolean>(false);
+
   const [reviews, setReviews] = useState<AdminReview[]>(zawqStore.getReviews());
   const [searchQuery, setSearchQuery] = useState('');
   const [brandFilter, setBrandFilter] = useState('All');
@@ -78,10 +139,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 7;
 
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  const loadLiveCodOrders = React.useCallback(async () => {
+    setOrdersLoading(true);
+    setOrdersError(null);
+    setOrdersIamLimitation(false);
+    const loader = loadOrdersImpl ?? (() => fetchAdminCodOrders());
+    const res = await loader();
+    if (res.ok) {
+      setOrders(res.orders);
+      setSelectedOrderId((prev) =>
+        prev && res.orders.some((o) => o.id === prev)
+          ? prev
+          : res.orders[0]?.id ?? null
+      );
+    } else {
+      setOrdersError(res.messageEn || 'Failed to load live COD orders.');
+      setOrdersIamLimitation(Boolean(res.iamLimitation));
+    }
+    setOrdersLoading(false);
+  }, [loadOrdersImpl]);
+
+  const loadLiveShippingConfig = React.useCallback(async () => {
+    const res = await fetchCodShippingConfig();
+    if (res.ok && res.shippingConfig) {
+      setShippingConfig(res.shippingConfig);
+      setShippingFeeDraft(String(res.shippingConfig.shippingFeeEgp));
+      setCodEnabledDraft(res.shippingConfig.codEnabled);
+    }
+  }, []);
+
   useEffect(() => {
     const unsubStore = zawqStore.subscribe(() => {
       setProducts(zawqStore.getProducts());
-      setOrders(zawqStore.getOrders());
       setReviews(zawqStore.getReviews());
     });
 
@@ -98,10 +192,60 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
     };
   }, []);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
+  useEffect(() => {
+    if (initialCodOrders !== undefined) {
+      return;
+    }
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (!loadOrdersImpl && !auth.currentUser) {
+      return;
+    }
+    void loadLiveCodOrders();
+    void loadLiveShippingConfig();
+  }, [initialCodOrders, loadOrdersImpl, loadLiveCodOrders, loadLiveShippingConfig]);
+
+  const selectedOrder = React.useMemo(
+    () => orders.find((o) => o.id === selectedOrderId) ?? null,
+    [orders, selectedOrderId]
+  );
+
+  useEffect(() => {
+    if (selectedOrder) {
+      setDraftStatus(selectedOrder.status);
+      setDraftTrackingNumber(selectedOrder.trackingNumber || '');
+      setDraftStatusNote('');
+    }
+  }, [selectedOrder?.id, selectedOrder?.status, selectedOrder?.trackingNumber]);
+
+  const pendingOrdersCount = React.useMemo(
+    () => orders.filter((o) => PENDING_COD_ORDER_STATUSES.has(o.status)).length,
+    [orders]
+  );
+
+  const filteredOrders = React.useMemo(() => {
+    return orders.filter((order) => {
+      if (orderStatusFilter !== 'all' && order.status !== orderStatusFilter) {
+        return false;
+      }
+      if (!searchQuery.trim()) return true;
+      const q = searchQuery.trim().toLowerCase();
+      return (
+        order.orderNumber.toLowerCase().includes(q) ||
+        order.customer.fullName.toLowerCase().includes(q) ||
+        order.customer.phone.toLowerCase().includes(q) ||
+        order.customer.governorateEn.toLowerCase().includes(q) ||
+        order.customer.governorateAr.toLowerCase().includes(q) ||
+        order.customer.city.toLowerCase().includes(q) ||
+        order.items.some(
+          (it) =>
+            it.productName.toLowerCase().includes(q) ||
+            it.brand.toLowerCase().includes(q)
+        )
+      );
+    });
+  }, [orders, orderStatusFilter, searchQuery]);
 
   const handleDeleteProduct = (id: string, name: string) => {
     if (confirm(`Are you sure you want to delete ${name}?`)) {
@@ -123,9 +267,54 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
     }
   };
 
-  const handleUpdateOrderStatus = (orderId: string, status: AdminOrder['status']) => {
-    zawqStore.updateOrderStatus(orderId, status);
-    showToast(`Order status updated to ${status}`);
+  const handleUpdateOrderStatus = async (
+    orderId: string,
+    nextStatus: CodOrderStatus,
+    trackingNumber?: string,
+    note?: string
+  ) => {
+    setUpdatingOrderId(orderId);
+    const updater =
+      updateOrderStatusImpl ??
+      ((id: string, body: { status: CodOrderStatus; note?: string; trackingNumber?: string }) =>
+        updateAdminCodOrderStatus(id, body));
+
+    const res = await updater(orderId, {
+      status: nextStatus,
+      ...(trackingNumber !== undefined ? { trackingNumber: trackingNumber.trim() } : {}),
+      ...(note && note.trim() ? { note: note.trim() } : {}),
+    });
+    setUpdatingOrderId(null);
+
+    if (!res.ok || !res.order) {
+      showToast(res.messageEn || 'Failed to update order status.');
+      return;
+    }
+
+    setOrders((prev) => prev.map((o) => (o.id === res.order!.id ? res.order! : o)));
+    setDraftStatusNote('');
+    showToast(`Order ${res.order.orderNumber} updated to ${COD_STATUS_LABELS[res.order.status].en}`);
+  };
+
+  const handleSaveShippingConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedFee = Number(shippingFeeDraft);
+    if (!Number.isFinite(parsedFee) || parsedFee < 0 || parsedFee > 10000) {
+      showToast('Enter a valid shipping fee between 0 and 10000 EGP.');
+      return;
+    }
+    setShippingSaving(true);
+    const res = await updateAdminCodShippingConfig({
+      shippingFeeEgp: parsedFee,
+      codEnabled: codEnabledDraft,
+    });
+    setShippingSaving(false);
+    if (!res.ok || !res.shippingConfig) {
+      showToast(res.messageEn || 'Could not save shipping configuration.');
+      return;
+    }
+    setShippingConfig(res.shippingConfig);
+    showToast(`Shipping fee updated to ${res.shippingConfig.shippingFeeEgp} EGP`);
   };
 
   // Filtered Products
@@ -213,7 +402,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
               <ShoppingCart className="w-4 h-4" />
               <span>Orders</span>
               <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 font-bold font-mono">
-                {orders.filter((o) => o.status === 'Pending').length}
+                {pendingOrdersCount}
               </span>
             </button>
 
@@ -373,7 +562,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
           {[
             { id: 'overview', label: 'Overview' },
             { id: 'products', label: `Products (${products.length})` },
-            { id: 'orders', label: `Orders (${orders.filter((o) => o.status === 'Pending').length})` },
+            { id: 'orders', label: `Orders (${pendingOrdersCount})` },
             { id: 'reviews', label: `Reviews (${reviews.filter((r) => r.status === 'Pending').length})` },
             { id: 'analytics', label: 'Analytics' },
             { id: 'taste-insights', label: 'Taste' },
@@ -469,23 +658,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
                 </div>
 
                 <div className="space-y-3">
-                  {orders.slice(0, 3).map((order) => (
-                    <div
-                      key={order.id}
-                      className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs"
-                    >
-                      <div>
-                        <div className="font-bold text-slate-900">{order.userName}</div>
-                        <div className="text-[11px] text-slate-500">{order.productName}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-bold text-slate-900 font-mono">{order.totalEgp} EGP</div>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-semibold">
-                          {order.status}
-                        </span>
-                      </div>
+                  {ordersLoading ? (
+                    <div className="py-6 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Loading live COD orders...</span>
                     </div>
-                  ))}
+                  ) : ordersError ? (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-2">
+                      <span>{ordersError}</span>
+                      <button
+                        type="button"
+                        onClick={() => void loadLiveCodOrders()}
+                        className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold text-[11px] shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : orders.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-slate-500">
+                      No live Cash-on-Delivery orders received yet.
+                    </div>
+                  ) : (
+                    orders.slice(0, 3).map((order) => (
+                      <div
+                        key={order.id}
+                        onClick={() => {
+                          setSelectedOrderId(order.id);
+                          setActiveTab('orders');
+                        }}
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs cursor-pointer hover:border-amber-300 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 truncate">
+                            {order.orderNumber} · {order.customer.fullName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {order.items.map((it) => `${it.quantity}× ${it.productName}`).join(', ')}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-bold text-slate-900 font-mono">{order.totalEgp} EGP</div>
+                          <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${ORDER_STATUS_BADGE_CLASSES[order.status]}`}>
+                            {COD_STATUS_LABELS[order.status].en}
+                          </span>
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
 
@@ -738,76 +957,414 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onExit
           </div>
         )}
 
-        {/* TAB 3: ORDERS SCREEN matching Zawq_Admin_Dashboard_Collection_0e476a01.png top right */}
+        {/* TAB 3: LIVE CASH-ON-DELIVERY ORDERS */}
         {activeTab === 'orders' && (
-          <div className="p-4 sm:p-8 space-y-6">
-            <div className="flex items-center justify-between">
+          <div className="p-4 sm:p-8 space-y-6" data-testid="admin-live-orders-panel">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h1 className="text-2xl font-bold font-serif-brand text-slate-900">Orders</h1>
-                <p className="text-xs text-slate-500">Track and manage customer discovery sample boxes & orders.</p>
+                <h1 className="text-2xl font-bold font-serif-brand text-slate-900">
+                  Live Cash-on-Delivery Orders
+                </h1>
+                <p className="text-xs text-slate-500">
+                  Real full-size product COD orders submitted by customers (distinct from demo catalog metrics).
+                </p>
               </div>
+
+              <button
+                type="button"
+                onClick={() => void loadLiveCodOrders()}
+                disabled={ordersLoading}
+                className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${ordersLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh Orders</span>
+              </button>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase text-[10px] tracking-wider">
-                    <tr>
-                      <th className="py-3 px-4">Order ID</th>
-                      <th className="py-3 px-4">User Name</th>
-                      <th className="py-3 px-4">Product Box</th>
-                      <th className="py-3 px-4">Size</th>
-                      <th className="py-3 px-4">Total EGP</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Tracking Number</th>
-                      <th className="py-3 px-4 text-right">Update Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {orders.map((order) => (
-                      <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-3 px-4 font-mono font-bold text-slate-900">{order.orderNumber}</td>
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{order.userName}</div>
-                          <div className="text-[10px] text-slate-400">{order.userEmail}</div>
-                        </td>
-                        <td className="py-3 px-4 text-slate-700">{order.productName}</td>
-                        <td className="py-3 px-4 text-slate-500 font-mono">{order.size}</td>
-                        <td className="py-3 px-4 font-mono font-bold text-slate-900">{order.totalEgp} EGP</td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                              order.status === 'Delivered'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : order.status === 'Shipped'
-                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                                : order.status === 'Returned'
-                                ? 'bg-slate-100 text-slate-600'
-                                : 'bg-amber-50 text-amber-800 border border-amber-200'
-                            }`}
-                          >
-                            {order.status}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-slate-500">{order.trackingNumber}</td>
-                        <td className="py-3 px-4 text-right">
-                          <select
-                            value={order.status}
-                            onChange={(e) => handleUpdateOrderStatus(order.id, e.target.value as any)}
-                            className="text-xs py-1 px-2 rounded-lg border border-slate-200 bg-white cursor-pointer"
-                          >
-                            <option value="Pending">Pending</option>
-                            <option value="Shipped">Shipped</option>
-                            <option value="Delivered">Delivered</option>
-                            <option value="Returned">Returned</option>
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            {/* Store COD Shipping Configuration Bar */}
+            <form
+              onSubmit={handleSaveShippingConfig}
+              className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3 text-xs"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                  <Truck className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="font-bold text-slate-900">COD Shipping Configuration</div>
+                  <div className="text-[11px] text-slate-500">
+                    Current fee:{' '}
+                    <span className="font-mono font-bold text-slate-800">
+                      {shippingConfig ? `${shippingConfig.shippingFeeEgp} EGP (${shippingConfig.source})` : 'Loading...'}
+                    </span>
+                  </div>
+                </div>
               </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="flex items-center gap-1.5">
+                  <span className="text-slate-600 font-semibold">Fee (EGP):</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10000}
+                    step={1}
+                    value={shippingFeeDraft}
+                    onChange={(e) => setShippingFeeDraft(e.target.value)}
+                    className="w-24 py-1.5 px-2.5 rounded-xl border border-slate-200 font-mono"
+                  />
+                </label>
+
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={codEnabledDraft}
+                    onChange={(e) => setCodEnabledDraft(e.target.checked)}
+                    className="rounded text-[#D4AF37]"
+                  />
+                  <span className="font-semibold text-slate-700">COD Enabled</span>
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={shippingSaving}
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {shippingSaving ? 'Saving...' : 'Save Fee'}
+                </button>
+              </div>
+            </form>
+
+            {/* Status Filter Pills */}
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full pb-1">
+              <button
+                type="button"
+                onClick={() => setOrderStatusFilter('all')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer border ${
+                  orderStatusFilter === 'all'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                All ({orders.length})
+              </button>
+              {COD_ORDER_STATUSES.map((st) => {
+                const count = orders.filter((o) => o.status === st).length;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setOrderStatusFilter(st)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer border ${
+                      orderStatusFilter === st
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {COD_STATUS_LABELS[st].en} ({count})
+                  </button>
+                );
+              })}
             </div>
+
+            {ordersError && (
+              <div
+                role="alert"
+                className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                  <div className="space-y-1">
+                    <div className="font-bold">{ordersError}</div>
+                    {ordersIamLimitation && (
+                      <div className="text-[11px] text-rose-700">
+                        Firestore Admin IAM permissions (roles/datastore.user) are unavailable in this runtime.
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadLiveCodOrders()}
+                  className="px-3.5 py-1.5 rounded-xl bg-rose-700 text-white font-bold cursor-pointer shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {ordersLoading ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                <Loader2 className="w-5 h-5 animate-spin text-slate-700" />
+                <span>Loading store orders...</span>
+              </div>
+            ) : filteredOrders.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
+                <ShoppingCart className="w-8 h-8 text-slate-300 mx-auto" />
+                <h3 className="text-sm font-bold text-slate-800">No Matching COD Orders</h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  {orders.length === 0
+                    ? 'When a customer completes full-size Cash-on-Delivery checkout, the order appears here immediately.'
+                    : 'No orders match the selected status filter or search query.'}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                {/* Orders List Table */}
+                <div className="xl:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden min-w-0">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase text-[10px] tracking-wider">
+                        <tr>
+                          <th className="py-3 px-4">Order #</th>
+                          <th className="py-3 px-4">Customer</th>
+                          <th className="py-3 px-4">Location</th>
+                          <th className="py-3 px-4">Total (COD)</th>
+                          <th className="py-3 px-4">Status</th>
+                          <th className="py-3 px-4 text-right">Details</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredOrders.map((order) => {
+                          const isSelected = selectedOrder?.id === order.id;
+                          return (
+                            <tr
+                              key={order.id}
+                              onClick={() => setSelectedOrderId(order.id)}
+                              data-testid={`admin-order-row-${order.orderNumber}`}
+                              className={`cursor-pointer transition-colors ${
+                                isSelected ? 'bg-amber-50/60' : 'hover:bg-slate-50/80'
+                              }`}
+                            >
+                              <td className="py-3 px-4 font-mono font-bold text-slate-900 whitespace-nowrap">
+                                <div>{order.orderNumber}</div>
+                                <div className="text-[10px] font-normal text-slate-400">
+                                  {order.createdAt.slice(0, 10)}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="font-semibold text-slate-900">{order.customer.fullName}</div>
+                                <div className="text-[10px] font-mono text-slate-500">{order.customer.phone}</div>
+                              </td>
+                              <td className="py-3 px-4 text-slate-700">
+                                <div className="font-medium">{order.customer.governorateEn}</div>
+                                <div className="text-[10px] text-slate-400">{order.customer.city}</div>
+                              </td>
+                              <td className="py-3 px-4 font-mono font-bold text-slate-900 whitespace-nowrap">
+                                <div>{order.totalEgp} EGP</div>
+                                <div className="text-[10px] font-normal text-slate-400">
+                                  {order.items.reduce((s, i) => s + i.quantity, 0)} unit(s)
+                                </div>
+                              </td>
+                              <td className="py-3 px-4">
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${ORDER_STATUS_BADGE_CLASSES[order.status]}`}
+                                >
+                                  {COD_STATUS_LABELS[order.status].en}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedOrderId(order.id);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] font-semibold hover:bg-slate-100 cursor-pointer"
+                                >
+                                  Inspect
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Selected Order Full Detail & Lifecycle Panel */}
+                {selectedOrder && (
+                  <div
+                    data-testid="admin-order-detail-panel"
+                    className="xl:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4 text-xs min-w-0"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">
+                          COD Order Detail
+                        </div>
+                        <h3 className="text-base font-mono font-bold text-slate-900">
+                          {selectedOrder.orderNumber}
+                        </h3>
+                        <div className="text-[11px] text-slate-500">
+                          Created: {new Date(selectedOrder.createdAt).toLocaleString()} ·{' '}
+                          <span className="font-semibold">
+                            {selectedOrder.customerType === 'authenticated' ? 'Signed-in Customer' : 'Guest Customer'}
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${ORDER_STATUS_BADGE_CLASSES[selectedOrder.status]}`}
+                      >
+                        {COD_STATUS_LABELS[selectedOrder.status].en}
+                      </span>
+                    </div>
+
+                    {/* Customer & Address */}
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5">
+                      <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-[#D4AF37]" />
+                        <span>{selectedOrder.customer.fullName}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 font-mono text-slate-700">
+                        <Phone className="w-3.5 h-3.5 text-slate-400" />
+                        <a href={`tel:${selectedOrder.customer.phoneE164}`} className="hover:underline">
+                          {selectedOrder.customer.phone} ({selectedOrder.customer.phoneE164})
+                        </a>
+                      </div>
+                      <div className="text-slate-700">
+                        <strong>Governorate:</strong> {selectedOrder.customer.governorateEn} ({selectedOrder.customer.governorateAr}) — {selectedOrder.customer.city}
+                      </div>
+                      <div className="text-slate-600">{selectedOrder.customer.addressLine}</div>
+                      {selectedOrder.customer.notes && (
+                        <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
+                          <strong>Customer Note:</strong> {selectedOrder.customer.notes}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Items Breakdown */}
+                    <div className="space-y-2">
+                      <div className="font-bold text-slate-800 uppercase text-[10px] tracking-wider">
+                        Items ({selectedOrder.items.length})
+                      </div>
+                      <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                        {selectedOrder.items.map((item) => (
+                          <div key={item.productId} className="p-2.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 truncate">
+                                {item.brand} — {item.productName}
+                              </div>
+                              <div className="text-[10px] text-slate-500 font-mono">
+                                {item.size} · {item.quantity} × {item.unitPriceEgp} EGP · {item.priceSource}
+                              </div>
+                            </div>
+                            <span className="font-mono font-bold text-slate-900 shrink-0">
+                              {item.lineTotalEgp} EGP
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Financial Summary */}
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Subtotal</span>
+                        <span className="font-mono">{selectedOrder.subtotalEgp} EGP</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Shipping Fee</span>
+                        <span className="font-mono">{selectedOrder.shippingFeeEgp} EGP</span>
+                      </div>
+                      <div className="flex justify-between pt-1.5 border-t border-slate-200 font-bold text-slate-900 text-sm">
+                        <span>COD Total</span>
+                        <span className="font-mono">{selectedOrder.totalEgp} EGP</span>
+                      </div>
+                      <div className="flex justify-between text-[11px] text-slate-500 pt-1">
+                        <span>Payment: Cash on Delivery</span>
+                        <span>Owner Webhook: {selectedOrder.notificationStatus}</span>
+                      </div>
+                    </div>
+
+                    {/* Valid Status Update Controls */}
+                    <div className="p-3.5 rounded-xl border border-slate-200 space-y-2.5">
+                      <div className="font-bold text-slate-900">Update Order Status</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          aria-label="Order Status"
+                          data-testid="admin-order-status-select"
+                          value={draftStatus}
+                          onChange={(e) => setDraftStatus(e.target.value as CodOrderStatus)}
+                          className="py-1.5 px-2.5 rounded-lg border border-slate-200 bg-white cursor-pointer"
+                        >
+                          {[selectedOrder.status, ...ALLOWED_ORDER_STATUS_TRANSITIONS[selectedOrder.status]].map(
+                            (st) => (
+                              <option key={st} value={st}>
+                                {COD_STATUS_LABELS[st].en}
+                              </option>
+                            )
+                          )}
+                        </select>
+
+                        <input
+                          type="text"
+                          value={draftTrackingNumber}
+                          onChange={(e) => setDraftTrackingNumber(e.target.value)}
+                          placeholder="Tracking # (optional)"
+                          className="py-1.5 px-2.5 rounded-lg border border-slate-200 font-mono text-[11px]"
+                        />
+                      </div>
+
+                      <input
+                        type="text"
+                        value={draftStatusNote}
+                        onChange={(e) => setDraftStatusNote(e.target.value)}
+                        placeholder="Optional internal status note..."
+                        className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 text-[11px]"
+                      />
+
+                      <button
+                        type="button"
+                        disabled={updatingOrderId === selectedOrder.id}
+                        data-testid="admin-save-order-status-btn"
+                        onClick={() =>
+                          void handleUpdateOrderStatus(
+                            selectedOrder.id,
+                            draftStatus,
+                            draftTrackingNumber,
+                            draftStatusNote
+                          )
+                        }
+                        className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {updatingOrderId === selectedOrder.id
+                          ? 'Updating Order...'
+                          : 'Save Order Update'}
+                      </button>
+                    </div>
+
+                    {/* Status History */}
+                    {selectedOrder.statusHistory.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="font-bold text-slate-800 uppercase text-[10px] tracking-wider">
+                          Status History
+                        </div>
+                        <ul className="space-y-1 max-h-32 overflow-y-auto">
+                          {selectedOrder.statusHistory.map((h, idx) => (
+                            <li
+                              key={`${h.timestamp}-${idx}`}
+                              className="p-2 rounded-lg bg-slate-50 border border-slate-100 text-[11px] flex items-center justify-between gap-2"
+                            >
+                              <div>
+                                <span className="font-bold text-slate-800">
+                                  {COD_STATUS_LABELS[h.status]?.en || h.status}
+                                </span>
+                                {h.note && <span className="text-slate-500"> — {h.note}</span>}
+                              </div>
+                              <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                                {h.timestamp.slice(0, 16).replace('T', ' ')}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

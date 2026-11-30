@@ -116,3 +116,81 @@ export interface SharedLibraryProfile {
   updatedAt: string;
   ecoPoints?: number;
 }
+
+export interface CartItemRecord {
+  productId: string;
+  quantity: number;
+  addedAt: string;
+}
+
+export interface ResolvedCartItem {
+  productId: string;
+  quantity: number;
+  product: Product | null;
+  eligible: boolean;
+  reasonCode?: string;
+  reasonEn?: string;
+  reasonAr?: string;
+  unitPriceEgp: number | null;
+  lineTotalEgp: number | null;
+}
+
+export interface CodShippingConfig {
+  shippingFeeEgp: number;
+  codEnabled: boolean;
+  source: 'firestore' | 'env' | 'default_courier';
+  freeShippingThresholdEgp: number | null;
+  updatedAt?: string;
+}
+
+export interface CodCustomerShippingInfo {
+  fullName: string;
+  phone: string;
+  phoneE164: string;
+  governorateId: string;
+  governorateEn: string;
+  governorateAr: string;
+  city: string;
+  addressLine: string;
+  notes?: string;
+}
+
+export interface CodOrderItemSnapshot {
+  productId: string;
+  productName: string;
+  productNameAr?: string;
+  brand: string;
+  size: string;
+  imageUrl: string;
+  quantity: number;
+  unitPriceEgp: number;
+  lineTotalEgp: number;
+  priceSource: string;
+}
+
+export interface CodOrderStatusHistoryEntry {
+  status: import('../shared/orderConstants').CodOrderStatus;
+  timestamp: string;
+  note?: string;
+  actorUid: string | null;
+}
+
+export interface CodOrder {
+  id: string;
+  orderNumber: string;
+  customerUid: string | null;
+  customerType: 'authenticated' | 'guest';
+  paymentMethod: 'cash_on_delivery';
+  status: import('../shared/orderConstants').CodOrderStatus;
+  items: CodOrderItemSnapshot[];
+  subtotalEgp: number;
+  shippingFeeEgp: number;
+  totalEgp: number;
+  customer: CodCustomerShippingInfo;
+  trackingNumber?: string | null;
+  statusHistory: CodOrderStatusHistoryEntry[];
+  notificationStatus: 'not_configured' | 'sent' | 'failed';
+  createdAt: string;
+  updatedAt: string;
+}
+

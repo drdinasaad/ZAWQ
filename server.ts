@@ -68,6 +68,15 @@ import {
   deleteAccountServerSide,
   deleteFeedPostRecursively,
 } from './server/services/accountAndPostCleanupService';
+import {
+  createCodOrderServerSide,
+  listAdminCodOrdersServerSide,
+  listMyCodOrdersServerSide,
+  OrderBackend,
+  resolveServerShippingConfig,
+  updateAdminCodOrderStatusServerSide,
+  updateAdminShippingConfigServerSide,
+} from './server/services/orderService';
 
 dotenv.config();
 
@@ -169,6 +178,10 @@ export interface CreateServerAppOptions {
   advisorChainRunner?: typeof runAdvisorProviderChain;
   trustedCatalog?: Product[];
   adminCleanupBackend?: AdminCleanupBackend;
+  orderBackend?: OrderBackend;
+  shippingFeeEnvOverride?: string;
+  notificationWebhookUrl?: string;
+  fetchImpl?: typeof fetch;
 }
 
 export function createApp(options: CreateServerAppOptions = {}) {
@@ -1532,6 +1545,139 @@ Respond naturally and concisely in ${replyLang === 'ar' ? 'Arabic (warm Egyptian
         backend: options.adminCleanupBackend,
         nowMs: now,
       });
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  // 9. Cash-on-Delivery (COD) Full-Size Ordering & Admin Order Management Routes
+  const optionalAuthMiddleware = (req: Request, res: Response, next: NextFunction): void => {
+    const authHeader = req.headers?.authorization;
+    if (typeof authHeader !== 'string' || !authHeader.trim()) {
+      req.auth = undefined;
+      next();
+      return;
+    }
+    void authMiddleware(req, res, next);
+  };
+
+  expressApp.get(
+    '/api/orders/shipping-config',
+    makeIpLimiter('orders-shipping-config', FIFTEEN_MINUTES_MS, 120),
+    asyncHandler(async (_req, res) => {
+      const shippingConfig = await resolveServerShippingConfig({
+        backend: options.orderBackend,
+        shippingFeeEnvOverride: options.shippingFeeEnvOverride,
+      });
+      return res.json({ shippingConfig });
+    })
+  );
+
+  expressApp.post(
+    '/api/orders',
+    makeIpLimiter('create-order', FIFTEEN_MINUTES_MS, 25),
+    optionalAuthMiddleware,
+    makeUidLimiter('create-order', FIFTEEN_MINUTES_MS, 20),
+    express.json({ limit: '32kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      const result = await createCodOrderServerSide(
+        {
+          body: req.body,
+          auth: req.auth,
+        },
+        {
+          backend: options.orderBackend,
+          trustedCatalogMap: TRUSTED_CATALOG_MAP,
+          now,
+          shippingFeeEnvOverride: options.shippingFeeEnvOverride,
+          notificationWebhookUrl: options.notificationWebhookUrl,
+          fetchImpl: options.fetchImpl,
+        }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.get(
+    '/api/orders/my',
+    makeIpLimiter('my-orders', FIFTEEN_MINUTES_MS, 60),
+    authMiddleware,
+    makeUidLimiter('my-orders', FIFTEEN_MINUTES_MS, 40),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) {
+        return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      }
+      const result = await listMyCodOrdersServerSide(req.auth, {
+        backend: options.orderBackend,
+      });
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.get(
+    '/api/admin/orders',
+    makeIpLimiter('admin-orders-list', FIFTEEN_MINUTES_MS, 90),
+    authMiddleware,
+    makeUidLimiter('admin-orders-list', FIFTEEN_MINUTES_MS, 60),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) {
+        return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      }
+      const result = await listAdminCodOrdersServerSide(req.auth, {
+        backend: options.orderBackend,
+      });
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.patch(
+    '/api/admin/orders/:orderId/status',
+    makeIpLimiter('admin-order-status', FIFTEEN_MINUTES_MS, 60),
+    authMiddleware,
+    makeUidLimiter('admin-order-status', FIFTEEN_MINUTES_MS, 45),
+    express.json({ limit: '8kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) {
+        return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      }
+      const orderId = typeof req.params.orderId === 'string' ? req.params.orderId : '';
+      const result = await updateAdminCodOrderStatusServerSide(
+        {
+          auth: req.auth,
+          orderId,
+          body: req.body,
+        },
+        {
+          backend: options.orderBackend,
+          now,
+        }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.patch(
+    '/api/admin/shipping-config',
+    makeIpLimiter('admin-shipping-config', FIFTEEN_MINUTES_MS, 20),
+    authMiddleware,
+    makeUidLimiter('admin-shipping-config', FIFTEEN_MINUTES_MS, 15),
+    express.json({ limit: '4kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) {
+        return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      }
+      const result = await updateAdminShippingConfigServerSide(
+        {
+          auth: req.auth,
+          body: req.body,
+        },
+        {
+          backend: options.orderBackend,
+          now,
+        }
+      );
       return res.status(result.status).json(result.body);
     })
   );

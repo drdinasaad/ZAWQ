@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Sparkles, ArrowRight, ArrowLeft, Dna, Share2, ArrowUpDown, Search, RotateCcw, X } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { Product, ProductStatus, FilterState } from './types';
+import { Product, ProductStatus, FilterState, CartItemRecord } from './types';
 import { INITIAL_PRODUCTS } from './data/products';
 import { Header, TabType } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
@@ -60,6 +60,17 @@ import { verifyFirebaseAdminAccess } from './services/adminAuthService';
 import { CommunityFeed } from './components/CommunityFeed';
 import { CompareModal } from './components/CompareModal';
 import { CompareFloatingBar } from './components/CompareFloatingBar';
+import { CartFloatingBar } from './components/CartFloatingBar';
+import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
+import {
+  addItemToCart,
+  clearCodCart,
+  loadCodCart,
+  removeCartItem,
+  resolveCodCartItems,
+  saveCodCart,
+  setCartItemQuantity,
+} from './services/cartService';
 import { TrendingNowSection } from './components/TrendingNowSection';
 import { TasteDNAOnboardingModal } from './components/TasteDNAOnboardingModal';
 import {
@@ -327,6 +338,66 @@ export default function App() {
   // Compare Feature States & Handlers
   const [compareProductIds, setCompareProductIds] = useState<string[]>([]);
   const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
+
+  // Full-Size COD Shopping Cart (persistent per active scope, never treated as a confirmed order)
+  const [codCartState, setCodCartState] = useState<ScopedValue<CartItemRecord[]>>(() => ({
+    scope: activeScope,
+    data: loadCodCart(activeScope),
+  }));
+  const codCartItems =
+    codCartState.scope === activeScope ? codCartState.data : loadCodCart(activeScope);
+  const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
+
+  const codCartSummary = React.useMemo(
+    () => resolveCodCartItems(codCartItems, products),
+    [codCartItems, products]
+  );
+
+  const handleAddToCodCart = (product: Product) => {
+    const targetScope = activeScope;
+    const base = codCartState.scope === targetScope ? codCartState.data : loadCodCart(targetScope);
+    const res = addItemToCart(base, product, 1);
+    if (!res.added) {
+      setToast({
+        message: language === 'ar' ? res.reasonAr || 'تعذر الإضافة للحقيبة' : res.reasonEn || 'Cannot add to bag',
+      });
+      return;
+    }
+    const saved = saveCodCart(res.items, targetScope);
+    setCodCartState({ scope: targetScope, data: saved });
+    setToast({
+      message:
+        language === 'ar'
+          ? 'تمت إضافة العبوة الكاملة للحقيبة'
+          : 'Added full-size item to COD bag',
+      submessage:
+        language === 'ar'
+          ? `${product.nameAr || product.name} · الدفع عند الاستلام`
+          : `${product.name} · Cash on Delivery`,
+    });
+  };
+
+  const handleUpdateCodCartQuantity = (productId: string, quantity: number) => {
+    const targetScope = activeScope;
+    const base = codCartState.scope === targetScope ? codCartState.data : loadCodCart(targetScope);
+    const next = setCartItemQuantity(base, productId, quantity);
+    const saved = saveCodCart(next, targetScope);
+    setCodCartState({ scope: targetScope, data: saved });
+  };
+
+  const handleRemoveCodCartItem = (productId: string) => {
+    const targetScope = activeScope;
+    const base = codCartState.scope === targetScope ? codCartState.data : loadCodCart(targetScope);
+    const next = removeCartItem(base, productId);
+    const saved = saveCodCart(next, targetScope);
+    setCodCartState({ scope: targetScope, data: saved });
+  };
+
+  const handleClearCodCart = () => {
+    const targetScope = activeScope;
+    clearCodCart(targetScope);
+    setCodCartState({ scope: targetScope, data: [] });
+  };
 
   const handleToggleCompare = (product: Product, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -681,10 +752,12 @@ export default function App() {
     setDismissedDailyState({ scope: activeScope, data: loadDismissedDailyIds(activeScope) });
     setLibraryMetaState({ scope: activeScope, data: loadAllLibraryMeta(activeScope) });
     setShelvesState({ scope: activeScope, data: zawqStore.getShelves() });
+    setCodCartState({ scope: activeScope, data: loadCodCart(activeScope) });
     setLastViewedProductId(normalizeLastViewedProductId(loadLastViewedProductId(activeScope)));
 
     setCompareProductIds([]);
     setIsCompareModalOpen(false);
+    setIsCartDrawerOpen(false);
     setQuickActionProduct(null);
     setDetailProduct(null);
     setShelfProduct(null);
@@ -2761,6 +2834,18 @@ export default function App() {
         }}
         isAuthenticated={isAuthenticated}
         onOpenAuth={() => setIsAuthModalOpen(true)}
+        cartItemsCount={codCartSummary.totalUnits}
+        quantityInCart={
+          detailProduct
+            ? codCartSummary.items.find((i) => areEquivalentProductIds(i.productId, detailProduct.id))
+                ?.quantity ?? 0
+            : 0
+        }
+        onAddToCart={handleAddToCodCart}
+        onOpenCart={() => {
+          setDetailProduct(null);
+          setIsCartDrawerOpen(true);
+        }}
         language={language}
         theme={theme}
       />
@@ -3176,6 +3261,37 @@ export default function App() {
           isSocialTab={currentTab === 'community'}
         />
       )}
+
+      {/* FLOATING FULL-SIZE COD SHOPPING BAG */}
+      {currentTab !== 'rank' && (
+        <CartFloatingBar
+          totalUnits={codCartSummary.totalUnits}
+          subtotalEgp={codCartSummary.subtotalEgp}
+          hasIneligibleItems={codCartSummary.ineligibleItems.length > 0}
+          onOpenCart={() => setIsCartDrawerOpen(true)}
+          language={language}
+          hasCompareBar={selectedCompareProducts.length > 0}
+          isSocialTab={currentTab === 'community'}
+        />
+      )}
+
+      {/* FULL-SIZE COD CHECKOUT DRAWER */}
+      <CartCheckoutDrawer
+        isOpen={isCartDrawerOpen}
+        onClose={() => setIsCartDrawerOpen(false)}
+        cartSummary={codCartSummary}
+        onUpdateQuantity={handleUpdateCodCartQuantity}
+        onRemoveItem={handleRemoveCodCartItem}
+        onClearCart={handleClearCodCart}
+        isAuthenticated={isAuthenticated}
+        defaultFullName={userProfile.isGuest ? '' : userProfile.name}
+        onOpenAuth={() => {
+          setIsCartDrawerOpen(false);
+          setIsAuthModalOpen(true);
+        }}
+        language={language}
+        theme={theme}
+      />
 
       {/* COMPARE MODAL (2-3 Products Smart Side-by-side comparison) */}
       <CompareModal

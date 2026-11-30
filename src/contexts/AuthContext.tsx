@@ -417,6 +417,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     zawqStore.setScope(scope);
   }, []);
 
+function isTransientFirestoreProbeError(errOrMessage: unknown): boolean {
+  const code =
+    errOrMessage &&
+    typeof errOrMessage === 'object' &&
+    'code' in errOrMessage &&
+    typeof (errOrMessage as { code: unknown }).code === 'string'
+      ? (errOrMessage as { code: string }).code.toLowerCase()
+      : '';
+  if (code === 'unavailable' || code === 'permission-denied' || code === 'failed-precondition') {
+    return true;
+  }
+  const msg =
+    errOrMessage instanceof Error
+      ? errOrMessage.message.toLowerCase()
+      : typeof errOrMessage === 'string'
+      ? errOrMessage.toLowerCase()
+      : '';
+  return (
+    msg.includes('client is offline') ||
+    msg.includes('permission_denied') ||
+    msg.includes('permission-denied') ||
+    msg.includes('missing or insufficient permissions') ||
+    msg.includes('unavailable')
+  );
+}
+
   const syncUser = useCallback(async (user: User | null, expectedEpoch?: number): Promise<boolean> => {
     const epoch = expectedEpoch ?? activeAuthEpochRef.current;
     const targetUid = user?.uid ?? null;
@@ -442,6 +468,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Resume any interrupted Stage 2 non-account deletions and read durable account deletion state.
     let resumeOk = true;
     let resumeError: string | undefined;
+    let resumeUserAccountResumed = false;
+    let resumeParentsCount = 0;
+    let resumeOnlyTransientUnavailable = false;
     let pendingAuthDeletion = hasPendingAuthDeletionMarker(user.uid);
     let tombstoneStatus: 'none' | 'cleanup_pending' | 'auth_pending' = 'none';
     try {
@@ -458,6 +487,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         tombstoneStatus = tombstone.status;
       }
       resumeOk = resumeRes.ok;
+      resumeUserAccountResumed = resumeRes.userAccountResumed;
+      resumeParentsCount = resumeRes.resumedParents;
       pendingAuthDeletion =
         pendingAuthDeletion ||
         tombstone?.status === 'auth_pending' ||
@@ -466,9 +497,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         resumeError =
           resumeRes.errors.filter(Boolean).join('; ') ||
           'Interrupted account deletion cleanup failed. Please retry from your account settings.';
+        resumeOnlyTransientUnavailable =
+          resumeRes.errors.length > 0 &&
+          resumeRes.errors.every((e) => isTransientFirestoreProbeError(e));
       }
     } catch (resumeErr) {
       resumeOk = false;
+      resumeOnlyTransientUnavailable = isTransientFirestoreProbeError(resumeErr);
       resumeError =
         resumeErr instanceof Error
           ? resumeErr.message
@@ -482,6 +517,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return false;
     }
 
+    const hasConfirmedDeletionSignal =
+      tombstoneStatus === 'cleanup_pending' ||
+      res.syncErrorCode === 'deleting' ||
+      resumeUserAccountResumed ||
+      resumeParentsCount > 0;
+    const isOfflineWithoutConfirmedDeletion =
+      !hasConfirmedDeletionSignal &&
+      (resumeOnlyTransientUnavailable ||
+        res.syncErrorCode === 'unavailable' ||
+        res.syncErrorCode === 'permission-denied');
+
     if (
       tombstoneStatus === 'auth_pending' ||
       res.syncErrorCode === 'pending-auth-deletion' ||
@@ -489,12 +535,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ) {
       setPendingDeletionState({
         status: 'auth_pending',
-        ...(resumeOk ? {} : { error: resumeError }),
+        ...(resumeOk || isOfflineWithoutConfirmedDeletion ? {} : { error: resumeError }),
       });
     } else if (
-      !resumeOk ||
-      tombstoneStatus === 'cleanup_pending' ||
-      res.syncErrorCode === 'deleting'
+      hasConfirmedDeletionSignal ||
+      (!resumeOk && !isOfflineWithoutConfirmedDeletion)
     ) {
       setPendingDeletionState({
         status: 'cleanup_pending',
@@ -763,7 +808,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       try {
-        const res = await updateUserProfileInFirestore(targetUid, normalizedUpdates);
+        const firestoreSyncPromise = updateUserProfileInFirestore(targetUid, normalizedUpdates);
+        void firestoreSyncPromise.catch(() => undefined);
+        const res = await Promise.race([
+          firestoreSyncPromise,
+          new Promise<{ synced: boolean; errorCode?: string }>((resolve) => {
+            setTimeout(() => resolve({ synced: false, errorCode: 'unavailable' }), 2000);
+          }),
+        ]);
         if (callEpoch !== activeAuthEpochRef.current || activeUidRef.current !== targetUid) {
           return { ok: false, syncedToFirestore: false, error: 'Session changed during update.' };
         }

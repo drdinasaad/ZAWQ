@@ -23,7 +23,9 @@ import {
   Trash2,
   Check,
   BookOpen,
+  ShoppingBag,
 } from 'lucide-react';
+import { evaluateFullSizeCodEligibility } from '../services/orderEligibility';
 import { Product, ProductStatus } from '../types';
 import { zawqStore } from '../services/store';
 import { TasteDNAProfile } from '../services/tasteDnaService';
@@ -64,6 +66,10 @@ interface ProductDetailModalProps {
   onOpenEducation?: (product: Product) => void;
   isAuthenticated?: boolean;
   onOpenAuth?: () => void;
+  cartItemsCount?: number;
+  quantityInCart?: number;
+  onAddToCart?: (product: Product) => void;
+  onOpenCart?: () => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -87,6 +93,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onOpenEducation,
   isAuthenticated,
   onOpenAuth,
+  cartItemsCount = 0,
+  quantityInCart = 0,
+  onAddToCart,
+  onOpenCart,
   language,
   theme,
 }) => {
@@ -438,6 +448,97 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Full-Size Cash on Delivery Purchase Block */}
+            {(() => {
+              const codEligibility = evaluateFullSizeCodEligibility(product);
+              return (
+                <div
+                  data-testid="product-cod-purchase-box"
+                  className={`mb-4 p-3.5 rounded-2xl border space-y-2.5 ${
+                    codEligibility.eligible
+                      ? isDark
+                        ? 'bg-[#0F172A] border-[#D4AF37]/45'
+                        : 'bg-amber-50/60 border-[#D4AF37]/60'
+                      : isDark
+                      ? 'bg-[#10192d]/80 border-slate-800'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShoppingBag
+                        className={`w-4 h-4 ${
+                          codEligibility.eligible ? 'text-[#D4AF37]' : 'text-slate-400'
+                        }`}
+                      />
+                      <span className="text-xs font-bold font-arabic">
+                        {language === 'ar'
+                          ? 'طلب العبوة الكاملة (الدفع عند الاستلام)'
+                          : 'Order Full Size (Cash on Delivery)'}
+                      </span>
+                    </div>
+                    {codEligibility.eligible && codEligibility.verifiedUnitPriceEgp ? (
+                      <span className="text-xs font-mono font-bold text-[#D4AF37]">
+                        {codEligibility.verifiedUnitPriceEgp} EGP · {codEligibility.priceSource}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-arabic text-slate-400">
+                        {language === 'ar' ? 'غير متاح للطلب المباشر' : 'Not purchasable yet'}
+                      </span>
+                    )}
+                  </div>
+
+                  {codEligibility.eligible ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {onAddToCart && (
+                        <button
+                          type="button"
+                          onClick={() => onAddToCart(product)}
+                          data-testid="add-fullsize-cod-btn"
+                          className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-md cursor-pointer hover:brightness-105 transition-all font-arabic"
+                        >
+                          <ShoppingBag className="w-4 h-4 shrink-0" />
+                          <span>
+                            {quantityInCart > 0
+                              ? language === 'ar'
+                                ? `أضيفي عبوة أخرى (${quantityInCart} بالحقيبة)`
+                                : `Add Another (${quantityInCart} in Bag)`
+                              : language === 'ar'
+                              ? 'أضيفي العبوة الكاملة للحقيبة'
+                              : 'Add Full Size to Bag'}
+                          </span>
+                        </button>
+                      )}
+                      {onOpenCart && (cartItemsCount > 0 || quantityInCart > 0) && (
+                        <button
+                          type="button"
+                          onClick={onOpenCart}
+                          data-testid="open-cod-bag-from-detail-btn"
+                          className={`py-2.5 px-3.5 rounded-xl border text-xs font-bold cursor-pointer font-arabic transition-colors ${
+                            isDark
+                              ? 'bg-[#0A1128] border-[#D4AF37]/50 text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950'
+                              : 'bg-white border-[#8C6D1F]/60 text-[#8C6D1F] hover:bg-[#8C6D1F] hover:text-white'
+                          }`}
+                        >
+                          {language === 'ar'
+                            ? `عرض الحقيبة (${cartItemsCount})`
+                            : `View Bag (${cartItemsCount})`}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <p
+                      className={`text-[11px] font-arabic leading-relaxed ${
+                        isDark ? 'text-slate-400' : 'text-slate-600'
+                      }`}
+                    >
+                      {language === 'ar' ? codEligibility.reasonAr : codEligibility.reasonEn}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Save to Library / Quick Rank Tier Selector (Unified 5-status selector) */}
             <div className={`mb-4 p-3 rounded-2xl border transition-all ${

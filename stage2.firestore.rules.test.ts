@@ -1653,4 +1653,136 @@ describe('ZAWQ P0 Stage 2 Firestore Security Rules (Private Subcollections)', ()
       })
     );
   });
+
+  // =========================================================================
+  // 19. Server-Only Account Deletion Tombstone Enforcement
+  // =========================================================================
+  it('19. Locks /account_deletions/{uid} writes and deletes against owner, attacker, and admins while preserving owner get and profile creation lock', async () => {
+    const ownerDb = testEnv
+      .authenticatedContext('owner_uid', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+    const attackerDb = testEnv
+      .authenticatedContext('attacker_uid', { email: 'attacker@example.com', email_verified: true })
+      .firestore();
+    const primaryAdminDb = testEnv
+      .authenticatedContext('primary_admin_uid', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      const now = new Date();
+      await setDoc(doc(adminDb, 'account_deletions', 'stage2_tomb_uid'), {
+        uid: 'stage2_tomb_uid',
+        status: 'cleanup_pending',
+        requestedAt: now,
+        updatedAt: now,
+      });
+    });
+
+    const tombOwnerDb = testEnv
+      .authenticatedContext('stage2_tomb_uid', { email: 'tomb@example.com', email_verified: true })
+      .firestore();
+
+    await assertSucceeds(getDoc(doc(tombOwnerDb, 'account_deletions', 'stage2_tomb_uid')));
+    await assertFails(getDoc(doc(attackerDb, 'account_deletions', 'stage2_tomb_uid')));
+    await assertFails(getDocs(collection(ownerDb, 'account_deletions')));
+
+    for (const actorDb of [ownerDb, tombOwnerDb, attackerDb, primaryAdminDb]) {
+      await assertFails(
+        setDoc(doc(actorDb, 'account_deletions', 'new_tomb_uid'), {
+          uid: 'new_tomb_uid',
+          status: 'cleanup_pending',
+          requestedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      await assertFails(
+        updateDoc(doc(actorDb, 'account_deletions', 'stage2_tomb_uid'), {
+          status: 'auth_pending',
+          completedCleanupAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      await assertFails(deleteDoc(doc(actorDb, 'account_deletions', 'stage2_tomb_uid')));
+    }
+
+    await assertFails(
+      setDoc(doc(tombOwnerDb, 'users', 'stage2_tomb_uid'), makeUserDoc('stage2_tomb_uid', 'tomb@example.com', true, new Date()))
+    );
+  });
+
+  // =========================================================================
+  // 20. Cash-on-Delivery Orders, Idempotency & Store Settings Protection
+  // =========================================================================
+  it('20. Enforces server-only writes on /orders & /order_idempotency and admin-only writes on /store_settings/shipping', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    const ownerDb = testEnv
+      .authenticatedContext('owner_uid', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+    const attackerDb = testEnv
+      .authenticatedContext('attacker_uid', { email: 'attacker@example.com', email_verified: true })
+      .firestore();
+    const primaryAdminDb = testEnv
+      .authenticatedContext('primary_admin_uid', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const bypassDb = ctx.firestore();
+      const now = new Date();
+      await setDoc(doc(bypassDb, 'orders', 'stage2_ord_owner'), {
+        id: 'stage2_ord_owner',
+        orderNumber: 'ZWQ-20261129-STAGE2',
+        customerUid: 'owner_uid',
+        customerType: 'authenticated',
+        paymentMethod: 'cash_on_delivery',
+        status: 'pending_confirmation',
+        subtotalEgp: 720,
+        shippingFeeEgp: 65,
+        totalEgp: 785,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(bypassDb, 'order_idempotency', 'stage2_idem_1'), {
+        keyHash: 'stage2_idem_1',
+        orderId: 'stage2_ord_owner',
+        requestHash: 'req_1',
+        createdAt: now,
+      });
+    });
+
+    await assertSucceeds(getDoc(doc(ownerDb, 'orders', 'stage2_ord_owner')));
+    await assertFails(getDoc(doc(attackerDb, 'orders', 'stage2_ord_owner')));
+    await assertFails(getDoc(doc(anonDb, 'orders', 'stage2_ord_owner')));
+    await assertSucceeds(getDoc(doc(primaryAdminDb, 'orders', 'stage2_ord_owner')));
+
+    for (const badActor of [anonDb, ownerDb, attackerDb, primaryAdminDb]) {
+      await assertFails(
+        setDoc(doc(badActor, 'orders', 'forged_stage2'), {
+          id: 'forged_stage2',
+          customerUid: 'owner_uid',
+          totalEgp: 1,
+        })
+      );
+      await assertFails(
+        getDoc(doc(badActor, 'order_idempotency', 'stage2_idem_1'))
+      );
+    }
+
+    await assertSucceeds(
+      setDoc(doc(primaryAdminDb, 'store_settings', 'shipping'), {
+        shippingFeeEgp: 65,
+        codEnabled: true,
+        updatedByUid: 'primary_admin_uid',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(getDoc(doc(anonDb, 'store_settings', 'shipping')));
+    await assertFails(
+      updateDoc(doc(ownerDb, 'store_settings', 'shipping'), {
+        shippingFeeEgp: 0,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
 });
+
