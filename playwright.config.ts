@@ -1,8 +1,12 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { defineConfig } from '@playwright/test';
 
 const PREINSTALLED_CHROMIUM_SHELL =
   '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell';
+const HAS_BUILT_DIST = fs.existsSync(
+  path.resolve(import.meta.dirname, 'dist', 'index.html')
+);
 
 function resolveChromiumExecutable(): string | undefined {
   const fromEnv = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?.trim();
@@ -34,7 +38,9 @@ export default defineConfig({
     launchOptions: executablePath ? { executablePath } : undefined,
   },
   webServer: {
-    command: 'npx tsx server.ts',
+    command: HAS_BUILT_DIST
+      ? 'npx tsx server.ts'
+      : 'npm run build && npx tsx server.ts',
     url: 'http://127.0.0.1:4173',
     env: {
       ...process.env,
@@ -42,6 +48,6 @@ export default defineConfig({
       NODE_ENV: 'production',
     },
     reuseExistingServer: false,
-    timeout: 60_000,
+    timeout: 90_000,
   },
 });

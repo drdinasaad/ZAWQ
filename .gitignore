@@ -26,3 +26,5 @@ firebase-applet-config.json
 # Generated local directories
 .firebase/
 .aistudio/
+test-results/
+playwright-report/
