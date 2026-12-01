@@ -70,13 +70,37 @@ import {
 } from './server/services/accountAndPostCleanupService';
 import {
   createCodOrderServerSide,
+  getShippingConfigServerSide,
   listAdminCodOrdersServerSide,
   listMyCodOrdersServerSide,
   OrderBackend,
-  resolveServerShippingConfig,
   updateAdminCodOrderStatusServerSide,
   updateAdminShippingConfigServerSide,
 } from './server/services/orderService';
+import {
+  createAdminSupplierServerSide,
+  getAdminSupplierDetailServerSide,
+  listAdminSuppliersServerSide,
+  SupplierBackend,
+  updateAdminSupplierServerSide,
+  verifyAdminSupplierServerSide,
+} from './server/services/supplierService';
+import {
+  adjustAdminBatchStockServerSide,
+  createAdminReturnInspectionServerSide,
+  decideAdminReturnInspectionServerSide,
+  getAdminInventoryOverviewServerSide,
+  inspectAdminBatchServerSide,
+  InventoryBackend,
+  listAdminInventoryBatchesServerSide,
+  listAdminInventoryMovementsServerSide,
+  listAdminInventoryReservationsServerSide,
+  listAdminReturnInspectionsServerSide,
+  listPublicInventoryAvailabilityServerSide,
+  receiveAdminStockBatchServerSide,
+  releaseExpiredReservationsAdminServerSide,
+  releaseExpiredReservationsServerSide,
+} from './server/services/inventoryService';
 
 dotenv.config();
 
@@ -179,6 +203,8 @@ export interface CreateServerAppOptions {
   trustedCatalog?: Product[];
   adminCleanupBackend?: AdminCleanupBackend;
   orderBackend?: OrderBackend;
+  supplierBackend?: SupplierBackend;
+  inventoryBackend?: InventoryBackend;
   shippingFeeEnvOverride?: string;
   notificationWebhookUrl?: string;
   fetchImpl?: typeof fetch;
@@ -1564,11 +1590,12 @@ Respond naturally and concisely in ${replyLang === 'ar' ? 'Arabic (warm Egyptian
     '/api/orders/shipping-config',
     makeIpLimiter('orders-shipping-config', FIFTEEN_MINUTES_MS, 120),
     asyncHandler(async (_req, res) => {
-      const shippingConfig = await resolveServerShippingConfig({
+      const result = await getShippingConfigServerSide({
         backend: options.orderBackend,
         shippingFeeEnvOverride: options.shippingFeeEnvOverride,
+        isProduction,
       });
-      return res.json({ shippingConfig });
+      return res.status(result.status).json(result.body);
     })
   );
 
@@ -1589,6 +1616,7 @@ Respond naturally and concisely in ${replyLang === 'ar' ? 'Arabic (warm Egyptian
           backend: options.orderBackend,
           trustedCatalogMap: TRUSTED_CATALOG_MAP,
           now,
+          isProduction,
           shippingFeeEnvOverride: options.shippingFeeEnvOverride,
           notificationWebhookUrl: options.notificationWebhookUrl,
           fetchImpl: options.fetchImpl,
@@ -1682,6 +1710,288 @@ Respond naturally and concisely in ${replyLang === 'ar' ? 'Arabic (warm Egyptian
     })
   );
 
+  // 10. Supplier & Batch Inventory Routes (public sanitized availability + admin management)
+  expressApp.get(
+    '/api/inventory/availability',
+    makeIpLimiter('public-inventory-availability', FIFTEEN_MINUTES_MS, 180),
+    asyncHandler(async (_req, res) => {
+      const result = await listPublicInventoryAvailabilityServerSide({
+        backend: options.inventoryBackend,
+        now,
+      });
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.get(
+    '/api/admin/suppliers',
+    makeIpLimiter('admin-suppliers-list', FIFTEEN_MINUTES_MS, 90),
+    authMiddleware,
+    makeUidLimiter('admin-suppliers-list', FIFTEEN_MINUTES_MS, 60),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const result = await listAdminSuppliersServerSide(req.auth, {
+        backend: options.supplierBackend,
+        now,
+      });
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.get(
+    '/api/admin/suppliers/:supplierId',
+    makeIpLimiter('admin-supplier-detail', FIFTEEN_MINUTES_MS, 90),
+    authMiddleware,
+    makeUidLimiter('admin-supplier-detail', FIFTEEN_MINUTES_MS, 60),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const supplierId = typeof req.params.supplierId === 'string' ? req.params.supplierId : '';
+      const result = await getAdminSupplierDetailServerSide(req.auth, supplierId, {
+        backend: options.supplierBackend,
+        now,
+      });
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.post(
+    '/api/admin/suppliers',
+    makeIpLimiter('admin-suppliers-create', FIFTEEN_MINUTES_MS, 40),
+    authMiddleware,
+    makeUidLimiter('admin-suppliers-create', FIFTEEN_MINUTES_MS, 30),
+    express.json({ limit: '32kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const result = await createAdminSupplierServerSide(
+        { auth: req.auth, body: req.body },
+        { backend: options.supplierBackend, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.patch(
+    '/api/admin/suppliers/:supplierId',
+    makeIpLimiter('admin-suppliers-update', FIFTEEN_MINUTES_MS, 60),
+    authMiddleware,
+    makeUidLimiter('admin-suppliers-update', FIFTEEN_MINUTES_MS, 45),
+    express.json({ limit: '32kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const supplierId = typeof req.params.supplierId === 'string' ? req.params.supplierId : '';
+      const result = await updateAdminSupplierServerSide(
+        { auth: req.auth, supplierId, body: req.body },
+        { backend: options.supplierBackend, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.post(
+    '/api/admin/suppliers/:supplierId/verify',
+    makeIpLimiter('admin-suppliers-verify', FIFTEEN_MINUTES_MS, 40),
+    authMiddleware,
+    makeUidLimiter('admin-suppliers-verify', FIFTEEN_MINUTES_MS, 30),
+    express.json({ limit: '8kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const supplierId = typeof req.params.supplierId === 'string' ? req.params.supplierId : '';
+      const result = await verifyAdminSupplierServerSide(
+        { auth: req.auth, supplierId, body: req.body },
+        { backend: options.supplierBackend, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.get(
+    '/api/admin/inventory/overview',
+    makeIpLimiter('admin-inventory-overview', FIFTEEN_MINUTES_MS, 90),
+    authMiddleware,
+    makeUidLimiter('admin-inventory-overview', FIFTEEN_MINUTES_MS, 60),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const result = await getAdminInventoryOverviewServerSide(req.auth, {
+        backend: options.inventoryBackend,
+        trustedCatalogMap: TRUSTED_CATALOG_MAP,
+        now,
+      });
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.get(
+    '/api/admin/inventory/batches',
+    makeIpLimiter('admin-inventory-batches', FIFTEEN_MINUTES_MS, 90),
+    authMiddleware,
+    makeUidLimiter('admin-inventory-batches', FIFTEEN_MINUTES_MS, 60),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const result = await listAdminInventoryBatchesServerSide(
+        req.auth,
+        (req.query || {}) as Record<string, unknown>,
+        { backend: options.inventoryBackend, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.post(
+    '/api/admin/inventory/batches/receive',
+    makeIpLimiter('admin-inventory-receive', FIFTEEN_MINUTES_MS, 60),
+    authMiddleware,
+    makeUidLimiter('admin-inventory-receive', FIFTEEN_MINUTES_MS, 45),
+    express.json({ limit: '16kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const result = await receiveAdminStockBatchServerSide(
+        { auth: req.auth, body: req.body },
+        { backend: options.inventoryBackend, trustedCatalogMap: TRUSTED_CATALOG_MAP, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.post(
+    '/api/admin/inventory/batches/:batchId/inspect',
+    makeIpLimiter('admin-inventory-inspect', FIFTEEN_MINUTES_MS, 60),
+    authMiddleware,
+    makeUidLimiter('admin-inventory-inspect', FIFTEEN_MINUTES_MS, 45),
+    express.json({ limit: '8kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const batchId = typeof req.params.batchId === 'string' ? req.params.batchId : '';
+      const result = await inspectAdminBatchServerSide(
+        { auth: req.auth, batchId, body: req.body },
+        { backend: options.inventoryBackend, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.post(
+    '/api/admin/inventory/batches/:batchId/adjust',
+    makeIpLimiter('admin-inventory-adjust', FIFTEEN_MINUTES_MS, 60),
+    authMiddleware,
+    makeUidLimiter('admin-inventory-adjust', FIFTEEN_MINUTES_MS, 45),
+    express.json({ limit: '8kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const batchId = typeof req.params.batchId === 'string' ? req.params.batchId : '';
+      const result = await adjustAdminBatchStockServerSide(
+        { auth: req.auth, batchId, body: req.body },
+        { backend: options.inventoryBackend, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.get(
+    '/api/admin/inventory/movements',
+    makeIpLimiter('admin-inventory-movements', FIFTEEN_MINUTES_MS, 90),
+    authMiddleware,
+    makeUidLimiter('admin-inventory-movements', FIFTEEN_MINUTES_MS, 60),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const result = await listAdminInventoryMovementsServerSide(
+        req.auth,
+        (req.query || {}) as Record<string, unknown>,
+        { backend: options.inventoryBackend, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.get(
+    '/api/admin/inventory/reservations',
+    makeIpLimiter('admin-inventory-reservations', FIFTEEN_MINUTES_MS, 90),
+    authMiddleware,
+    makeUidLimiter('admin-inventory-reservations', FIFTEEN_MINUTES_MS, 60),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const result = await listAdminInventoryReservationsServerSide(
+        req.auth,
+        (req.query || {}) as Record<string, unknown>,
+        { backend: options.inventoryBackend, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.post(
+    '/api/admin/inventory/reservations/release-expired',
+    makeIpLimiter('admin-inventory-release-expired', FIFTEEN_MINUTES_MS, 30),
+    authMiddleware,
+    makeUidLimiter('admin-inventory-release-expired', FIFTEEN_MINUTES_MS, 20),
+    express.json({ limit: '4kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const result = await releaseExpiredReservationsAdminServerSide(req.auth, {
+        backend: options.inventoryBackend,
+        now,
+      });
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.get(
+    '/api/admin/inventory/returns',
+    makeIpLimiter('admin-inventory-returns-list', FIFTEEN_MINUTES_MS, 90),
+    authMiddleware,
+    makeUidLimiter('admin-inventory-returns-list', FIFTEEN_MINUTES_MS, 60),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const result = await listAdminReturnInspectionsServerSide(req.auth, {
+        backend: options.inventoryBackend,
+        now,
+      });
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.post(
+    '/api/admin/inventory/returns',
+    makeIpLimiter('admin-inventory-returns-create', FIFTEEN_MINUTES_MS, 45),
+    authMiddleware,
+    makeUidLimiter('admin-inventory-returns-create', FIFTEEN_MINUTES_MS, 30),
+    express.json({ limit: '8kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const result = await createAdminReturnInspectionServerSide(
+        { auth: req.auth, body: req.body },
+        { backend: options.inventoryBackend, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.patch(
+    '/api/admin/inventory/returns/:inspectionId',
+    makeIpLimiter('admin-inventory-returns-decide', FIFTEEN_MINUTES_MS, 45),
+    authMiddleware,
+    makeUidLimiter('admin-inventory-returns-decide', FIFTEEN_MINUTES_MS, 30),
+    express.json({ limit: '8kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      const inspectionId =
+        typeof req.params.inspectionId === 'string' ? req.params.inspectionId : '';
+      const result = await decideAdminReturnInspectionServerSide(
+        { auth: req.auth, inspectionId, body: req.body },
+        { backend: options.inventoryBackend, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
   // Unknown /api/* routes return JSON 404 (never Vite or SPA index.html)
   expressApp.use('/api', apiNotFoundHandler);
 
@@ -1715,6 +2025,14 @@ if (isDirectExecution && process.env.NODE_ENV !== 'test') {
   }
 
   app.use(apiErrorHandler);
+
+  // Periodic background sweep for expired COD reservations (releases abandoned holds cleanly)
+  const EXPIRY_SWEEP_INTERVAL_MS = 15 * 60 * 1000;
+  setInterval(() => {
+    void releaseExpiredReservationsServerSide().catch(() => {
+      // Quietly tolerate Starter Tier IAM limitation or transient offline preview runtimes
+    });
+  }, EXPIRY_SWEEP_INTERVAL_MS).unref();
 
   app.listen(port, () => {
     console.log(`Zawq app listening on port ${port}`);

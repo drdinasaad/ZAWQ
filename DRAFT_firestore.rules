@@ -571,6 +571,18 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidExternalMetadataSource(meta) {
+      return meta == null || (
+        meta is map
+        && meta.keys().hasAll(['provider'])
+        && meta.keys().hasOnly(['provider', 'externalId', 'attribution', 'syncedAt'])
+        && meta.provider is string && meta.provider.size() >= 1 && meta.provider.size() <= 80
+        && (!('externalId' in meta) || (meta.externalId is string && meta.externalId.size() <= 128))
+        && (!('attribution' in meta) || (meta.attribution is string && meta.attribution.size() <= 240))
+        && (!('syncedAt' in meta) || (meta.syncedAt is string && meta.syncedAt.size() <= 64))
+      );
+    }
+
     function isValidProduct(data) {
       return data.keys().hasAll(['id', 'name', 'brand', 'category'])
         && data.keys().hasOnly([
@@ -579,7 +591,8 @@ service cloud.firestore {
           'isVegan', 'isCrueltyFree', 'inStock', 'storesCount', 'description', 'descriptionAr',
           'benefits', 'ingredients', 'amazonUrl', 'sourceType', 'brand_name', 'product_name',
           'full_price_egp', 'sample_price_egp', 'image_url', 'is_vegan', 'is_cruelty_free',
-          'barcode', 'texture', 'fragranceProfile', 'priceSource', 'priceVerified', 'priceType', 'lastVerifiedAt',
+          'barcode', 'gtinType', 'normalizedBarcode', 'externalMetadataSource',
+          'texture', 'fragranceProfile', 'priceSource', 'priceVerified', 'priceType', 'lastVerifiedAt',
           'lastUpdatedAt', 'updatedAt', 'availabilityStatus', 'sourceSeller', 'claims', 'limitations'
         ])
         && isValidId(data.id)
@@ -605,6 +618,10 @@ service cloud.firestore {
         && (!('ingredients' in data) || isStringListUpTo60(data.ingredients, 120))
         && (!('claims' in data) || isStringListUpTo20Len(data.claims, 300))
         && (!('limitations' in data) || isStringListUpTo20Len(data.limitations, 300))
+        && (!('barcode' in data) || data.barcode == null || (data.barcode is string && data.barcode.size() <= 64))
+        && (!('gtinType' in data) || data.gtinType == null || data.gtinType in ['GTIN-8', 'UPC-A', 'EAN-13', 'GTIN-14'])
+        && (!('normalizedBarcode' in data) || data.normalizedBarcode == null || (data.normalizedBarcode is string && data.normalizedBarcode.size() <= 14 && data.normalizedBarcode.matches('^\\d{8,14}$')))
+        && (!('externalMetadataSource' in data) || isValidExternalMetadataSource(data.externalMetadataSource))
         && (!('availabilityStatus' in data) || data.availabilityStatus in ['in_stock', 'out_of_stock', 'unavailable']);
     }
 
@@ -1532,6 +1549,41 @@ service cloud.firestore {
         && isValidShippingSettings(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+    // Private Suppliers Directory (Admin reads only; Server/Admin SDK writes only — protects supplier PII)
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Batch-Based Physical Inventory (Admin reads only; Server/Admin SDK writes only — protects purchase cost & stock integrity)
+    match /inventory_batches/{batchId} {
+      allow get: if isValidId(batchId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Append-Only Inventory Movement Audit Trail (Admin reads only; Server/Admin SDK writes only)
+    match /inventory_movements/{movementId} {
+      allow get: if isValidId(movementId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Atomic COD Order Stock Reservations (Admin reads only; Server/Admin SDK writes only)
+    match /inventory_reservations/{reservationId} {
+      allow get: if isValidId(reservationId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Return Quarantine & Restock Inspection Records (Admin reads only; Server/Admin SDK writes only)
+    match /return_inspections/{inspectionId} {
+      allow get: if isValidId(inspectionId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     // Frozen Legacy Collection (Preserved untouched prior to Phase 2 migration)

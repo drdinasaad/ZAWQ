@@ -448,6 +448,33 @@ test.describe('ZAWQ Core Browser E2E Suite (Isolated Demo Environment)', () => {
           benefits: [],
           ingredients: ['Niacinamide'],
         },
+        {
+          id: 'cod-e2e-legacy-zero-batch-3',
+          name: 'Legacy Flag Zero Batch Cream',
+          nameAr: 'كريم قديم بدون دفعات مخزنية',
+          brand: 'CeraVe',
+          category: 'Skincare',
+          skinTypes: ['Dry', 'All'],
+          size: '50ml',
+          sampleSize: null,
+          priceEgp: 580,
+          samplePriceEgp: null,
+          priceType: 'verified_merchant',
+          priceVerified: true,
+          priceSource: 'e2e_merchant_sheet',
+          lastVerifiedAt: '2026-11-29T00:00:00.000Z',
+          rating: 4.7,
+          reviewsCount: 15,
+          imageUrl: '',
+          isVegan: false,
+          isCrueltyFree: false,
+          inStock: true,
+          availabilityStatus: 'in_stock',
+          storesCount: 1,
+          description: 'Verified price but zero physical warehouse batches.',
+          benefits: [],
+          ingredients: ['Ceramides'],
+        },
       ];
       localStorage.setItem('zawq_catalog_products', JSON.stringify(products));
     });
@@ -473,6 +500,23 @@ test.describe('ZAWQ Core Browser E2E Suite (Isolated Demo Environment)', () => {
 
     const liveOrdersStore: E2eCodOrder[] = [];
     let submitAttempts = 0;
+
+    await page.route('**/api/inventory/availability', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          availability: [
+            {
+              productId: 'cod-e2e-verified-1',
+              availableUnits: 3,
+              hasVerifiedStock: true,
+              nearestExpiryDate: '2028-06-01',
+            },
+          ],
+        }),
+      });
+    });
 
     await page.route('**/api/orders/shipping-config', async (route) => {
       await route.fulfill({
@@ -604,8 +648,20 @@ test.describe('ZAWQ Core Browser E2E Suite (Isolated Demo Environment)', () => {
     await expect(page.locator('[data-testid="add-fullsize-cod-btn"]')).toHaveCount(0);
     await page.locator('button[aria-label="Close modal"]').click();
 
-    // 2. Open verified product #1 and add Full Size to COD Bag as Guest
+    // 1b. Verify product #3 (legacy inStock: true + verified price, 0 physical warehouse batches) is blocked
+    await expect(productCards.nth(2)).toBeVisible();
+    await productCards.nth(2).locator('h3').click();
+    await expect(
+      page.getByText('No verified warehouse batch stock is currently available for COD.')
+    ).toBeVisible();
+    await expect(page.locator('[data-testid="add-fullsize-cod-btn"]')).toHaveCount(0);
+    await page.locator('button[aria-label="Close modal"]').click();
+
+    // 2. Open verified product #1 (with 3 verified warehouse batch units) and add Full Size to COD Bag as Guest
     await productCards.first().locator('h3').click();
+    await expect(page.locator('[data-testid="product-verified-batch-units"]')).toContainText(
+      'Verified warehouse stock: 3 unit(s)'
+    );
     const addCodBtn = page.locator('[data-testid="add-fullsize-cod-btn"]');
     await expect(addCodBtn).toBeVisible();
     await addCodBtn.click();
@@ -717,6 +773,23 @@ test.describe('ZAWQ Core Browser E2E Suite (Isolated Demo Environment)', () => {
         'zawq_guest__zawq_cod_cart_v1',
         JSON.stringify([{ productId: 'cod-overflow-prod', quantity: 2, addedAt: '2026-11-29T00:00:00.000Z' }])
       );
+    });
+
+    await page.route('**/api/inventory/availability', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          availability: [
+            {
+              productId: 'cod-overflow-prod',
+              availableUnits: 5,
+              hasVerifiedStock: true,
+              nearestExpiryDate: '2028-06-01',
+            },
+          ],
+        }),
+      });
     });
 
     await page.route('**/api/orders/shipping-config', async (route) => {

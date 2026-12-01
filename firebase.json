@@ -1,7 +1,8 @@
 {
   "firestore": {
     "database": "ai-studio-zawqskincaredisc-689f95a0-a7aa-4b71-a1ef-efca92733c80",
-    "rules": "firestore.rules"
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
   },
   "emulators": {
     "firestore": {

@@ -1,4 +1,4 @@
-import { Product } from '../types';
+import { Product, PublicProductInventorySummary } from '../types';
 import { classifyCatalogProductPrice } from './catalogSanitizer';
 
 export type IneligibleCodReasonCode =
@@ -6,7 +6,9 @@ export type IneligibleCodReasonCode =
   | 'UNVERIFIED_PRICE'
   | 'MISSING_PRICE'
   | 'OUT_OF_STOCK'
-  | 'UNAVAILABLE_STOCK';
+  | 'UNAVAILABLE_STOCK'
+  | 'INSUFFICIENT_VERIFIED_STOCK'
+  | 'INVENTORY_UNVERIFIED';
 
 export interface CodEligibilityResult {
   eligible: boolean;
@@ -15,16 +17,26 @@ export interface CodEligibilityResult {
   reasonAr?: string;
   verifiedUnitPriceEgp?: number;
   priceSource?: string;
+  availableUnits?: number | null;
+  verifiedBatchStock?: boolean;
+}
+
+export interface CodEligibilityOptions {
+  verifiedAvailability?: PublicProductInventorySummary | null;
+  requireVerifiedBatchStock?: boolean;
+  requestedQuantity?: number;
+  deferStockCheckToServer?: boolean;
 }
 
 /**
  * Full-size Cash-on-Delivery purchase is strictly limited to verified active catalog products:
  * 1) priceVerified === true with non-empty, non-placeholder priceSource
  * 2) finite positive full-size priceEgp > 0
- * 3) availabilityStatus === 'in_stock'
+ * 3) Verified physical warehouse batch availability (never trusting legacy inStock alone once inventory is loaded)
  */
 export function evaluateFullSizeCodEligibility(
-  product: Product | null | undefined
+  product: Product | null | undefined,
+  options?: CodEligibilityOptions
 ): CodEligibilityResult {
   if (!product) {
     return {
@@ -58,12 +70,106 @@ export function evaluateFullSizeCodEligibility(
     };
   }
 
-  if (product.availabilityStatus === 'out_of_stock' || product.inStock === false) {
+  if (product.availabilityStatus === 'out_of_stock') {
     return {
       eligible: false,
       reasonCode: 'OUT_OF_STOCK',
       reasonEn: 'This full-size product is currently out of stock.',
       reasonAr: 'العبوة الكاملة غير متوفرة في المخزون حالياً.',
+      availableUnits: 0,
+      verifiedBatchStock: false,
+    };
+  }
+
+  const verifiedAvail = options?.verifiedAvailability;
+  const hasBatchUnits = Boolean(
+    verifiedAvail &&
+      verifiedAvail.hasVerifiedStock &&
+      typeof verifiedAvail.availableUnits === 'number' &&
+      verifiedAvail.availableUnits > 0
+  );
+
+  if (options?.requireVerifiedBatchStock) {
+    const units = hasBatchUnits ? verifiedAvail!.availableUnits : 0;
+    if (units <= 0) {
+      return {
+        eligible: false,
+        reasonCode: 'OUT_OF_STOCK',
+        reasonEn: 'No verified warehouse batch stock is currently available for COD.',
+        reasonAr: 'لا تتوفر حالياً كمية موثقة في المستودع لطلب هذا المنتج عند الاستلام.',
+        availableUnits: 0,
+        verifiedBatchStock: false,
+      };
+    }
+
+    if (
+      typeof options.requestedQuantity === 'number' &&
+      Number.isFinite(options.requestedQuantity) &&
+      options.requestedQuantity > units
+    ) {
+      return {
+        eligible: false,
+        reasonCode: 'INSUFFICIENT_VERIFIED_STOCK',
+        reasonEn: `Only ${units} verified unit(s) currently available in warehouse.`,
+        reasonAr: `الكمية المتوفرة حالياً في المستودع الموثق هي ${units} فقط.`,
+        verifiedUnitPriceEgp: product.priceEgp,
+        priceSource: priceClassification.priceSource,
+        availableUnits: units,
+        verifiedBatchStock: true,
+      };
+    }
+
+    return {
+      eligible: true,
+      verifiedUnitPriceEgp: product.priceEgp,
+      priceSource: priceClassification.priceSource,
+      availableUnits: units,
+      verifiedBatchStock: true,
+    };
+  }
+
+  if (hasBatchUnits && verifiedAvail) {
+    if (
+      typeof options?.requestedQuantity === 'number' &&
+      Number.isFinite(options.requestedQuantity) &&
+      options.requestedQuantity > verifiedAvail.availableUnits
+    ) {
+      return {
+        eligible: false,
+        reasonCode: 'INSUFFICIENT_VERIFIED_STOCK',
+        reasonEn: `Only ${verifiedAvail.availableUnits} verified unit(s) currently available in warehouse.`,
+        reasonAr: `الكمية المتوفرة حالياً في المستودع الموثق هي ${verifiedAvail.availableUnits} فقط.`,
+        verifiedUnitPriceEgp: product.priceEgp,
+        priceSource: priceClassification.priceSource,
+        availableUnits: verifiedAvail.availableUnits,
+        verifiedBatchStock: true,
+      };
+    }
+    return {
+      eligible: true,
+      verifiedUnitPriceEgp: product.priceEgp,
+      priceSource: priceClassification.priceSource,
+      availableUnits: verifiedAvail.availableUnits,
+      verifiedBatchStock: true,
+    };
+  }
+
+  if (options?.deferStockCheckToServer) {
+    return {
+      eligible: true,
+      verifiedUnitPriceEgp: product.priceEgp,
+      priceSource: priceClassification.priceSource,
+    };
+  }
+
+  if (product.inStock === false) {
+    return {
+      eligible: false,
+      reasonCode: 'OUT_OF_STOCK',
+      reasonEn: 'This full-size product is currently out of stock.',
+      reasonAr: 'العبوة الكاملة غير متوفرة في المخزون حالياً.',
+      availableUnits: 0,
+      verifiedBatchStock: false,
     };
   }
 

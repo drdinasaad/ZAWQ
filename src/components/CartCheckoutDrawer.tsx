@@ -42,6 +42,8 @@ interface CartCheckoutDrawerProps {
   isAuthenticated: boolean;
   defaultFullName?: string;
   onOpenAuth?: () => void;
+  onOrderCreated?: (order: CodOrder) => void;
+  onRefreshInventory?: () => void;
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
 }
@@ -56,6 +58,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   isAuthenticated,
   defaultFullName = '',
   onOpenAuth,
+  onOrderCreated,
+  onRefreshInventory,
   language,
   theme,
 }) => {
@@ -129,8 +133,9 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   useEffect(() => {
     if (isOpen && !confirmedOrder) {
       void loadShipping();
+      onRefreshInventory?.();
     }
-  }, [isOpen, confirmedOrder, loadShipping]);
+  }, [isOpen, confirmedOrder, loadShipping, onRefreshInventory]);
 
   if (!isOpen) return null;
 
@@ -210,6 +215,9 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     setIsSubmitting(false);
 
     if (!result.ok || !result.order) {
+      if (result.errorCode === 'INSUFFICIENT_VERIFIED_STOCK' || result.status === 409) {
+        onRefreshInventory?.();
+      }
       setSubmitError(
         isAr
           ? result.messageAr || 'تعذر تأكيد الطلب. يرجى المحاولة مرة أخرى.'
@@ -220,6 +228,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
     // Clear cart ONLY after confirmed server persistence
     onClearCart();
+    onOrderCreated?.(result.order);
     setConfirmedOrder(result.order);
   };
 
@@ -533,6 +542,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                         {item.eligible && item.unitPriceEgp !== null ? (
                           <div className="text-[11px] text-slate-400 font-mono">
                             {item.product?.size || 'Full Size'} · {item.unitPriceEgp} EGP
+                            {typeof item.availableUnits === 'number' && item.availableUnits > 0
+                              ? ` · ${
+                                  isAr
+                                    ? `المتوفر ${item.availableUnits}`
+                                    : `${item.availableUnits} in stock`
+                                }`
+                              : ''}
                           </div>
                         ) : (
                           <div className="text-[11px] text-rose-400 flex items-center gap-1">
@@ -560,7 +576,12 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                         </span>
                         <button
                           type="button"
-                          disabled={item.quantity >= MAX_ITEM_QUANTITY || !item.eligible}
+                          disabled={
+                            item.quantity >=
+                              (typeof item.availableUnits === 'number' && item.availableUnits > 0
+                                ? Math.min(MAX_ITEM_QUANTITY, item.availableUnits)
+                                : MAX_ITEM_QUANTITY) || !item.eligible
+                          }
                           onClick={() => onUpdateQuantity(item.productId, item.quantity + 1)}
                           aria-label={isAr ? 'زيادة الكمية' : 'Increase quantity'}
                           className="p-1 rounded-lg hover:bg-slate-700/40 disabled:opacity-40 cursor-pointer"

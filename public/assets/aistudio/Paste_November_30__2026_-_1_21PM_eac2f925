@@ -1,0 +1,1000 @@
+# ZAWQ — Comprehensive Product, Supplier, Inventory & Order Management Audit Fixes and Implementation
+
+## 1. Project Context
+
+You are working on the existing ZAWQ repository:
+
+**Repository:** `drdinasaad/ZAWQ`  
+**Branch:** `main`
+
+ZAWQ is a curated beauty discovery and e-commerce platform targeting the Egyptian market, with potential future expansion into the Gulf region.
+
+The platform is built around:
+- A trusted product catalog.
+- Curated beauty products.
+- Verified customer-facing prices.
+- Supplier-based product sourcing.
+- Cash on Delivery (COD) checkout.
+- Affiliate and external merchant offers.
+- A future barcode scanning and product information lookup feature.
+
+The founder is a pharmacist. Trust, product traceability, responsible product information, and a reliable purchasing experience are core business requirements.
+
+Your task is to **audit, repair, and extend the existing architecture**, not rebuild the application from scratch.
+
+---
+
+# 2. CRITICAL IMPLEMENTATION RULES
+
+Before making any changes:
+
+1. Inspect the latest repository state and current commit.
+2. Review the existing architecture, types, services, API routes, Firestore rules, tests, and admin components.
+3. Confirm whether the issues described below still exist in the latest code.
+4. Identify dependencies between the existing catalog, pricing, supplier data, stock availability, checkout, and order management.
+5. Create a dedicated feature branch. Do not work directly on `main`.
+6. Preserve existing product IDs, aliases, catalog records, and trusted product data.
+7. Do not replace the existing pricing engine or order validation logic.
+8. Do not overwrite the existing catalog with external API data.
+9. Do not introduce fake product data, fake suppliers, fake inventory, or fabricated verification statuses.
+10. Do not claim a feature is implemented unless it is actually connected to its backend and persistence layer.
+11. Do not display success messages for operations that only update local state.
+12. Never silently change existing business rules.
+
+**Important:** If an existing feature is already implemented correctly, preserve it. Do not duplicate it or introduce another competing implementation.
+
+Before every major architectural change, explain what you intend to change and why.
+
+---
+
+# 3. PHASE ONE — FIX EXISTING CRITICAL BUGS
+
+## A. Product price verification persistence
+
+Inspect:
+
+- `src/types/index.ts`
+- `src/services/store.ts`
+- `src/services/catalogSanitizer.ts`
+- `src/admin/AddProductModal.tsx`
+
+Previously identified issue:
+
+`AddProductModal.tsx` sends:
+
+- `priceVerified: true`
+- `lastVerifiedAt`
+
+However, `zawqStore.addProduct()` appears to omit these fields when constructing the new product object.
+
+As a result, `sanitizeAppProduct()` may classify a product as estimated even when the admin explicitly marked its price as verified.
+
+Required actions:
+
+1. Verify the issue in the current code.
+2. Preserve all relevant verification fields when adding a product.
+3. Ensure sanitization does not accidentally discard valid verification information.
+4. Preserve the existing requirement that verified merchant pricing requires both:
+   - `priceVerified === true`
+   - A valid, non-empty `priceSource`.
+5. Do not automatically mark products as verified.
+6. Add regression tests covering the complete add-product flow.
+
+Expected result:
+
+A product marked as price-verified by an authorized admin must retain its verification status after creation, sanitization, persistence, and retrieval.
+
+## B. Correct misleading Firestore success messages
+
+Inspect:
+
+- `src/admin/AdminDashboard.tsx`
+- `src/services/store.ts`
+- `src/admin/FirebaseSyncModal.tsx`
+- `src/services/firebaseUploader.ts`
+
+Previously identified issue:
+
+The AddProductModal callback displays a message similar to:
+
+"Added to Firestore Catalog!"
+
+However, the current implementation appears to update localStorage rather than Firestore.
+
+Additionally, product upload functionality appears to be locked in validation-only mode.
+
+Required actions:
+
+1. Verify the actual persistence behavior.
+2. Replace misleading success messages with accurate messages.
+3. Clearly distinguish:
+   - Saved locally.
+   - Validated successfully.
+   - Uploaded to Firestore.
+   - Failed to synchronize.
+4. Do not enable Firestore writes simply to make the interface appear functional.
+5. If server-side persistence is not available, clearly communicate that limitation.
+6. Preserve the existing validation-only safeguards until a properly tested server-side upload workflow is implemented.
+
+Expected result:
+
+The admin must always know where the product was actually saved.
+
+## C. Fix COD configuration fail-open behavior
+
+Inspect:
+
+`server/services/orderService.ts`
+
+Previously identified issue:
+
+`resolveServerShippingConfig()` appears to fall back to environment/default settings and may enable COD when reading Firestore settings fails.
+
+Required actions:
+
+1. Distinguish between:
+   - Settings document genuinely missing.
+   - Firestore read failure.
+   - Invalid or incomplete settings.
+2. Define an explicit safe default only for the genuinely missing-document case.
+3. If Firestore cannot be reached or its settings cannot be validated, fail closed.
+4. Never enable COD simply because a configuration read failed.
+5. Preserve existing shipping calculations and server-side price validation.
+6. Add tests for all configuration scenarios.
+
+Expected result:
+
+A temporary backend or configuration failure must never unintentionally enable checkout.
+
+---
+
+# 4. PHASE TWO — BUILD A PROPER SUPPLIER MANAGEMENT SYSTEM
+
+The existing supplier-related fields appear to be informal strings such as:
+
+- `priceSource`
+- `sourceSeller`
+
+These fields must not be treated as a complete supplier management system.
+
+Create a structured supplier management layer.
+
+## A. Supplier data model
+
+Proposed Firestore collection:
+
+`suppliers/{supplierId}`
+
+Suggested fields:
+
+- `id`
+- `name`
+- `businessName`
+- `contactPerson`
+- `phone`
+- `email`
+- `address`
+- `supplierType`
+- `verificationStatus`
+- `verificationNotes`
+- `documents`
+- `createdAt`
+- `updatedAt`
+- `createdBy`
+- `isActive`
+
+Possible supplier verification statuses:
+
+- `unverified`
+- `pending_review`
+- `verified`
+- `rejected`
+- `inactive`
+
+Do not assume that a supplier is verified merely because an admin created the record.
+
+## B. Supplier management interface
+
+Create an admin interface that supports:
+
+- Adding suppliers.
+- Editing supplier information.
+- Viewing supplier details.
+- Recording verification status.
+- Recording supporting documents or invoice references.
+- Activating/deactivating suppliers.
+- Viewing products and inventory batches associated with a supplier.
+
+Supplier records must remain private and accessible only to authorized administrators.
+
+Do not expose supplier contact information to public users.
+
+---
+
+# 5. PHASE THREE — IMPLEMENT BATCH-BASED INVENTORY MANAGEMENT
+
+This is a critical architectural addition.
+
+**Do not use the existing product-level `inStock` boolean as a replacement for real inventory quantities.**
+
+The product catalog and physical stock must be separate concepts.
+
+## A. Preserve the existing product master
+
+Keep:
+
+`products/{productId}`
+
+as the canonical product identity.
+
+Preserve:
+
+- Existing product IDs.
+- Existing aliases.
+- Brand.
+- Product name.
+- Size and variant.
+- Images.
+- Customer-facing price.
+- Existing product identity logic.
+
+Do not create duplicate product records just because a new shipment arrives.
+
+## B. Create inventory batches
+
+Proposed collection:
+
+`inventory_batches/{batchId}`
+
+Suggested fields:
+
+- `id`
+- `productId`
+- `supplierId`
+- `supplierInvoiceReference`
+- `batchNumber`
+- `manufactureDate`
+- `expiryDate`
+- `quantityReceived`
+- `quantityAvailable`
+- `quantityReserved`
+- `quantityDispatched`
+- `status`
+- `inspectionStatus`
+- `inspectionNotes`
+- `verificationEvidence`
+- `receivedAt`
+- `receivedBy`
+- `createdAt`
+- `updatedAt`
+
+Possible batch statuses:
+
+- `pending_inspection`
+- `available`
+- `quarantined`
+- `expired`
+- `depleted`
+- `rejected`
+
+Possible inspection statuses:
+
+- `pending`
+- `approved`
+- `rejected`
+
+## C. Inventory receiving workflow
+
+Create an admin workflow for receiving stock.
+
+The workflow should:
+
+1. Select an existing catalog product.
+2. Select an existing supplier.
+3. Enter invoice/reference information.
+4. Enter batch number.
+5. Enter manufacture and expiry dates where available.
+6. Enter received quantity.
+7. Record purchase cost.
+8. Perform the required inspection.
+9. Approve or quarantine the batch.
+10. Record the receiving transaction.
+
+Receiving stock must not automatically create a new catalog product.
+
+Likewise, creating a catalog product must not automatically create physical inventory.
+
+## D. Purchase cost versus selling price
+
+This distinction is mandatory.
+
+Keep the existing customer-facing price system:
+
+- `priceEgp`
+- `priceVerified`
+- `priceSource`
+- `lastVerifiedAt`
+
+Do not repurpose these fields.
+
+Store supplier purchase cost separately at the batch level.
+
+For example:
+
+- Customer selling price: stored in the existing product pricing system.
+- Supplier purchase cost: stored in the inventory batch.
+- Quantity received: stored in the inventory batch.
+- Quantity available: calculated and maintained through inventory transactions.
+
+Shipping remains a separate customer-paid charge according to the existing checkout rules.
+
+Do not expose supplier purchase cost to customers.
+
+---
+
+# 6. PHASE FOUR — INVENTORY MOVEMENTS AND AUDIT TRAIL
+
+Create:
+
+`inventory_movements/{movementId}`
+
+This should be an append-only operational history.
+
+Suggested movement types:
+
+- `stock_received`
+- `stock_reserved`
+- `stock_released`
+- `stock_dispatched`
+- `stock_adjusted`
+- `stock_returned`
+- `stock_quarantined`
+- `stock_rejected`
+
+Suggested fields:
+
+- `id`
+- `batchId`
+- `productId`
+- `orderId`
+- `movementType`
+- `quantity`
+- `previousQuantity`
+- `newQuantity`
+- `reason`
+- `performedBy`
+- `createdAt`
+
+Requirements:
+
+1. Every stock change must create a movement record.
+2. Do not allow silent stock quantity modifications.
+3. Record who performed the action.
+4. Require a reason for manual adjustments.
+5. Prevent negative inventory.
+6. Restrict movement creation to trusted server-side operations.
+7. Preserve movement history instead of overwriting it.
+
+The movement history should support future stock reconciliation and operational reporting.
+
+---
+
+# 7. PHASE FIVE — ATOMIC INVENTORY RESERVATION DURING COD CHECKOUT
+
+Inspect:
+
+- `server/services/orderService.ts`
+- `server/validation/orderSchemas.ts`
+- `src/services/orderApiService.ts`
+- `src/services/cartService.ts`
+- `src/services/orderEligibility.ts`
+
+The existing COD order process already performs important server-side validations and price calculations.
+
+Preserve these protections.
+
+However, the existing implementation appears to validate product-level stock without reserving quantities from specific inventory batches.
+
+This creates an overselling risk.
+
+## A. Implement inventory reservations
+
+Proposed collection:
+
+`inventory_reservations/{reservationId}`
+
+Suggested fields:
+
+- `id`
+- `orderId`
+- `productId`
+- `batchId`
+- `quantity`
+- `status`
+- `reservedAt`
+- `expiresAt`
+- `releasedAt`
+- `dispatchedAt`
+
+Possible statuses:
+
+- `active`
+- `released`
+- `consumed`
+- `expired`
+
+## B. Checkout transaction requirements
+
+When a COD order is created:
+
+1. Validate the order using existing server-side validation.
+2. Recalculate product prices on the server.
+3. Verify current price eligibility.
+4. Verify product availability.
+5. Find eligible inventory batches.
+6. Allocate stock from eligible batches.
+7. Reserve sufficient quantities.
+8. Create the order.
+9. Create inventory reservation records.
+10. Create corresponding inventory movement records.
+
+All relevant reads and writes must be handled safely and atomically using Firestore transactions or another appropriate transactional design.
+
+Do not create an order if sufficient eligible inventory cannot be reserved.
+
+Prevent concurrent orders from reserving the same physical units.
+
+## C. FEFO allocation strategy
+
+Implement:
+
+**First Expired, First Out (FEFO)**
+
+Use the eligible batch with the nearest expiry date first.
+
+Only allocate from batches that are:
+
+- Approved.
+- Available.
+- Not expired.
+- Properly associated with the product.
+- Supported by the required supplier and traceability information.
+
+If multiple batches are available, allocate quantities across them as needed.
+
+If the product has insufficient eligible inventory, reject checkout with a clear customer-facing message.
+
+Do not use unverified inventory to satisfy an order.
+
+## D. Order cancellation
+
+When an order is cancelled:
+
+1. Find its active inventory reservations.
+2. Release the reserved quantities.
+3. Update batch quantities.
+4. Record inventory movements.
+5. Mark reservations as released.
+6. Ensure the same reservation cannot be released twice.
+
+## E. Order dispatch
+
+When an order is dispatched:
+
+1. Verify its active reservations.
+2. Deduct the dispatched quantities from physical available stock.
+3. Update the relevant batches.
+4. Mark reservations as consumed.
+5. Record dispatch movements.
+6. Prevent repeated dispatch operations from consuming stock twice.
+
+## F. Returns
+
+Returned products must not automatically become available inventory.
+
+Create a return inspection workflow:
+
+- Returned.
+- Pending inspection.
+- Approved for restocking.
+- Quarantined.
+- Rejected.
+
+Only an authorized inspection process may return units to available inventory.
+
+## G. Reservation expiration
+
+Implement a server-side mechanism to release abandoned reservations.
+
+Important:
+
+Firestore TTL deletion alone is not sufficient because deleting a reservation document does not restore batch quantities.
+
+Use a scheduled server-side cleanup process or another reliable mechanism that:
+
+1. Finds expired active reservations.
+2. Releases quantities transactionally.
+3. Records the release movement.
+4. Marks reservations as expired or released.
+5. Prevents duplicate release.
+
+---
+
+# 8. PHASE SIX — ADMIN INVENTORY DASHBOARD
+
+The existing admin navigation appears to include an `inventory` tab type, but the actual inventory management interface may not be implemented.
+
+Verify the current implementation.
+
+Build a functional inventory dashboard with:
+
+## A. Inventory overview
+
+Display:
+
+- Total catalog products.
+- Products with available stock.
+- Products without stock.
+- Products with low stock.
+- Pending inspection batches.
+- Quarantined batches.
+- Expired batches.
+- Batches approaching expiry.
+- Active reservations.
+
+Do not calculate inventory figures from the product-level `inStock` boolean.
+
+Use actual batch and reservation data.
+
+## B. Inventory list
+
+Provide:
+
+- Product name.
+- Brand.
+- Variant/size.
+- Supplier.
+- Batch number.
+- Available quantity.
+- Reserved quantity.
+- Expiry date.
+- Inspection status.
+- Batch status.
+
+## C. Filters and search
+
+Support filtering by:
+
+- Product.
+- Brand.
+- Supplier.
+- Batch number.
+- Expiry status.
+- Inspection status.
+- Stock status.
+
+## D. Inventory actions
+
+Authorized admins should be able to:
+
+- Receive stock.
+- Inspect a batch.
+- Approve a batch.
+- Quarantine a batch.
+- Reject a batch.
+- Record a stock adjustment.
+- View stock movement history.
+- View associated orders and reservations.
+
+All operations must call trusted backend services.
+
+Do not implement stock mutations through unrestricted client-side Firestore writes.
+
+---
+
+# 9. PHASE SEVEN — PRODUCT MANAGEMENT IMPROVEMENTS
+
+Review the existing product management interface.
+
+Previously identified limitations include the absence of a complete editing and stock management workflow.
+
+Implement or improve:
+
+1. Edit existing product information.
+2. Preserve product identity and aliases.
+3. Update customer-facing prices through the existing verification rules.
+4. Display price verification status.
+5. Display price source and last verification date.
+6. Display inventory availability based on actual eligible batch quantities.
+7. Link products to their inventory batches.
+8. Keep product creation separate from stock receiving.
+9. Provide clear warnings when a product is not eligible for COD checkout.
+
+Do not allow an admin to bypass pricing or inventory validation simply by changing a frontend status field.
+
+## Remove unsupported authenticity claims
+
+Inspect `src/admin/AddProductModal.tsx`.
+
+Previously identified behavior:
+
+The description may automatically be populated with wording such as:
+
+"Original {brand} formula."
+
+Remove this automatic claim unless it is supported by reliable product information.
+
+Never generate authenticity claims from a product name, brand name, barcode, or external metadata alone.
+
+---
+
+# 10. PHASE EIGHT — FIRESTORE SECURITY
+
+Inspect the existing:
+
+`firestore.rules`
+
+Preserve current security behavior for:
+
+- Public product reads.
+- Authorized admin product writes.
+- Server-controlled order creation.
+- Existing product offers.
+- Existing authentication and authorization.
+
+Add appropriate security rules for:
+
+- `suppliers`
+- `inventory_batches`
+- `inventory_movements`
+- `inventory_reservations`
+
+Security requirements:
+
+1. Public users must not read private supplier information.
+2. Public users must not modify inventory quantities.
+3. Public users must not create or modify inventory movements.
+4. Public users must not reserve stock directly.
+5. Only authorized administrators may perform permitted administrative operations.
+6. Critical inventory mutations must be executed by trusted server-side code.
+7. Do not rely on frontend role checks as the only security mechanism.
+
+Use server-side authorization and Firestore rules together.
+
+---
+
+# 11. PHASE NINE — PRESERVE AFFILIATE OFFERS AS A SEPARATE SYSTEM
+
+The existing `product_offers` functionality represents external merchant or affiliate offers.
+
+It must remain separate from:
+
+- ZAWQ-owned inventory.
+- Supplier purchase records.
+- Physical stock.
+- Inventory batches.
+
+Do not reuse affiliate offers as supplier inventory.
+
+Do not assume that an external merchant's advertised availability means ZAWQ has physical stock.
+
+Preserve the distinction between:
+
+**ZAWQ inventory:** Products physically sourced and managed by ZAWQ.
+
+**External offers:** Products listed by other merchants through affiliate or external purchase links.
+
+Maintain the existing affiliate behavior and ensure the user interface clearly communicates the purchasing source.
+
+---
+
+# 12. PHASE TEN — FUTURE BARCODE AND EXTERNAL PRODUCT METADATA ARCHITECTURE
+
+Do not prioritize barcode integration ahead of fixing inventory and checkout.
+
+However, ensure the new architecture does not prevent it.
+
+Future requirements:
+
+## A. Barcode identity
+
+- Support GTIN-8.
+- Support UPC-A / GTIN-12.
+- Support EAN-13.
+- Support GTIN-14.
+- Normalize barcode values correctly.
+- Match exact normalized identifiers.
+- Never use fuzzy matching to merge product variants.
+- Do not automatically merge different sizes or formulations.
+
+## B. External metadata
+
+Open Beauty Facts may be used as a secondary source for:
+
+- Product name.
+- Brand.
+- Ingredients.
+- Images.
+- Other available metadata.
+
+It must never be treated as the authority for:
+
+- Selling prices.
+- Supplier purchase prices.
+- Physical stock.
+- Product authenticity.
+
+Use caching, attribution, licensing compliance, and rate limiting.
+
+Do not overwrite existing trusted ZAWQ catalog fields automatically.
+
+External data should be proposed for review and controlled merging.
+
+## C. Authenticity
+
+A barcode identifies a product reference. It does not prove that a physical item is authentic.
+
+Missing barcode records do not prove that a product is counterfeit.
+
+Authenticity must be supported by a reliable supply chain, authorized supplier documentation, official verification, or other appropriate evidence.
+
+Keep authenticity verification separate from barcode lookup.
+
+---
+
+# 13. DATA MIGRATION AND BACKWARD COMPATIBILITY
+
+This is one of the most important parts of the project.
+
+The current application already has catalog records, product IDs, aliases, pricing fields, order data, and local persistence.
+
+Do not destroy or reset existing data.
+
+Before migration:
+
+1. Inspect the current schemas and stored data.
+2. Identify existing fields and compatibility requirements.
+3. Design a non-destructive migration.
+4. Preserve existing product IDs.
+5. Preserve historical orders.
+6. Preserve existing customer-facing prices.
+7. Preserve existing affiliate offers.
+8. Avoid automatically converting old `inStock: true` values into verified physical inventory.
+
+Legacy stock status must not be treated as proof of actual inventory quantities.
+
+If no verified batch exists, the product must not be considered physically available merely because its old `inStock` field is true.
+
+However, do not unexpectedly disable unrelated catalog browsing or external affiliate offers.
+
+The migration must be reversible where practical and documented.
+
+---
+
+# 14. TESTING REQUIREMENTS
+
+Add comprehensive tests before declaring the work complete.
+
+## A. Product and pricing tests
+
+- New product preserves `priceVerified`.
+- New product preserves `lastVerifiedAt`.
+- Unverified prices remain unverified.
+- Missing `priceSource` prevents verified merchant classification.
+- Existing product IDs and aliases remain unchanged.
+- Existing product sanitizer behavior remains valid.
+
+## B. Supplier tests
+
+- Create supplier.
+- Update supplier.
+- Reject unauthorized access.
+- Verify supplier status transitions.
+- Ensure inactive or unverified suppliers cannot silently provide approved inventory.
+
+## C. Inventory tests
+
+- Receive stock.
+- Approve a batch.
+- Quarantine a batch.
+- Reject a batch.
+- Prevent negative quantity.
+- Record stock movements.
+- Prevent unauthorized modifications.
+- Prevent expired or unapproved batches from being allocated.
+
+## D. COD checkout tests
+
+- Valid order reserves stock.
+- Insufficient stock rejects order.
+- Unverified price rejects order.
+- Client-tampered prices are ignored.
+- Two concurrent orders cannot oversell the same units.
+- Multiple batches can fulfill one order.
+- FEFO selects the closest eligible expiry date.
+- Cancelled orders release reservations.
+- Repeated cancellation does not release stock twice.
+- Dispatch consumes reserved stock exactly once.
+- Expired reservations are released correctly.
+- Returns remain quarantined until approved.
+
+## E. Regression tests
+
+Preserve and rerun existing tests for:
+
+- COD orders.
+- Guest checkout.
+- Order validation.
+- Shipping configuration.
+- Idempotency.
+- Admin status transitions.
+- Product integrity.
+- Catalog sanitization.
+- Existing affiliate functionality.
+
+## F. Security tests
+
+Verify that unauthorized users cannot:
+
+- Modify supplier records.
+- Create inventory batches.
+- Change quantities.
+- Modify movement history.
+- Create reservations.
+- Manipulate order allocations.
+
+---
+
+# 15. IMPLEMENTATION ORDER
+
+Implement in controlled stages.
+
+### Stage 1 — Critical bug fixes
+
+- Fix price verification persistence.
+- Correct Firestore/localStorage success messages.
+- Fix COD configuration fail-open behavior.
+- Add regression tests.
+
+### Stage 2 — Data architecture
+
+- Supplier schema.
+- Inventory batch schema.
+- Inventory movement schema.
+- Reservation schema.
+- Firestore security rules.
+
+### Stage 3 — Backend inventory operations
+
+- Receiving.
+- Inspection.
+- Stock allocation.
+- Atomic reservation.
+- Cancellation release.
+- Dispatch consumption.
+- Return quarantine.
+- Reservation expiration.
+
+### Stage 4 — Admin experience
+
+- Supplier management.
+- Inventory dashboard.
+- Batch management.
+- Product editing improvements.
+- Stock movement history.
+
+### Stage 5 — Integration and regression
+
+- Integrate inventory with COD checkout.
+- Validate existing pricing.
+- Validate shipping.
+- Validate affiliate offers.
+- Run all available tests.
+- Document deployment and migration.
+
+Do not start barcode integration until the core inventory and order flow is reliable.
+
+---
+
+# 16. TECHNICAL QUALITY REQUIREMENTS
+
+Follow the existing repository's conventions and technology stack.
+
+- Reuse existing TypeScript types where appropriate.
+- Avoid duplicate business logic.
+- Use clear service boundaries.
+- Validate all backend inputs.
+- Use Firestore transactions for critical stock operations.
+- Make operations idempotent.
+- Handle concurrent requests safely.
+- Use server timestamps.
+- Add appropriate indexes.
+- Avoid unnecessary dependencies.
+- Keep components maintainable.
+- Avoid large unrelated refactors.
+- Do not weaken existing validation to make tests pass.
+- Do not expose private supplier or purchase-cost data in public APIs.
+- Do not trust client-provided stock quantities or selling prices.
+
+If a feature requires Firebase configuration, deployment permissions, credentials, or infrastructure that are unavailable, implement only what can be safely implemented and clearly document the remaining requirement.
+
+Never simulate successful persistence.
+
+---
+
+# 17. REQUIRED FINAL REPORT
+
+When implementation is complete, provide a detailed report containing:
+
+## A. Audit findings
+Which previously identified issues were confirmed, which were already fixed, and which were not present in the latest code.
+
+## B. Changes implemented
+List every modified or newly created file and explain its purpose.
+
+## C. Data architecture
+Show the final collections and their relationships.
+
+## D. Business logic
+Explain how:
+- Supplier verification works.
+- Inventory batches are received and approved.
+- Stock availability is calculated.
+- FEFO allocation works.
+- COD reservations work.
+- Cancellation and dispatch affect stock.
+- Returns are handled.
+
+## E. Data migration
+Explain how existing products, prices, orders, and offers were preserved.
+
+## F. Testing
+Provide:
+- Tests executed.
+- Passed tests.
+- Failed tests.
+- Tests blocked by missing infrastructure.
+- Any remaining risks.
+
+Do not claim tests passed unless they were actually executed.
+
+## G. Deployment requirements
+List any required:
+- Firestore indexes.
+- Security rule deployments.
+- Environment variables.
+- Scheduled jobs.
+- Database migrations.
+- Manual admin setup.
+
+## H. Remaining work
+Clearly separate:
+- Fully implemented.
+- Implemented but not deployed.
+- Partially implemented.
+- Not implemented.
+
+---
+
+# FINAL INSTRUCTION
+
+Your highest priority is to make ZAWQ's existing commerce foundation reliable before adding more features.
+
+Do not sacrifice the existing product catalog, verified pricing logic, COD security, order integrity, or affiliate functionality to introduce inventory management.
+
+The target architecture must clearly separate:
+
+1. Product identity.
+2. Customer-facing selling price.
+3. Supplier identity and verification.
+4. Physical inventory batches.
+5. Inventory movements.
+6. Order reservations.
+7. Order fulfillment.
+8. External affiliate offers.
+9. External product metadata.
+10. Authenticity evidence.
+
+**Start by auditing the latest repository state and implementing Stage 1. Do not attempt the entire project in one uncontrolled change. Complete each stage, run its relevant tests, document the result, and proceed only when the previous stage is stable.**
+
+Do not ask me to approve routine code changes within the agreed scope. However, stop and explain before destructive migrations, changes to existing business rules, production data writes, or actions requiring external credentials or paid services.

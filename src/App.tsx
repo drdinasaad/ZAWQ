@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Sparkles, ArrowRight, ArrowLeft, Dna, Share2, ArrowUpDown, Search, RotateCcw, X } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { Product, ProductStatus, FilterState, CartItemRecord } from './types';
+import { Product, ProductStatus, FilterState, CartItemRecord, PublicProductInventorySummary } from './types';
 import { INITIAL_PRODUCTS } from './data/products';
 import { Header, TabType } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
@@ -66,11 +66,13 @@ import {
   addItemToCart,
   clearCodCart,
   loadCodCart,
+  lookupInventorySummaryForProduct,
   removeCartItem,
   resolveCodCartItems,
   saveCodCart,
   setCartItemQuantity,
 } from './services/cartService';
+import { fetchPublicInventoryAvailability } from './services/inventoryApiService';
 import { TrendingNowSection } from './components/TrendingNowSection';
 import { TasteDNAOnboardingModal } from './components/TasteDNAOnboardingModal';
 import {
@@ -347,16 +349,49 @@ export default function App() {
   const codCartItems =
     codCartState.scope === activeScope ? codCartState.data : loadCodCart(activeScope);
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
+  const [publicInventoryMap, setPublicInventoryMap] = useState<
+    Record<string, PublicProductInventorySummary>
+  >({});
+  const [inventoryAvailabilityLoaded, setInventoryAvailabilityLoaded] = useState(false);
+
+  const refreshPublicInventoryAvailability = React.useCallback(async () => {
+    const res = await fetchPublicInventoryAvailability();
+    if (!res.ok) {
+      return;
+    }
+    const nextMap: Record<string, PublicProductInventorySummary> = {};
+    for (const summary of res.availability) {
+      nextMap[summary.productId] = summary;
+      nextMap[resolveCanonicalProductId(summary.productId)] = summary;
+    }
+    setPublicInventoryMap(nextMap);
+    setInventoryAvailabilityLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    void refreshPublicInventoryAvailability();
+  }, [refreshPublicInventoryAvailability]);
 
   const codCartSummary = React.useMemo(
-    () => resolveCodCartItems(codCartItems, products),
-    [codCartItems, products]
+    () =>
+      resolveCodCartItems(codCartItems, products, {
+        availabilityByProduct: publicInventoryMap,
+        availabilityLoaded: inventoryAvailabilityLoaded,
+      }),
+    [codCartItems, products, publicInventoryMap, inventoryAvailabilityLoaded]
   );
 
   const handleAddToCodCart = (product: Product) => {
     const targetScope = activeScope;
     const base = codCartState.scope === targetScope ? codCartState.data : loadCodCart(targetScope);
-    const res = addItemToCart(base, product, 1);
+    const verifiedAvailability = lookupInventorySummaryForProduct(
+      publicInventoryMap,
+      product.id
+    );
+    const res = addItemToCart(base, product, 1, {
+      verifiedAvailability,
+      requireVerifiedBatchStock: inventoryAvailabilityLoaded,
+    });
     if (!res.added) {
       setToast({
         message: language === 'ar' ? res.reasonAr || 'تعذر الإضافة للحقيبة' : res.reasonEn || 'Cannot add to bag',
@@ -380,7 +415,10 @@ export default function App() {
   const handleUpdateCodCartQuantity = (productId: string, quantity: number) => {
     const targetScope = activeScope;
     const base = codCartState.scope === targetScope ? codCartState.data : loadCodCart(targetScope);
-    const next = setCartItemQuantity(base, productId, quantity);
+    const avail = lookupInventorySummaryForProduct(publicInventoryMap, productId);
+    const maxUnits =
+      inventoryAvailabilityLoaded && avail?.hasVerifiedStock ? avail.availableUnits : null;
+    const next = setCartItemQuantity(base, productId, quantity, maxUnits);
     const saved = saveCodCart(next, targetScope);
     setCodCartState({ scope: targetScope, data: saved });
   };
@@ -2841,6 +2879,12 @@ export default function App() {
                 ?.quantity ?? 0
             : 0
         }
+        verifiedInventory={
+          detailProduct
+            ? lookupInventorySummaryForProduct(publicInventoryMap, detailProduct.id)
+            : null
+        }
+        inventoryAvailabilityLoaded={inventoryAvailabilityLoaded}
         onAddToCart={handleAddToCodCart}
         onOpenCart={() => {
           setDetailProduct(null);
@@ -3289,6 +3333,8 @@ export default function App() {
           setIsCartDrawerOpen(false);
           setIsAuthModalOpen(true);
         }}
+        onOrderCreated={() => void refreshPublicInventoryAvailability()}
+        onRefreshInventory={() => void refreshPublicInventoryAvailability()}
         language={language}
         theme={theme}
       />

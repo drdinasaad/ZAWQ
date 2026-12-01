@@ -38,14 +38,31 @@ import {
   MapPin,
   AlertTriangle,
   Loader2,
+  Building2,
+  Boxes,
+  ShieldCheck,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { zawqStore, AdminReview } from '../services/store';
-import { CodOrder, CodShippingConfig, Product } from '../types';
+import {
+  CodOrder,
+  CodShippingConfig,
+  InventoryBatch,
+  InventoryMovement,
+  InventoryReservation,
+  Product,
+  ReturnInspectionRecord,
+  Supplier,
+} from '../types';
 import { AddProductModal } from './AddProductModal';
+import { EditProductModal } from './EditProductModal';
 import { FirebaseSyncModal } from './FirebaseSyncModal';
+import { SuppliersTab } from './SuppliersTab';
+import { InventoryTab } from './InventoryTab';
 import { auth, subscribeToProductsFromFirestore } from '../services/firebase';
 import { isVerifiedAffiliateUrl, sanitizeImageUrl, sanitizeMerchantUrl } from '../services/catalogSanitizer';
+import { resolveCanonicalProductId } from '../services/productIdentity';
+import { LOW_STOCK_THRESHOLD_UNITS } from '../shared/inventoryConstants';
 import {
   ALLOWED_ORDER_STATUS_TRANSITIONS,
   COD_ORDER_STATUSES,
@@ -61,24 +78,42 @@ import {
   updateAdminCodShippingConfig,
   UpdateOrderStatusResult,
 } from '../services/orderApiService';
+import {
+  AdminInventoryOverviewResult,
+  AdminInventoryOverviewStats,
+  fetchAdminInventoryOverview,
+  fetchAdminSuppliers,
+  SuppliersListResult,
+} from '../services/inventoryApiService';
 
 type AdminTab =
   | 'overview'
   | 'products'
+  | 'suppliers'
+  | 'inventory'
   | 'orders'
   | 'reviews'
   | 'analytics'
   | 'taste-insights'
   | 'market-reports'
-  | 'ai-insights'
-  | 'inventory';
+  | 'ai-insights';
 
 interface AdminDashboardProps {
   onLogout: () => void;
   onExitToStore: () => void;
   initialTab?: AdminTab;
   initialCodOrders?: CodOrder[];
+  initialSuppliers?: Supplier[];
+  initialInventoryOverview?: {
+    overview: AdminInventoryOverviewStats;
+    batches: InventoryBatch[];
+    movements: InventoryMovement[];
+    reservations: InventoryReservation[];
+    returnInspections: ReturnInspectionRecord[];
+  } | null;
   loadOrdersImpl?: () => Promise<OrdersListResult>;
+  loadSuppliersImpl?: () => Promise<SuppliersListResult>;
+  loadInventoryOverviewImpl?: () => Promise<AdminInventoryOverviewResult>;
   updateOrderStatusImpl?: (
     orderId: string,
     payload: { status: CodOrderStatus; note?: string; trackingNumber?: string }
@@ -100,7 +135,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onExitToStore,
   initialTab = 'overview',
   initialCodOrders,
+  initialSuppliers,
+  initialInventoryOverview,
   loadOrdersImpl,
+  loadSuppliersImpl,
+  loadInventoryOverviewImpl,
   updateOrderStatusImpl,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
@@ -117,6 +156,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [draftTrackingNumber, setDraftTrackingNumber] = useState<string>('');
   const [draftStatusNote, setDraftStatusNote] = useState<string>('');
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+
+  const [suppliers, setSuppliers] = useState<Supplier[]>(initialSuppliers ?? []);
+  const [inventoryOverview, setInventoryOverview] = useState<AdminInventoryOverviewStats | null>(
+    initialInventoryOverview?.overview ?? null
+  );
+  const [inventoryProductFilter, setInventoryProductFilter] = useState<string>('');
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
 
   const [shippingConfig, setShippingConfig] = useState<CodShippingConfig | null>(null);
   const [shippingFeeDraft, setShippingFeeDraft] = useState<string>('65');
@@ -164,6 +210,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setOrdersLoading(false);
   }, [loadOrdersImpl]);
 
+  const loadLiveSuppliers = React.useCallback(async () => {
+    const loader = loadSuppliersImpl ?? (() => fetchAdminSuppliers());
+    const res = await loader();
+    if (res.ok) {
+      setSuppliers(res.suppliers);
+    }
+  }, [loadSuppliersImpl]);
+
+  const loadLiveInventoryOverview = React.useCallback(async () => {
+    const loader = loadInventoryOverviewImpl ?? (() => fetchAdminInventoryOverview());
+    const res = await loader();
+    if (res.ok && res.overview) {
+      setInventoryOverview(res.overview);
+    }
+  }, [loadInventoryOverviewImpl]);
+
   const loadLiveShippingConfig = React.useCallback(async () => {
     const res = await fetchCodShippingConfig();
     if (res.ok && res.shippingConfig) {
@@ -193,18 +255,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, []);
 
   useEffect(() => {
-    if (initialCodOrders !== undefined) {
-      return;
-    }
     if (typeof window === 'undefined') {
       return;
     }
-    if (!loadOrdersImpl && !auth.currentUser) {
-      return;
+    if (initialCodOrders === undefined && (loadOrdersImpl || auth.currentUser)) {
+      void loadLiveCodOrders();
+      void loadLiveShippingConfig();
     }
-    void loadLiveCodOrders();
-    void loadLiveShippingConfig();
-  }, [initialCodOrders, loadOrdersImpl, loadLiveCodOrders, loadLiveShippingConfig]);
+    if (initialSuppliers === undefined && (loadSuppliersImpl || auth.currentUser)) {
+      void loadLiveSuppliers();
+    }
+    if (initialInventoryOverview === undefined && (loadInventoryOverviewImpl || auth.currentUser)) {
+      void loadLiveInventoryOverview();
+    }
+  }, [
+    initialCodOrders,
+    initialSuppliers,
+    initialInventoryOverview,
+    loadOrdersImpl,
+    loadSuppliersImpl,
+    loadInventoryOverviewImpl,
+    loadLiveCodOrders,
+    loadLiveSuppliers,
+    loadLiveInventoryOverview,
+    loadLiveShippingConfig,
+  ]);
 
   const selectedOrder = React.useMemo(
     () => orders.find((o) => o.id === selectedOrderId) ?? null,
@@ -317,6 +392,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     showToast(`Shipping fee updated to ${res.shippingConfig.shippingFeeEgp} EGP`);
   };
 
+  const getVerifiedBatchUnits = React.useCallback(
+    (productId: string): number | null => {
+      if (!inventoryOverview) return null;
+      const canonical = resolveCanonicalProductId(productId);
+      if (typeof inventoryOverview.availableUnitsByProduct[productId] === 'number') {
+        return inventoryOverview.availableUnitsByProduct[productId];
+      }
+      if (typeof inventoryOverview.availableUnitsByProduct[canonical] === 'number') {
+        return inventoryOverview.availableUnitsByProduct[canonical];
+      }
+      return 0;
+    },
+    [inventoryOverview]
+  );
+
+  const navigateToProductBatches = React.useCallback((productId: string) => {
+    setInventoryProductFilter(productId);
+    setActiveTab('inventory');
+  }, []);
+
   // Filtered Products
   const filteredProducts = products.filter((p) => {
     if (brandFilter !== 'All' && p.brand !== brandFilter) return false;
@@ -325,9 +420,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (statusFilter === 'Active' && !isInStock) return false;
     if (statusFilter === 'Out of Stock' && !isOutOfStock) return false;
     if (statusFilter === 'Unverified' && (isInStock || isOutOfStock)) return false;
+    if (statusFilter === 'Price Verified' && !(p.priceVerified && p.priceSource)) return false;
+    if (statusFilter === 'Estimated Price' && Boolean(p.priceVerified && p.priceSource)) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
-    return p.name.toLowerCase().includes(q) || p.brand.toLowerCase().includes(q);
+    return (
+      p.name.toLowerCase().includes(q) ||
+      p.brand.toLowerCase().includes(q) ||
+      p.id.toLowerCase().includes(q)
+    );
   });
 
   const totalPages = Math.ceil(filteredProducts.length / itemsPerPage) || 1;
@@ -388,6 +489,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span>Products</span>
               <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-600 font-mono">
                 {products.length}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('suppliers')}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-all cursor-pointer ${
+                activeTab === 'suppliers'
+                  ? 'bg-slate-900 text-white font-bold shadow-sm'
+                  : 'hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <Building2 className="w-4 h-4" />
+              <span>Suppliers</span>
+              <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-600 font-mono">
+                {suppliers.length}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('inventory')}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-all cursor-pointer ${
+                activeTab === 'inventory'
+                  ? 'bg-slate-900 text-white font-bold shadow-sm'
+                  : 'hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <Boxes className="w-4 h-4" />
+              <span>Inventory</span>
+              <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-50 text-emerald-700 font-bold font-mono">
+                {inventoryOverview ? inventoryOverview.totalAvailableUnits : '—'}
               </span>
             </button>
 
@@ -562,6 +693,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {[
             { id: 'overview', label: 'Overview' },
             { id: 'products', label: `Products (${products.length})` },
+            { id: 'suppliers', label: `Suppliers (${suppliers.length})` },
+            {
+              id: 'inventory',
+              label: `Inventory (${inventoryOverview ? inventoryOverview.totalAvailableUnits : '—'})`,
+            },
             { id: 'orders', label: `Orders (${pendingOrdersCount})` },
             { id: 'reviews', label: `Reviews (${reviews.filter((r) => r.status === 'Pending').length})` },
             { id: 'analytics', label: 'Analytics' },
@@ -637,6 +773,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="text-lg font-bold text-slate-900 truncate">RETINOL SERUM</div>
                   <span className="text-[10px] text-emerald-600 font-semibold">growth &uarr; 19%</span>
                 </div>
+              </div>
+            </div>
+
+            {/* Live Supply Chain & Verified Inventory Snapshot */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="flex items-center gap-2">
+                  <Boxes className="w-4 h-4 text-emerald-600" />
+                  <div>
+                    <div className="font-bold text-slate-900">Verified Physical Stock</div>
+                    <div className="text-[11px] text-slate-500 font-mono">
+                      {inventoryOverview
+                        ? `${inventoryOverview.totalAvailableUnits} sellable units · ${inventoryOverview.productsWithVerifiedStock}/${inventoryOverview.totalCatalogProducts} SKUs stocked`
+                        : 'Open Inventory tab to inspect live batches'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-[#D4AF37]" />
+                  <div>
+                    <div className="font-bold text-slate-900">Suppliers</div>
+                    <div className="text-[11px] text-slate-500 font-mono">
+                      {suppliers.filter((s) => s.verificationStatus === 'verified' && s.isActive).length}{' '}
+                      verified active · {suppliers.length} total
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('suppliers')}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 font-semibold hover:bg-slate-50 cursor-pointer"
+                >
+                  Manage Suppliers
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('inventory')}
+                  className="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800 cursor-pointer"
+                >
+                  Open Inventory
+                </button>
               </div>
             </div>
 
@@ -764,7 +944,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div>
                 <h1 className="text-2xl font-bold font-serif-brand text-slate-900">Products</h1>
                 <p className="text-xs text-slate-500">
-                  Manage your product catalog, add new products, and update sample availability.
+                  Manage local catalog metadata, price verification status, and inspect real batch inventory.
                 </p>
               </div>
 
@@ -774,7 +954,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="px-3 sm:px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-amber-100/80 hover:from-amber-100 hover:to-amber-200 border border-amber-300 text-amber-950 font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer transition-all hover:scale-[1.02]"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                  <span>⚡ Sync 109 Products (JSON & Firestore)</span>
+                  <span>Catalog Sync &amp; Validation (109 JSON)</span>
                 </button>
 
                 <button
@@ -820,7 +1000,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="py-1.5 px-3 rounded-xl border border-slate-200 bg-white cursor-pointer max-w-full"
                 >
                   <option value="All">All Status</option>
-                  <option value="Active">Active</option>
+                  <option value="Price Verified">Price Verified</option>
+                  <option value="Estimated Price">Estimated Price</option>
+                  <option value="Active">Legacy Active Flag</option>
                   <option value="Out of Stock">Out of Stock</option>
                   <option value="Unverified">Unverified</option>
                 </select>
@@ -841,87 +1023,159 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <th className="py-3 px-4">Name</th>
                       <th className="py-3 px-4">Brand</th>
                       <th className="py-3 px-4">Est. Sample (EGP)</th>
-                      <th className="py-3 px-4">Est. Full Price</th>
-                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4">Est. Full Price &amp; Verification</th>
+                      <th className="py-3 px-4">Verified Batch Stock</th>
                       <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {paginatedProducts.map((p) => (
-                      <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-3 px-4">
-                          <div className="w-10 h-12 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 flex items-center justify-center">
-                            {sanitizeImageUrl(p.imageUrl) ? (
-                              <img src={sanitizeImageUrl(p.imageUrl)} alt={p.name} className="w-full h-full object-cover" />
-                            ) : (
-                              <Package className="w-4 h-4 text-slate-400" />
+                    {paginatedProducts.map((p) => {
+                      const batchUnits = getVerifiedBatchUnits(p.id);
+                      const hasVerifiedPrice = Boolean(
+                        p.priceVerified &&
+                          p.priceSource &&
+                          typeof p.priceEgp === 'number' &&
+                          p.priceEgp > 0
+                      );
+                      const isCodEligible =
+                        hasVerifiedPrice && (batchUnits === null || batchUnits > 0);
+                      return (
+                        <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-3 px-4">
+                            <div className="w-10 h-12 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 flex items-center justify-center">
+                              {sanitizeImageUrl(p.imageUrl) ? (
+                                <img src={sanitizeImageUrl(p.imageUrl)} alt={p.name} className="w-full h-full object-cover" />
+                              ) : (
+                                <Package className="w-4 h-4 text-slate-400" />
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="font-bold text-slate-900">{p.name}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {p.size} • {p.category} · <span className="font-mono">{p.id}</span>
+                            </div>
+                            {!isCodEligible && (
+                              <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-bold">
+                                <AlertTriangle className="w-3 h-3" />
+                                <span>Not COD Eligible</span>
+                              </span>
                             )}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900">{p.name}</div>
-                          <div className="text-[10px] text-slate-400">{p.size} • {p.category}</div>
-                        </td>
-                        <td className="py-3 px-4 font-medium text-slate-700">{p.brand}</td>
-                        <td className="py-3 px-4 font-mono font-bold text-[#D4AF37]">
-                          {typeof p.samplePriceEgp === 'number'
-                            ? `${p.samplePriceEgp} EGP${p.priceVerified ? '' : ' (est.)'}`
-                            : 'Unavailable'}
-                        </td>
-                        <td className="py-3 px-4 font-mono text-slate-600">
-                          {typeof p.priceEgp === 'number'
-                            ? `${p.priceEgp} EGP${p.priceVerified ? '' : ' (est.)'}`
-                            : 'Unavailable'}
-                        </td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                              p.availabilityStatus === 'in_stock' || p.inStock === true
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : p.availabilityStatus === 'out_of_stock' || p.inStock === false
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                : 'bg-slate-100 text-slate-600 border border-slate-200'
-                            }`}
-                          >
-                            {p.availabilityStatus === 'in_stock' || p.inStock === true
-                              ? 'Active'
-                              : p.availabilityStatus === 'out_of_stock' || p.inStock === false
-                              ? 'Out of Stock'
-                              : 'Unverified'}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              onClick={() => {
-                                const merchantUrl = sanitizeMerchantUrl(p.amazonUrl);
-                                if (isVerifiedAffiliateUrl(p) && merchantUrl) {
-                                  navigator.clipboard.writeText(merchantUrl);
-                                  showToast('Verified affiliate link copied!');
-                                } else if (merchantUrl) {
-                                  navigator.clipboard.writeText(merchantUrl);
-                                  showToast('Merchant product link copied!');
-                                } else {
-                                  navigator.clipboard.writeText(window.location.origin);
-                                  showToast('No verified merchant link — copied catalog link');
-                                }
-                              }}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-                              title={sanitizeMerchantUrl(p.amazonUrl) ? 'Copy Merchant Link' : 'No Verified Merchant Link'}
-                            >
-                              <ExternalLink className="w-4 h-4" />
-                            </button>
-                            <button
-                              onClick={() => handleDeleteProduct(p.id, p.name)}
-                              className="p-1.5 rounded-lg text-rose-400 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
-                              title="Delete Product"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="py-3 px-4 font-medium text-slate-700">{p.brand}</td>
+                          <td className="py-3 px-4 font-mono font-bold text-[#D4AF37]">
+                            {typeof p.samplePriceEgp === 'number'
+                              ? `${p.samplePriceEgp} EGP${p.priceVerified ? '' : ' (est.)'}`
+                              : 'Unavailable'}
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="font-mono text-slate-900 font-bold">
+                              {typeof p.priceEgp === 'number'
+                                ? `${p.priceEgp} EGP${p.priceVerified ? '' : ' (est.)'}`
+                                : 'Unavailable'}
+                            </div>
+                            {hasVerifiedPrice ? (
+                              <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                                <ShieldCheck className="w-3 h-3" />
+                                <span>Verified Merchant</span>
+                              </div>
+                            ) : (
+                              <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                                Estimated (COD Blocked)
+                              </div>
+                            )}
+                            {p.priceSource && (
+                              <div className="text-[10px] text-slate-400 mt-0.5 truncate max-w-[180px]">
+                                {p.priceSource}
+                                {p.lastVerifiedAt ? ` · ${p.lastVerifiedAt.slice(0, 10)}` : ''}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            {batchUnits === null ? (
+                              <div className="space-y-1">
+                                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                                  Batch Check Pending
+                                </span>
+                                <div className="text-[10px] text-slate-400">
+                                  Legacy flag:{' '}
+                                  {p.availabilityStatus === 'in_stock' || p.inStock === true
+                                    ? 'inStock=true (unverified)'
+                                    : 'out'}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="space-y-1">
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                    batchUnits > LOW_STOCK_THRESHOLD_UNITS
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : batchUnits > 0
+                                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                      : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                  }`}
+                                >
+                                  {batchUnits} sellable unit(s)
+                                </span>
+                                {batchUnits === 0 && (p.availabilityStatus === 'in_stock' || p.inStock === true) && (
+                                  <div className="text-[10px] text-amber-700 font-semibold">
+                                    0 physical batches (legacy flag ignored)
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingProduct(p)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                                title="Edit Product & Price Verification"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => navigateToProductBatches(p.id)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-[#D4AF37] hover:bg-amber-50 cursor-pointer"
+                                title="View Stock Batches"
+                              >
+                                <Boxes className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const merchantUrl = sanitizeMerchantUrl(p.amazonUrl);
+                                  if (isVerifiedAffiliateUrl(p) && merchantUrl) {
+                                    navigator.clipboard.writeText(merchantUrl);
+                                    showToast('Verified affiliate link copied!');
+                                  } else if (merchantUrl) {
+                                    navigator.clipboard.writeText(merchantUrl);
+                                    showToast('Merchant product link copied!');
+                                  } else {
+                                    navigator.clipboard.writeText(window.location.origin);
+                                    showToast('No verified merchant link — copied catalog link');
+                                  }
+                                }}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                title={sanitizeMerchantUrl(p.amazonUrl) ? 'Copy Merchant Link' : 'No Verified Merchant Link'}
+                              >
+                                <ExternalLink className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteProduct(p.id, p.name)}
+                                className="p-1.5 rounded-lg text-rose-400 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                title="Delete Product"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -955,6 +1209,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* TAB 2B: PRIVATE SUPPLIER DIRECTORY */}
+        {activeTab === 'suppliers' && (
+          <SuppliersTab
+            products={products}
+            searchQuery={searchQuery}
+            onShowToast={showToast}
+            onSuppliersUpdated={setSuppliers}
+            onNavigateToProductBatches={navigateToProductBatches}
+            initialSuppliers={initialSuppliers}
+            loadSuppliersImpl={loadSuppliersImpl}
+          />
+        )}
+
+        {/* TAB 2C: VERIFIED PHYSICAL BATCH INVENTORY */}
+        {activeTab === 'inventory' && (
+          <InventoryTab
+            products={products}
+            suppliers={suppliers}
+            searchQuery={searchQuery}
+            initialProductFilter={inventoryProductFilter}
+            onShowToast={showToast}
+            onOverviewLoaded={setInventoryOverview}
+            initialOverviewData={initialInventoryOverview}
+            loadOverviewImpl={loadInventoryOverviewImpl}
+          />
         )}
 
         {/* TAB 3: LIVE CASH-ON-DELIVERY ORDERS */}
@@ -1870,7 +2151,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         isOpen={isAddProductOpen}
         onClose={() => setIsAddProductOpen(false)}
         onProductAdded={(newProd) => {
-          showToast(`Added ${newProd.name} to Firestore Catalog! ✨`);
+          showToast(
+            `Saved ${newProd.name} to local catalog cache only (not uploaded to Firestore).`
+          );
+        }}
+      />
+
+      {/* EDIT PRODUCT MODAL */}
+      <EditProductModal
+        product={editingProduct}
+        verifiedBatchUnits={editingProduct ? getVerifiedBatchUnits(editingProduct.id) : null}
+        onClose={() => setEditingProduct(null)}
+        onManageBatches={(productId) => navigateToProductBatches(productId)}
+        onProductUpdated={(updated) => {
+          setProducts(zawqStore.getProducts());
+          showToast(
+            `Updated ${updated.name} in local catalog cache only (not uploaded to Firestore).`
+          );
         }}
       />
 
@@ -1878,9 +2175,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <FirebaseSyncModal
         isOpen={isFirebaseSyncOpen}
         onClose={() => setIsFirebaseSyncOpen(false)}
-        onSuccess={(count) => {
+        onSuccess={(count, target) => {
           setProducts(zawqStore.getProducts());
-          showToast(`Successfully synced ${count} products to catalog! ✨`);
+          showToast(
+            target === 'firestore'
+              ? `Uploaded ${count} products to Firestore catalog.`
+              : `Saved ${count} products to local catalog cache only (not uploaded to Firestore).`
+          );
         }}
       />
 

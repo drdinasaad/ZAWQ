@@ -1,5 +1,10 @@
 import { MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS, roundCurrencyEgp } from '../shared/orderConstants';
-import { CartItemRecord, Product, ResolvedCartItem } from '../types';
+import {
+  CartItemRecord,
+  Product,
+  PublicProductInventorySummary,
+  ResolvedCartItem,
+} from '../types';
 import { evaluateFullSizeCodEligibility } from './orderEligibility';
 import { findProductByIdOrAlias, resolveCanonicalProductId } from './productIdentity';
 import {
@@ -13,9 +18,22 @@ import {
   writeScopedJson,
 } from './userStorage';
 
-function clampCartQuantity(quantity: number): number {
+function clampCartQuantity(quantity: number, maxUnits?: number | null): number {
   if (!Number.isFinite(quantity)) return 1;
-  return Math.min(Math.max(Math.floor(quantity), 1), MAX_ITEM_QUANTITY);
+  const maxAllowed =
+    typeof maxUnits === 'number' && Number.isFinite(maxUnits) && maxUnits > 0
+      ? Math.min(Math.floor(maxUnits), MAX_ITEM_QUANTITY)
+      : MAX_ITEM_QUANTITY;
+  return Math.min(Math.max(Math.floor(quantity), 1), maxAllowed);
+}
+
+export function lookupInventorySummaryForProduct(
+  availabilityByProduct: Record<string, PublicProductInventorySummary> | null | undefined,
+  productId: string
+): PublicProductInventorySummary | null {
+  if (!availabilityByProduct) return null;
+  const canonicalId = resolveCanonicalProductId(productId);
+  return availabilityByProduct[canonicalId] ?? availabilityByProduct[productId] ?? null;
 }
 
 export function sanitizeCartRecords(raw: unknown): CartItemRecord[] {
@@ -77,12 +95,31 @@ export function clearCodCart(
   removeScopedKey(scope, USER_SCOPED_KEYS.COD_CART, storage);
 }
 
+export interface AddCartItemOptions {
+  verifiedAvailability?: PublicProductInventorySummary | null;
+  requireVerifiedBatchStock?: boolean;
+}
+
 export function addItemToCart(
   cart: CartItemRecord[],
   product: Product,
-  quantityDelta = 1
+  quantityDelta = 1,
+  options?: AddCartItemOptions
 ): { items: CartItemRecord[]; added: boolean; reasonCode?: string; reasonEn?: string; reasonAr?: string } {
-  const eligibility = evaluateFullSizeCodEligibility(product);
+  const canonicalId = resolveCanonicalProductId(product.id);
+  const delta = clampCartQuantity(quantityDelta);
+  const existingIdx = cart.findIndex(
+    (entry) => resolveCanonicalProductId(entry.productId) === canonicalId
+  );
+  const currentQty = existingIdx >= 0 ? cart[existingIdx].quantity : 0;
+  const targetQty = currentQty + delta;
+
+  const eligibility = evaluateFullSizeCodEligibility(product, {
+    verifiedAvailability: options?.verifiedAvailability,
+    requireVerifiedBatchStock: options?.requireVerifiedBatchStock,
+    requestedQuantity: targetQty,
+  });
+
   if (!eligibility.eligible) {
     return {
       items: cart,
@@ -93,17 +130,13 @@ export function addItemToCart(
     };
   }
 
-  const canonicalId = resolveCanonicalProductId(product.id);
-  const delta = clampCartQuantity(quantityDelta);
-  const existingIdx = cart.findIndex(
-    (entry) => resolveCanonicalProductId(entry.productId) === canonicalId
-  );
-
   if (existingIdx >= 0) {
+    const nextQty = clampCartQuantity(
+      targetQty,
+      eligibility.availableUnits ?? undefined
+    );
     const next = cart.map((entry, idx) =>
-      idx === existingIdx
-        ? { ...entry, quantity: clampCartQuantity(entry.quantity + delta) }
-        : entry
+      idx === existingIdx ? { ...entry, quantity: nextQty } : entry
     );
     return { items: next, added: true };
   }
@@ -132,7 +165,8 @@ export function addItemToCart(
 export function setCartItemQuantity(
   cart: CartItemRecord[],
   productId: string,
-  nextQuantity: number
+  nextQuantity: number,
+  maxAvailableUnits?: number | null
 ): CartItemRecord[] {
   const canonicalTarget = resolveCanonicalProductId(productId);
   if (!Number.isFinite(nextQuantity) || nextQuantity <= 0) {
@@ -140,7 +174,7 @@ export function setCartItemQuantity(
       (entry) => resolveCanonicalProductId(entry.productId) !== canonicalTarget
     );
   }
-  const clamped = clampCartQuantity(nextQuantity);
+  const clamped = clampCartQuantity(nextQuantity, maxAvailableUnits);
   return cart.map((entry) =>
     resolveCanonicalProductId(entry.productId) === canonicalTarget
       ? { ...entry, quantity: clamped }
@@ -165,13 +199,28 @@ export interface CodCartSummary {
   allEligible: boolean;
 }
 
+export interface ResolveCodCartOptions {
+  availabilityByProduct?: Record<string, PublicProductInventorySummary> | null;
+  availabilityLoaded?: boolean;
+}
+
 export function resolveCodCartItems(
   cart: CartItemRecord[],
-  catalog: Product[]
+  catalog: Product[],
+  options?: ResolveCodCartOptions
 ): CodCartSummary {
   const items: ResolvedCartItem[] = cart.map((entry) => {
     const product = findProductByIdOrAlias(catalog, entry.productId) ?? null;
-    const eligibility = evaluateFullSizeCodEligibility(product);
+    const lookupId = product?.id ?? entry.productId;
+    const verifiedAvailability = lookupInventorySummaryForProduct(
+      options?.availabilityByProduct,
+      lookupId
+    );
+    const eligibility = evaluateFullSizeCodEligibility(product, {
+      verifiedAvailability,
+      requireVerifiedBatchStock: Boolean(options?.availabilityLoaded),
+      requestedQuantity: entry.quantity,
+    });
     const unitPriceEgp =
       eligibility.eligible && typeof eligibility.verifiedUnitPriceEgp === 'number'
         ? roundCurrencyEgp(eligibility.verifiedUnitPriceEgp)
@@ -180,7 +229,7 @@ export function resolveCodCartItems(
       unitPriceEgp !== null ? roundCurrencyEgp(unitPriceEgp * entry.quantity) : null;
 
     return {
-      productId: product?.id ?? entry.productId,
+      productId: lookupId,
       quantity: entry.quantity,
       product,
       eligible: eligibility.eligible,
@@ -189,6 +238,9 @@ export function resolveCodCartItems(
       reasonAr: eligibility.reasonAr,
       unitPriceEgp,
       lineTotalEgp,
+      availableUnits:
+        eligibility.availableUnits ?? verifiedAvailability?.availableUnits ?? null,
+      verifiedBatchStock: eligibility.verifiedBatchStock ?? Boolean(verifiedAvailability?.hasVerifiedStock),
     };
   });
 

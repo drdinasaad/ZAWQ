@@ -1913,6 +1913,155 @@ describe('ZAWQ Firestore Security Rules - Phase 1.5 Local Emulator Test Suite', 
       })
     );
   });
-});
 
+  it('Edge Case #17: isolates suppliers, inventory_batches, inventory_movements, inventory_reservations, and return_inspections to verified admin reads and server Admin SDK writes only', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    const userDb = testEnv
+      .authenticatedContext('user_1', { email: 'user1@example.com', email_verified: true })
+      .firestore();
+    const unverifiedAdminDb = testEnv
+      .authenticatedContext('spoof_admin', { email: 'dinasaad808@gmail.com', email_verified: false })
+      .firestore();
+    const adminDb = testEnv
+      .authenticatedContext('admin_1', { email: 'dinasaad808@gmail.com', email_verified: true })
+      .firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const bypassDb = ctx.firestore();
+      const now = new Date().toISOString();
+      await setDoc(doc(bypassDb, 'suppliers', 'sup_1'), {
+        id: 'sup_1',
+        name: 'Official Distributor EG',
+        businessName: 'Official Distributor Co.',
+        contactPerson: 'Mona',
+        phone: '01012345678',
+        email: 'supply@example.com',
+        address: 'Cairo',
+        supplierType: 'authorized_distributor',
+        verificationStatus: 'verified',
+        documents: [],
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: 'admin_1',
+      });
+      await setDoc(doc(bypassDb, 'inventory_batches', 'batch_1'), {
+        id: 'batch_1',
+        productId: 'p1',
+        supplierId: 'sup_1',
+        supplierInvoiceReference: 'INV-100',
+        batchNumber: 'LOT-2026-A',
+        quantityReceived: 10,
+        quantityAvailable: 10,
+        quantityReserved: 0,
+        quantityDispatched: 0,
+        quantityQuarantined: 0,
+        purchaseCostEgp: 350,
+        status: 'available',
+        inspectionStatus: 'approved',
+        receivedAt: now,
+        receivedBy: 'admin_1',
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(bypassDb, 'inventory_movements', 'mov_1'), {
+        id: 'mov_1',
+        batchId: 'batch_1',
+        productId: 'p1',
+        movementType: 'stock_received',
+        quantity: 10,
+        previousQuantity: 0,
+        newQuantity: 10,
+        reason: 'Initial shipment',
+        performedBy: 'admin_1',
+        createdAt: now,
+      });
+      await setDoc(doc(bypassDb, 'inventory_reservations', 'res_1'), {
+        id: 'res_1',
+        orderId: 'order_1',
+        productId: 'p1',
+        batchId: 'batch_1',
+        quantity: 1,
+        status: 'active',
+        reservedAt: now,
+        expiresAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(bypassDb, 'return_inspections', 'ret_1'), {
+        id: 'ret_1',
+        orderId: 'order_1',
+        productId: 'p1',
+        batchId: 'batch_1',
+        quantity: 1,
+        status: 'pending_inspection',
+        reason: 'Customer refused parcel',
+        createdBy: 'admin_1',
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    const restrictedTargets: Array<[string, string]> = [
+      ['suppliers', 'sup_1'],
+      ['inventory_batches', 'batch_1'],
+      ['inventory_movements', 'mov_1'],
+      ['inventory_reservations', 'res_1'],
+      ['return_inspections', 'ret_1'],
+    ];
+
+    // Public, standard users, and unverified admin spoofs cannot read or list
+    for (const badDb of [anonDb, userDb, unverifiedAdminDb]) {
+      for (const [colName, docId] of restrictedTargets) {
+        await assertFails(getDoc(doc(badDb, colName, docId)));
+        await assertFails(getDocs(collection(badDb, colName)));
+      }
+    }
+
+    // Verified admin CAN read & list private supplier/inventory records
+    for (const [colName, docId] of restrictedTargets) {
+      await assertSucceeds(getDoc(doc(adminDb, colName, docId)));
+      await assertSucceeds(getDocs(collection(adminDb, colName)));
+    }
+
+    // Even verified admin cannot write directly from client SDK (must use server Admin SDK APIs)
+    for (const actorDb of [anonDb, userDb, adminDb]) {
+      for (const [colName, docId] of restrictedTargets) {
+        await assertFails(
+          setDoc(doc(actorDb, colName, `${docId}_forged`), { id: `${docId}_forged` })
+        );
+        await assertFails(updateDoc(doc(actorDb, colName, docId), { tampered: true }));
+        await assertFails(deleteDoc(doc(actorDb, colName, docId)));
+      }
+    }
+
+    // Product forward-compatible barcode fields allowed with strict validation for verified admin
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'products', 'p_barcode_ok'), {
+        id: 'p_barcode_ok',
+        name: 'Effaclar Gel',
+        brand: 'La Roche-Posay',
+        category: 'Skincare',
+        barcode: '3337872411991',
+        gtinType: 'EAN-13',
+        normalizedBarcode: '3337872411991',
+        externalMetadataSource: {
+          provider: 'open_beauty_facts',
+          externalId: '3337872411991',
+          attribution: 'Open Beauty Facts (ODbL)',
+          syncedAt: '2026-11-30T00:00:00.000Z',
+        },
+      })
+    );
+    await assertFails(
+      setDoc(doc(adminDb, 'products', 'p_barcode_bad'), {
+        id: 'p_barcode_bad',
+        name: 'Bad Barcode',
+        brand: 'Brand',
+        category: 'Skincare',
+        normalizedBarcode: 'NOT_DIGITS',
+      })
+    );
+  });
+});
 

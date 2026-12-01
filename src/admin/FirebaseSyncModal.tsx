@@ -4,20 +4,21 @@ import {
   Database,
   CloudUpload,
   CheckCircle2,
+  XCircle,
+  AlertTriangle,
   Terminal,
   Copy,
   Check,
   Sparkles,
   RefreshCw,
-  ExternalLink,
   Layers,
-  ArrowRight
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import {
   syncProductsToLocalCatalog,
   uploadProductsToFirestoreClient,
-  convertRawJsonToAppProducts
+  validateCatalogUploadPayloads,
+  convertRawJsonToAppProducts,
+  PHASE_17B_VALIDATION_ONLY,
 } from '../services/firebaseUploader';
 import { db as defaultAppDb, auth, FIRESTORE_DATABASE_ID } from '../services/firebase';
 import { verifyFirebaseAdminAccess } from '../services/adminAuthService';
@@ -25,8 +26,14 @@ import { verifyFirebaseAdminAccess } from '../services/adminAuthService';
 interface FirebaseSyncModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: (count: number) => void;
+  onSuccess: (count: number, target?: 'local' | 'firestore') => void;
 }
+
+type SyncBannerState =
+  | { kind: 'local_saved'; message: string }
+  | { kind: 'validated_only'; message: string }
+  | { kind: 'firestore_uploaded'; message: string }
+  | { kind: 'error'; message: string };
 
 export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
   isOpen,
@@ -35,10 +42,9 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'quick' | 'client' | 'admin'>('quick');
   const [isProcessing, setIsProcessing] = useState(false);
-  const [progress, setProgress] = useState({ current: 0, total: 109, lastItem: '' });
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [uploadLog, setUploadLog] = useState<string[]>([]);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<SyncBannerState | null>(null);
 
   if (!isOpen) return null;
 
@@ -52,16 +58,16 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
     setIsProcessing(true);
     try {
       const res = syncProductsToLocalCatalog();
-      confetti({
-        particleCount: 80,
-        spread: 70,
-        origin: { y: 0.6 },
-        colors: ['#D4AF37', '#F3E5AB', '#10B981'],
+      setStatusBanner({
+        kind: 'local_saved',
+        message: `Saved ${res.count} products to your local browser catalog cache only (stored in localStorage; not uploaded to Firestore).`,
       });
-      setStatusMessage(`Successfully imported all ${res.count} products into your live catalog and local cache!`);
-      onSuccess(res.count);
+      onSuccess(res.count, 'local');
     } catch (e) {
-      setStatusMessage(`Sync error: ${e instanceof Error ? e.message : String(e)}`);
+      setStatusBanner({
+        kind: 'error',
+        message: `Local catalog sync failed: ${e instanceof Error ? e.message : String(e)}`,
+      });
     } finally {
       setIsProcessing(false);
     }
@@ -69,7 +75,7 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
 
   const handleClientFirestoreUpload = async () => {
     setIsProcessing(true);
-    setStatusMessage(null);
+    setStatusBanner(null);
     setUploadLog(['Checking Firebase verified administrator session...']);
 
     try {
@@ -80,33 +86,51 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
             ? 'Your Firebase account email is not verified. Verify your email before writing catalog data.'
             : 'Verified Firebase admin session required (dinasaad808@gmail.com or /admins/{uid}).';
         setUploadLog((prev) => [...prev, `Blocked: ${reasonMsg}`]);
-        setStatusMessage(reasonMsg);
+        setStatusBanner({ kind: 'error', message: `Authorization failed: ${reasonMsg}` });
         return;
       }
 
       setUploadLog((prev) => [
         ...prev,
         `Verified admin: ${auth.currentUser?.email || auth.currentUser?.uid}`,
-        `Using centralized Firestore database '${FIRESTORE_DATABASE_ID}'.`,
-        `Uploading ${rawProducts.length} items to 'products' collection in batches of 400...`,
+        `Target Firestore database '${FIRESTORE_DATABASE_ID}'.`,
+        `Validating ${rawProducts.length} canonical catalog payloads...`,
       ]);
 
+      const validation = validateCatalogUploadPayloads();
+      setUploadLog((prev) => [
+        ...prev,
+        `Validated ${validation.count} canonical payloads successfully.`,
+      ]);
+
+      if (PHASE_17B_VALIDATION_ONLY) {
+        setUploadLog((prev) => [
+          ...prev,
+          'Validation-only safeguard active: zero Firestore writes executed.',
+        ]);
+        setStatusBanner({
+          kind: 'validated_only',
+          message: `Validated ${validation.count} canonical product payloads successfully. Browser Firestore writes are locked in validation-only mode — no Firestore documents were modified.`,
+        });
+        return;
+      }
+
       const res = await uploadProductsToFirestoreClient(defaultAppDb, (current, total, lastItem) => {
-        setProgress({ current, total, lastItem });
         setUploadLog((prev) => [...prev, `[Batch committed] ${current}/${total}: ${lastItem}`]);
       });
 
-      confetti({
-        particleCount: 100,
-        spread: 80,
-        origin: { y: 0.5 },
+      setStatusBanner({
+        kind: 'firestore_uploaded',
+        message: `Uploaded ${res.totalUploaded} products to Firestore 'products' collection.`,
       });
-
-      setStatusMessage(`Successfully uploaded ${res.totalUploaded} products directly to Firestore 'products' collection!`);
-      onSuccess(res.totalUploaded);
+      onSuccess(res.totalUploaded, 'firestore');
     } catch (err) {
-      setUploadLog((prev) => [...prev, `Error: ${err instanceof Error ? err.message : String(err)}`]);
-      setStatusMessage(`Upload failed. Confirm verified admin access or use the Node.js Admin script.`);
+      const msg = err instanceof Error ? err.message : String(err);
+      setUploadLog((prev) => [...prev, `Error: ${msg}`]);
+      setStatusBanner({
+        kind: 'error',
+        message: `Failed to synchronize with Firestore: ${msg}`,
+      });
     } finally {
       setIsProcessing(false);
     }
@@ -152,7 +176,7 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-500">
-              Upload all {rawProducts.length} catalog products from your JSON file into your Firebase Firestore <span className="font-mono text-slate-700">'products'</span> collection and live catalog.
+              Sync {rawProducts.length} catalog records locally or validate canonical payloads for Firestore <span className="font-mono text-slate-700">'products'</span>.
             </p>
           </div>
         </div>
@@ -168,7 +192,7 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
             }`}
           >
             <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
-            <span>1-Click Catalog Sync</span>
+            <span>Local Cache Sync</span>
           </button>
           <button
             onClick={() => setActiveTab('admin')}
@@ -189,29 +213,46 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
                 : 'text-slate-500 hover:text-slate-900'
             }`}
           >
-            <CloudUpload className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Client Web SDK</span>
+            <CloudUpload className="w-3.5 h-3.5 text-sky-600" />
+            <span>Firestore Validation</span>
           </button>
         </div>
 
-        {/* Success / Status Banner */}
-        {statusMessage && (
-          <div className="mb-4 p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span className="font-medium">{statusMessage}</span>
+        {/* Status Banner */}
+        {statusBanner && (
+          <div
+            data-testid={`sync-status-${statusBanner.kind}`}
+            className={`mb-4 p-3.5 rounded-2xl border text-xs flex items-center gap-2.5 ${
+              statusBanner.kind === 'firestore_uploaded'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : statusBanner.kind === 'local_saved'
+                ? 'bg-amber-50 border-amber-200 text-amber-950'
+                : statusBanner.kind === 'validated_only'
+                ? 'bg-sky-50 border-sky-200 text-sky-950'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}
+          >
+            {statusBanner.kind === 'error' ? (
+              <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            ) : statusBanner.kind === 'local_saved' || statusBanner.kind === 'validated_only' ? (
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            )}
+            <span className="font-medium">{statusBanner.message}</span>
           </div>
         )}
 
-        {/* TAB 1: 1-Click Instant Local/Live Sync */}
+        {/* TAB 1: Local Browser Cache Sync */}
         {activeTab === 'quick' && (
           <div className="space-y-4">
             <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200/80">
               <h3 className="text-sm font-bold text-amber-950 mb-1 flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-[#D4AF37]" />
-                <span>Instant App Catalog Activation</span>
+                <span>Local Browser Catalog Cache Activation</span>
               </h3>
               <p className="text-xs text-amber-900/80 leading-relaxed">
-                Immediately updates the application's catalog with all <strong>{rawProducts.length} catalog products</strong> (La Roche-Posay, Kiehl's, SKIN1004, Dior, Chanel, Lattafa, COSRX, Beauty of Joseon, etc.) including catalog photos, 2ml sample reference prices, full prices in EGP, and sanitized product metadata (unverified merchant and placeholder URLs are stripped).
+                Updates this browser&apos;s localStorage catalog cache with all <strong>{rawProducts.length} catalog products</strong> (sanitized metadata and estimated reference prices; unverified merchant and placeholder URLs stripped). Does <strong>not</strong> write to Firestore.
               </p>
             </div>
 
@@ -242,7 +283,7 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
               className="w-full py-3.5 rounded-2xl bg-[#0A1128] hover:bg-slate-800 text-white font-bold text-xs shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 text-[#D4AF37] ${isProcessing ? 'animate-spin' : ''}`} />
-              <span>{isProcessing ? 'Syncing Catalog...' : '⚡ Sync 109 Products to Live Catalog Now'}</span>
+              <span>{isProcessing ? 'Saving Locally...' : 'Save 109 Products to Local Browser Cache'}</span>
             </button>
           </div>
         )}
@@ -292,16 +333,16 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
           </div>
         )}
 
-        {/* TAB 3: Client Web SDK Uploader */}
+        {/* TAB 3: Client Web SDK Validation & Status */}
         {activeTab === 'client' && (
           <div className="space-y-4">
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-2">
               <div className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
-                <CloudUpload className="w-4 h-4 text-emerald-600" />
-                <span>Upload from Browser via Firebase Client SDK</span>
+                <CloudUpload className="w-4 h-4 text-sky-600" />
+                <span>Validate Canonical Firestore Payloads (Read-Only Check)</span>
               </div>
               <p className="text-slate-600 leading-relaxed">
-                Uses your currently signed-in, email-verified Firebase administrator session against the centralized named Firestore database (<code className="font-mono text-slate-800">{FIRESTORE_DATABASE_ID}</code>).
+                Verifies your signed-in, email-verified Firebase administrator session for Firestore database <code className="font-mono text-slate-800">{FIRESTORE_DATABASE_ID}</code> and validates all {rawProducts.length} canonical payloads. Browser-side Firestore writes are locked in validation-only mode.
               </p>
             </div>
 
@@ -316,10 +357,10 @@ export const FirebaseSyncModal: React.FC<FirebaseSyncModalProps> = ({
             <button
               onClick={handleClientFirestoreUpload}
               disabled={isProcessing}
-              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-700 hover:brightness-110 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
-              <CloudUpload className={`w-4 h-4 ${isProcessing ? 'animate-bounce' : ''}`} />
-              <span>{isProcessing ? 'Uploading in Batches...' : 'Start Browser Upload to Firestore'}</span>
+              <CloudUpload className="w-4 h-4" />
+              <span>{isProcessing ? 'Validating Payloads...' : 'Validate Payloads (No Firestore Write)'}</span>
             </button>
           </div>
         )}

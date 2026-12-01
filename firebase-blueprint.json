@@ -280,6 +280,9 @@
         "is_vegan": { "type": "boolean" },
         "is_cruelty_free": { "type": "boolean" },
         "barcode": { "type": "string", "maxLength": 64 },
+        "gtinType": { "type": "string", "enum": ["GTIN-8", "UPC-A", "EAN-13", "GTIN-14"] },
+        "normalizedBarcode": { "type": "string", "maxLength": 14, "pattern": "^\\d{8,14}$" },
+        "externalMetadataSource": { "type": "object" },
         "texture": { "type": "string", "maxLength": 120 },
         "fragranceProfile": { "type": "string", "maxLength": 200 },
         "priceSource": { "type": "string", "maxLength": 120 },
@@ -471,6 +474,11 @@
         "statusHistory": { "type": "array" },
         "idempotencyKeyHash": { "type": "string", "maxLength": 128 },
         "notificationStatus": { "type": "string", "enum": ["not_configured", "sent", "failed"] },
+        "inventoryReservationIds": { "type": "array" },
+        "inventoryStatus": {
+          "type": "string",
+          "enum": ["untracked_legacy", "reserved", "dispatched", "released", "returned_quarantined"]
+        },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -513,6 +521,220 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["shippingFeeEgp", "codEnabled", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Private structured supplier and verification record stored under suppliers/{supplierId}",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "businessName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "contactPerson": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 40 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "address": { "type": "string", "minLength": 4, "maxLength": 300 },
+        "supplierType": {
+          "type": "string",
+          "enum": ["brand_official", "authorized_distributor", "pharmacy_wholesaler", "importer", "other"]
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["unverified", "pending_review", "verified", "rejected", "inactive"]
+        },
+        "verificationNotes": { "type": "string", "maxLength": 500 },
+        "documents": { "type": "array" },
+        "isActive": { "type": "boolean" },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": [
+        "id",
+        "name",
+        "businessName",
+        "contactPerson",
+        "phone",
+        "address",
+        "supplierType",
+        "verificationStatus",
+        "documents",
+        "isActive",
+        "createdAt",
+        "updatedAt",
+        "createdBy"
+      ]
+    },
+    "InventoryBatch": {
+      "title": "InventoryBatch",
+      "description": "Batch-based physical stock unit record linked to a catalog product and verified supplier",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplierId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplierNameSnapshot": { "type": "string", "maxLength": 120 },
+        "supplierInvoiceReference": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "batchNumber": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "manufactureDate": { "type": "string", "maxLength": 32 },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "quantityReceived": { "type": "integer", "minimum": 1 },
+        "quantityAvailable": { "type": "integer", "minimum": 0 },
+        "quantityReserved": { "type": "integer", "minimum": 0 },
+        "quantityDispatched": { "type": "integer", "minimum": 0 },
+        "quantityQuarantined": { "type": "integer", "minimum": 0 },
+        "purchaseCostEgp": { "type": "number", "minimum": 0 },
+        "status": {
+          "type": "string",
+          "enum": ["pending_inspection", "available", "quarantined", "expired", "depleted", "rejected"]
+        },
+        "inspectionStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "inspectionNotes": { "type": "string", "maxLength": 500 },
+        "verificationEvidence": { "type": "string", "maxLength": 500 },
+        "inspectedAt": { "type": "string", "format": "date-time" },
+        "inspectedBy": { "type": "string", "maxLength": 128 },
+        "receivedAt": { "type": "string", "format": "date-time" },
+        "receivedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "productId",
+        "supplierId",
+        "supplierInvoiceReference",
+        "batchNumber",
+        "quantityReceived",
+        "quantityAvailable",
+        "quantityReserved",
+        "quantityDispatched",
+        "quantityQuarantined",
+        "purchaseCostEgp",
+        "status",
+        "inspectionStatus",
+        "receivedAt",
+        "receivedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InventoryMovement": {
+      "title": "InventoryMovement",
+      "description": "Append-only operational audit trail for all batch stock changes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "batchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "returnInspectionId": { "type": "string", "maxLength": 128 },
+        "movementType": {
+          "type": "string",
+          "enum": [
+            "stock_received",
+            "stock_reserved",
+            "stock_released",
+            "stock_dispatched",
+            "stock_adjusted",
+            "stock_returned",
+            "stock_quarantined",
+            "stock_rejected"
+          ]
+        },
+        "quantity": { "type": "integer" },
+        "previousQuantity": { "type": "integer", "minimum": 0 },
+        "newQuantity": { "type": "integer", "minimum": 0 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "performedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "batchId",
+        "productId",
+        "movementType",
+        "quantity",
+        "previousQuantity",
+        "newQuantity",
+        "reason",
+        "performedBy",
+        "createdAt"
+      ]
+    },
+    "InventoryReservation": {
+      "title": "InventoryReservation",
+      "description": "Server-authored atomic batch stock reservation created for COD orders",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "batchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quantity": { "type": "integer", "minimum": 1 },
+        "status": {
+          "type": "string",
+          "enum": ["active", "released", "consumed", "expired"]
+        },
+        "reservedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "releasedAt": { "type": "string", "format": "date-time" },
+        "dispatchedAt": { "type": "string", "format": "date-time" },
+        "releaseReason": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orderId",
+        "productId",
+        "batchId",
+        "quantity",
+        "status",
+        "reservedAt",
+        "expiresAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReturnInspection": {
+      "title": "ReturnInspection",
+      "description": "Return quarantine and inspection gate before returned stock can ever re-enter available inventory",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "batchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quantity": { "type": "integer", "minimum": 1 },
+        "status": {
+          "type": "string",
+          "enum": ["returned", "pending_inspection", "approved_for_restock", "quarantined", "rejected"]
+        },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "inspectionNotes": { "type": "string", "maxLength": 500 },
+        "inspectedBy": { "type": "string", "maxLength": 128 },
+        "inspectedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orderId",
+        "productId",
+        "batchId",
+        "quantity",
+        "status",
+        "reason",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -639,6 +861,26 @@
     "/store_settings/{settingId}": {
       "schema": "ShippingConfig",
       "description": "Store shipping and COD settings; publicly readable for checkout fee transparency, writable only by verified admins"
+    },
+    "/suppliers/{supplierId}": {
+      "schema": "Supplier",
+      "description": "Private structured supplier records (verified admin read-only, server Admin SDK writes only)"
+    },
+    "/inventory_batches/{batchId}": {
+      "schema": "InventoryBatch",
+      "description": "Batch-based physical stock units with supplier traceability & purchase cost (verified admin read-only, server Admin SDK writes only)"
+    },
+    "/inventory_movements/{movementId}": {
+      "schema": "InventoryMovement",
+      "description": "Append-only operational stock movement history (verified admin read-only, server Admin SDK writes only)"
+    },
+    "/inventory_reservations/{reservationId}": {
+      "schema": "InventoryReservation",
+      "description": "Atomic COD order stock reservations (verified admin read-only, server Admin SDK writes only)"
+    },
+    "/return_inspections/{inspectionId}": {
+      "schema": "ReturnInspection",
+      "description": "Quarantined return inspections gating restock approval (verified admin read-only, server Admin SDK writes only)"
     }
   }
 }

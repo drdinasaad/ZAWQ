@@ -130,16 +130,9 @@ export function syncProductsToLocalCatalog(): { count: number; products: Product
   return { count: converted.length, products: converted };
 }
 
-/**
- * Client-Side Firestore Batch Uploader
- * Locked in Phase 1.7B validation-only mode: validates canonical payloads and
- * refuses to execute live Firestore writes until a later phase is approved.
- */
-export async function uploadProductsToFirestoreClient(
-  _firestoreDb: unknown,
-  _onProgress?: (current: number, total: number, lastItem: string) => void
-): Promise<{ success: boolean; totalUploaded: number }> {
-  const rawItems = rawProductsData as RawJsonProduct[];
+export function validateCatalogUploadPayloads(
+  rawItems: RawJsonProduct[] = rawProductsData as RawJsonProduct[]
+): { valid: true; count: number; validationOnly: boolean } {
   const timestamp = new Date().toISOString();
   const seenIds = new Set<string>();
 
@@ -150,6 +143,24 @@ export async function uploadProductsToFirestoreClient(
     }
     seenIds.add(payload.id);
   });
+
+  return {
+    valid: true,
+    count: rawItems.length,
+    validationOnly: PHASE_17B_VALIDATION_ONLY,
+  };
+}
+
+/**
+ * Client-Side Firestore Batch Uploader
+ * Locked in Phase 1.7B validation-only mode: validates canonical payloads and
+ * refuses to execute live Firestore writes until a later phase is approved.
+ */
+export async function uploadProductsToFirestoreClient(
+  _firestoreDb: unknown,
+  _onProgress?: (current: number, total: number, lastItem: string) => void
+): Promise<{ success: boolean; totalUploaded: number }> {
+  validateCatalogUploadPayloads(rawProductsData as RawJsonProduct[]);
 
   if (PHASE_17B_VALIDATION_ONLY) {
     throw new Error(

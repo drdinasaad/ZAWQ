@@ -290,6 +290,11 @@ class ZawqStore {
     this.notify();
   }
 
+  public reloadFromStorage() {
+    this.loadState();
+    this.notify();
+  }
+
   private saveCatalogState() {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
@@ -359,19 +364,25 @@ class ZawqStore {
       rating: typeof product.rating === 'number' && product.rating > 0 && product.rating <= 5 ? product.rating : null,
       reviewsCount: typeof product.reviewsCount === 'number' && product.reviewsCount > 0 ? product.reviewsCount : null,
       imageUrl: cleanImage,
+      galleryUrls: product.galleryUrls,
       isVegan: product.isVegan ?? false,
       isCrueltyFree: product.isCrueltyFree ?? false,
       inStock: typeof product.inStock === 'boolean' ? product.inStock : null,
       availabilityStatus: product.availabilityStatus ?? (typeof product.inStock === 'boolean' ? (product.inStock ? 'in_stock' : 'out_of_stock') : 'unavailable'),
       storesCount: typeof product.storesCount === 'number' && product.storesCount > 0 ? product.storesCount : null,
       description: product.description || '',
+      descriptionAr: product.descriptionAr,
       benefits: product.benefits || [],
       ingredients: product.ingredients || [],
       amazonUrl: sanitizeMerchantUrl(product.amazonUrl),
+      sourceType: product.sourceType,
       barcode: product.barcode,
       texture: product.texture,
       fragranceProfile: product.fragranceProfile,
+      priceVerified: product.priceVerified === true,
+      priceType: product.priceType,
       priceSource: product.priceSource,
+      lastVerifiedAt: product.lastVerifiedAt ?? null,
       lastUpdatedAt: product.lastUpdatedAt || new Date().toISOString(),
       sourceSeller: product.sourceSeller,
       claims: product.claims,
@@ -387,9 +398,22 @@ class ZawqStore {
     this.saveCatalogState();
   }
 
-  public updateProduct(id: string, updates: Partial<Product>) {
-    this.products = this.products.map((p) => (p.id === id ? sanitizeAppProduct({ ...p, ...updates }) : p));
-    this.saveCatalogState();
+  public updateProduct(id: string, updates: Partial<Product>): Product | null {
+    let updatedProduct: Product | null = null;
+    this.products = this.products.map((p) => {
+      if (p.id !== id) return p;
+      updatedProduct = sanitizeAppProduct({
+        ...p,
+        ...updates,
+        id: p.id,
+        lastUpdatedAt: new Date().toISOString(),
+      });
+      return updatedProduct;
+    });
+    if (updatedProduct) {
+      this.saveCatalogState();
+    }
+    return updatedProduct;
   }
 
   // --- Orders ---

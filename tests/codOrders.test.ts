@@ -8,9 +8,16 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 import { createApp } from '../server';
 import { InMemoryRateLimitStore } from '../server/middleware/rateLimit';
 import {
+  createInMemoryOrderBackendFromStore,
   OrderBackend,
+  resolveServerShippingConfig,
+  ShippingConfigUnavailableError,
   StoredShippingSettings,
 } from '../server/services/orderService';
+import {
+  createInMemoryCommerceStore,
+  InMemoryCommerceState,
+} from '../server/services/inMemoryCommerceStore';
 import {
   ALLOWED_ORDER_STATUS_TRANSITIONS,
   CodOrderStatus,
@@ -126,123 +133,68 @@ function createMockVerifier() {
   };
 }
 
-interface InMemoryOrderBackendState {
-  products: Map<string, Product>;
-  orders: Map<string, CodOrder>;
-  idempotency: Map<string, { orderId: string; requestHash: string }>;
-  shippingSettings: StoredShippingSettings | null;
-  adminUids: Set<string>;
-}
+type InMemoryOrderBackendState = InMemoryCommerceState;
 
 function createInMemoryOrderBackend(seedProducts: Product[]): {
   backend: OrderBackend;
   state: InMemoryOrderBackendState;
 } {
-  const state: InMemoryOrderBackendState = {
-    products: new Map(seedProducts.map((p) => [p.id, p])),
-    orders: new Map(),
-    idempotency: new Map(),
-    shippingSettings: null,
-    adminUids: new Set(),
-  };
+  const verifiedSupplierId = 'sup-test-verified-1';
+  const seededBatches = seedProducts
+    .filter((p) => p.availabilityStatus === 'in_stock' && p.priceVerified === true)
+    .map((p, idx) => ({
+      id: `bat-seed-${idx + 1}`,
+      productId: p.id,
+      supplierId: verifiedSupplierId,
+      supplierNameSnapshot: 'Zawq Verified Test Distributor',
+      supplierInvoiceReference: `INV-SEED-${idx + 1}`,
+      batchNumber: `LOT-SEED-${idx + 1}`,
+      manufactureDate: '2026-01-15',
+      expiryDate: '2028-12-31',
+      quantityReceived: 50,
+      quantityAvailable: 50,
+      quantityReserved: 0,
+      quantityDispatched: 0,
+      quantityQuarantined: 0,
+      purchaseCostEgp: Math.round((p.priceEgp ?? 100) * 0.6),
+      status: 'available' as const,
+      inspectionStatus: 'approved' as const,
+      inspectedAt: '2026-02-01T00:00:00.000Z',
+      inspectedBy: 'admin-uid-1',
+      receivedAt: '2026-02-01T00:00:00.000Z',
+      receivedBy: 'admin-uid-1',
+      createdAt: '2026-02-01T00:00:00.000Z',
+      updatedAt: '2026-02-01T00:00:00.000Z',
+    }));
 
-  const backend: OrderBackend = {
-    async getProduct(productId) {
-      return state.products.get(productId) ?? null;
-    },
-    async isAdminUser(auth) {
-      if (!auth.emailVerified) return false;
-      if (auth.email.trim().toLowerCase() === 'dinasaad808@gmail.com') return true;
-      return state.adminUids.has(auth.uid);
-    },
-    async getShippingSettings() {
-      return state.shippingSettings;
-    },
-    async saveShippingSettings(settings) {
-      state.shippingSettings = settings;
-    },
-    async createOrderAtomic({ keyHash, requestHash, order }) {
-      const existing = state.idempotency.get(keyHash);
-      if (existing) {
-        if (existing.requestHash !== requestHash) {
-          return { ok: false, conflict: true } as const;
-        }
-        const existingOrder = state.orders.get(existing.orderId);
-        if (existingOrder) {
-          return { ok: true, order: existingOrder, deduplicated: true } as const;
-        }
-      }
-      const saved: CodOrder = {
-        ...order,
-        items: order.items.map((item) => ({ ...item })),
-        customer: { ...order.customer },
-        statusHistory: order.statusHistory.map((h) => ({ ...h })),
-      };
-      state.orders.set(saved.id, saved);
-      state.idempotency.set(keyHash, { orderId: saved.id, requestHash });
-      return { ok: true, order: saved, deduplicated: false } as const;
-    },
-    async updateNotificationStatus(orderId, notificationStatus) {
-      const existing = state.orders.get(orderId);
-      if (existing) {
-        state.orders.set(orderId, { ...existing, notificationStatus });
-      }
-    },
-    async listOrdersByCustomerUid(uid, limit = 50) {
-      return Array.from(state.orders.values())
-        .filter((o) => o.customerUid === uid)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .slice(0, limit);
-    },
-    async listAllOrders(limit = 150) {
-      return Array.from(state.orders.values())
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .slice(0, limit);
-    },
-    async updateOrderStatusAtomic({
-      orderId,
-      nextStatus,
-      actorUid,
-      note,
-      trackingNumber,
-      nowIso,
-    }) {
-      const current = state.orders.get(orderId);
-      if (!current) {
-        return { ok: false, reason: 'NOT_FOUND' } as const;
-      }
-      if (current.status !== nextStatus) {
-        const allowed = ALLOWED_ORDER_STATUS_TRANSITIONS[current.status] || [];
-        if (!allowed.includes(nextStatus)) {
-          return {
-            ok: false,
-            reason: 'INVALID_TRANSITION',
-            currentStatus: current.status,
-          } as const;
-        }
-      }
-      const updated: CodOrder = {
-        ...current,
-        status: nextStatus,
-        trackingNumber:
-          trackingNumber !== undefined ? trackingNumber : current.trackingNumber ?? null,
-        statusHistory: [
-          ...current.statusHistory,
-          {
-            status: nextStatus,
-            timestamp: nowIso,
-            ...(note ? { note } : {}),
-            actorUid,
-          },
-        ],
-        updatedAt: nowIso,
-      };
-      state.orders.set(orderId, updated);
-      return { ok: true, order: updated } as const;
-    },
-  };
+  const store = createInMemoryCommerceStore(seedProducts, {
+    suppliers: [
+      {
+        id: verifiedSupplierId,
+        name: 'Zawq Verified Test Distributor',
+        businessName: 'Zawq Pharma Distribution LLC',
+        contactPerson: 'Mona Pharmacy Lead',
+        phone: '01000000001',
+        email: 'supply@example.test',
+        address: 'Maadi, Cairo',
+        supplierType: 'authorized_distributor',
+        verificationStatus: 'verified',
+        documents: [],
+        isActive: true,
+        verifiedAt: '2026-01-10T00:00:00.000Z',
+        verifiedBy: 'admin-uid-1',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-10T00:00:00.000Z',
+        createdBy: 'admin-uid-1',
+      },
+    ],
+    batches: seededBatches,
+  });
 
-  return { backend, state };
+  return {
+    backend: createInMemoryOrderBackendFromStore(store),
+    state: store.state,
+  };
 }
 
 async function withServer(
@@ -1048,5 +1000,283 @@ describe('ZAWQ Cash-on-Delivery (COD) Full-Size Ordering Suite', () => {
     );
     assert.ok(adminEmptyHtml.includes('No Matching COD Orders'));
     assert.ok(!adminEmptyHtml.includes('#2101001'));
+  });
+
+  it('16. Shipping config: missing settings uses safe default only when doc does not exist, and respects valid & COD-disabled docs in production', async () => {
+    // (a) Missing settings document (returns null) -> safe fallback in production
+    const { backend: missingBackend, state: missingState } = createInMemoryOrderBackend(catalog);
+    const missingResolved = await resolveServerShippingConfig({
+      backend: missingBackend,
+      isProduction: true,
+    });
+    assert.equal(missingResolved.shippingFeeEgp, DEFAULT_COD_SHIPPING_FEE_EGP);
+    assert.equal(missingResolved.codEnabled, true);
+    assert.equal(missingResolved.source, 'default_courier');
+
+    await withServer(
+      { isProduction: true, orderBackend: missingBackend, trustedCatalog: catalog },
+      async (baseUrl) => {
+        const cfgRes = await fetch(`${baseUrl}/api/orders/shipping-config`);
+        assert.equal(cfgRes.status, 200);
+        const cfgBody = (await cfgRes.json()) as {
+          shippingConfig: { shippingFeeEgp: number; codEnabled: boolean; source: string };
+        };
+        assert.equal(cfgBody.shippingConfig.shippingFeeEgp, DEFAULT_COD_SHIPPING_FEE_EGP);
+        assert.equal(cfgBody.shippingConfig.codEnabled, true);
+        assert.equal(cfgBody.shippingConfig.source, 'default_courier');
+
+        const orderRes = await fetch(`${baseUrl}/api/orders`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            idempotencyKey: 'cod_prod_missing_doc_001',
+            items: [{ productId: 'prod-cod-a', quantity: 1 }],
+            customer: validCustomer,
+          }),
+        });
+        assert.equal(orderRes.status, 201);
+        assert.equal(missingState.orders.size, 1);
+      }
+    );
+
+    // Invalid explicit env override must fail closed rather than silently defaulting to 65
+    await assert.rejects(
+      () =>
+        resolveServerShippingConfig({
+          backend: missingBackend,
+          shippingFeeEnvOverride: 'not-a-number',
+          isProduction: true,
+        }),
+      (err: unknown) => err instanceof ShippingConfigUnavailableError
+    );
+
+    // (b) Valid Firestore settings document -> uses stored fee & codEnabled: true
+    const { backend: validBackend, state: validState } = createInMemoryOrderBackend(catalog);
+    validState.shippingSettings = {
+      shippingFeeEgp: 90,
+      codEnabled: true,
+      updatedAt: '2026-11-30T00:00:00.000Z',
+    };
+    const validResolved = await resolveServerShippingConfig({
+      backend: validBackend,
+      isProduction: true,
+    });
+    assert.equal(validResolved.shippingFeeEgp, 90);
+    assert.equal(validResolved.codEnabled, true);
+    assert.equal(validResolved.source, 'firestore');
+
+    await withServer(
+      { isProduction: true, orderBackend: validBackend, trustedCatalog: catalog },
+      async (baseUrl) => {
+        const orderRes = await fetch(`${baseUrl}/api/orders`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            idempotencyKey: 'cod_prod_valid_doc_001',
+            items: [{ productId: 'prod-cod-a', quantity: 1 }],
+            customer: validCustomer,
+          }),
+        });
+        assert.equal(orderRes.status, 201);
+        const orderBody = (await orderRes.json()) as { order: CodOrder };
+        assert.equal(orderBody.order.shippingFeeEgp, 90);
+        assert.equal(orderBody.order.totalEgp, 720 + 90);
+      }
+    );
+
+    // (c) COD disabled in Firestore -> GET exposes codEnabled: false and POST refuses with 503
+    const { backend: disabledBackend, state: disabledState } = createInMemoryOrderBackend(catalog);
+    disabledState.shippingSettings = {
+      shippingFeeEgp: 65,
+      codEnabled: false,
+      updatedAt: '2026-11-30T00:00:00.000Z',
+    };
+
+    await withServer(
+      { isProduction: true, orderBackend: disabledBackend, trustedCatalog: catalog },
+      async (baseUrl) => {
+        const cfgRes = await fetch(`${baseUrl}/api/orders/shipping-config`);
+        assert.equal(cfgRes.status, 200);
+        const cfgBody = (await cfgRes.json()) as {
+          shippingConfig: { codEnabled: boolean; source: string };
+        };
+        assert.equal(cfgBody.shippingConfig.codEnabled, false);
+        assert.equal(cfgBody.shippingConfig.source, 'firestore');
+
+        const orderRes = await fetch(`${baseUrl}/api/orders`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            idempotencyKey: 'cod_prod_disabled_001',
+            items: [{ productId: 'prod-cod-a', quantity: 1 }],
+            customer: validCustomer,
+          }),
+        });
+        assert.equal(orderRes.status, 503);
+        const errBody = (await orderRes.json()) as { error: string };
+        assert.equal(errBody.error, 'COD_TEMPORARILY_DISABLED');
+        assert.equal(disabledState.orders.size, 0);
+      }
+    );
+
+    // Malformed stored doc with codEnabled: false still stays disabled; malformed codEnabled: true fails closed
+    const { backend: malformedDisabledBackend, state: malformedDisabledState } =
+      createInMemoryOrderBackend(catalog);
+    malformedDisabledState.shippingSettings = {
+      shippingFeeEgp: Number.NaN,
+      codEnabled: false,
+      updatedAt: '2026-11-30T00:00:00.000Z',
+    };
+    const stillDisabled = await resolveServerShippingConfig({
+      backend: malformedDisabledBackend,
+      isProduction: true,
+    });
+    assert.equal(stillDisabled.codEnabled, false);
+
+    const { backend: malformedEnabledBackend, state: malformedEnabledState } =
+      createInMemoryOrderBackend(catalog);
+    malformedEnabledState.shippingSettings = {
+      shippingFeeEgp: Number.NaN,
+      codEnabled: true,
+      updatedAt: '2026-11-30T00:00:00.000Z',
+    };
+    await assert.rejects(
+      () =>
+        resolveServerShippingConfig({
+          backend: malformedEnabledBackend,
+          isProduction: true,
+        }),
+      (err: unknown) => err instanceof ShippingConfigUnavailableError
+    );
+  });
+
+  it('17. Shipping config: Firestore permission failure fails closed in production and preserves dev/preview fallback', async () => {
+    const { backend: baseBackend, state } = createInMemoryOrderBackend(catalog);
+    const permissionError = Object.assign(
+      new Error('7 PERMISSION_DENIED: Missing or insufficient permissions'),
+      { code: 7 }
+    );
+    const permissionDeniedBackend: OrderBackend = {
+      ...baseBackend,
+      async getShippingSettings() {
+        throw permissionError;
+      },
+    };
+
+    // Production: fail closed (never silently enable COD)
+    await assert.rejects(
+      () =>
+        resolveServerShippingConfig({
+          backend: permissionDeniedBackend,
+          isProduction: true,
+        }),
+      (err: unknown) =>
+        err instanceof ShippingConfigUnavailableError && err.iamLimitation === true
+    );
+
+    await withServer(
+      {
+        isProduction: true,
+        orderBackend: permissionDeniedBackend,
+        trustedCatalog: catalog,
+      },
+      async (baseUrl) => {
+        const cfgRes = await fetch(`${baseUrl}/api/orders/shipping-config`);
+        assert.equal(cfgRes.status, 503);
+        const cfgBody = (await cfgRes.json()) as {
+          error: string;
+          iamLimitation?: boolean;
+          shippingConfig?: unknown;
+        };
+        assert.equal(cfgBody.error, 'SHIPPING_CONFIG_UNAVAILABLE');
+        assert.equal(cfgBody.iamLimitation, true);
+        assert.equal(cfgBody.shippingConfig, undefined);
+
+        const orderRes = await fetch(`${baseUrl}/api/orders`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            idempotencyKey: 'cod_prod_perm_denied_001',
+            items: [{ productId: 'prod-cod-a', quantity: 1 }],
+            customer: validCustomer,
+          }),
+        });
+        assert.equal(orderRes.status, 503);
+        const orderErr = (await orderRes.json()) as { error: string; iamLimitation?: boolean };
+        assert.equal(orderErr.error, 'SHIPPING_CONFIG_UNAVAILABLE');
+        assert.equal(orderErr.iamLimitation, true);
+        assert.equal(state.orders.size, 0);
+      }
+    );
+
+    // Development / Starter-Tier preview: IAM limitation preserves fallback
+    const devResolved = await resolveServerShippingConfig({
+      backend: permissionDeniedBackend,
+      isProduction: false,
+    });
+    assert.equal(devResolved.shippingFeeEgp, DEFAULT_COD_SHIPPING_FEE_EGP);
+    assert.equal(devResolved.codEnabled, true);
+    assert.equal(devResolved.source, 'default_courier');
+  });
+
+  it('18. Shipping config: unexpected Firestore/network errors fail closed (503) in both production and non-production', async () => {
+    const { backend: baseBackend, state } = createInMemoryOrderBackend(catalog);
+    const networkError = Object.assign(
+      new Error('14 UNAVAILABLE: Transient Firestore network timeout'),
+      { code: 'UNAVAILABLE' }
+    );
+    const failingBackend: OrderBackend = {
+      ...baseBackend,
+      async getShippingSettings() {
+        throw networkError;
+      },
+    };
+
+    for (const isProd of [true, false]) {
+      await assert.rejects(
+        () =>
+          resolveServerShippingConfig({
+            backend: failingBackend,
+            isProduction: isProd,
+          }),
+        (err: unknown) =>
+          err instanceof ShippingConfigUnavailableError && err.iamLimitation === false
+      );
+
+      await withServer(
+        {
+          isProduction: isProd,
+          orderBackend: failingBackend,
+          trustedCatalog: catalog,
+        },
+        async (baseUrl) => {
+          const cfgRes = await fetch(`${baseUrl}/api/orders/shipping-config`);
+          assert.equal(cfgRes.status, 503);
+          const cfgBody = (await cfgRes.json()) as {
+            error: string;
+            shippingConfig?: unknown;
+            messageEn?: string;
+            messageAr?: string;
+          };
+          assert.equal(cfgBody.error, 'SHIPPING_CONFIG_UNAVAILABLE');
+          assert.equal(cfgBody.shippingConfig, undefined);
+          assert.ok(cfgBody.messageEn && cfgBody.messageAr);
+
+          const orderRes = await fetch(`${baseUrl}/api/orders`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              idempotencyKey: `cod_unexpected_err_${String(isProd)}_001`,
+              items: [{ productId: 'prod-cod-a', quantity: 1 }],
+              customer: validCustomer,
+            }),
+          });
+          assert.equal(orderRes.status, 503);
+          const orderErr = (await orderRes.json()) as { error: string };
+          assert.equal(orderErr.error, 'SHIPPING_CONFIG_UNAVAILABLE');
+          assert.equal(state.orders.size, 0);
+        }
+      );
+    }
   });
 });

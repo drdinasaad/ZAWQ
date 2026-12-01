@@ -26,7 +26,7 @@ import {
   ShoppingBag,
 } from 'lucide-react';
 import { evaluateFullSizeCodEligibility } from '../services/orderEligibility';
-import { Product, ProductStatus } from '../types';
+import { Product, ProductStatus, PublicProductInventorySummary } from '../types';
 import { zawqStore } from '../services/store';
 import { TasteDNAProfile } from '../services/tasteDnaService';
 import { ProductLibraryMeta } from '../services/libraryMetadataService';
@@ -68,6 +68,8 @@ interface ProductDetailModalProps {
   onOpenAuth?: () => void;
   cartItemsCount?: number;
   quantityInCart?: number;
+  verifiedInventory?: PublicProductInventorySummary | null;
+  inventoryAvailabilityLoaded?: boolean;
   onAddToCart?: (product: Product) => void;
   onOpenCart?: () => void;
   language: 'en' | 'ar';
@@ -95,6 +97,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onOpenAuth,
   cartItemsCount = 0,
   quantityInCart = 0,
+  verifiedInventory = null,
+  inventoryAvailabilityLoaded = false,
   onAddToCart,
   onOpenCart,
   language,
@@ -451,7 +455,17 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
             {/* Full-Size Cash on Delivery Purchase Block */}
             {(() => {
-              const codEligibility = evaluateFullSizeCodEligibility(product);
+              const codEligibility = evaluateFullSizeCodEligibility(product, {
+                verifiedAvailability: verifiedInventory,
+                requireVerifiedBatchStock: inventoryAvailabilityLoaded,
+              });
+              const maxVerifiedUnits =
+                typeof codEligibility.availableUnits === 'number' &&
+                codEligibility.availableUnits > 0
+                  ? codEligibility.availableUnits
+                  : null;
+              const reachedVerifiedStockCap =
+                maxVerifiedUnits !== null && quantityInCart >= maxVerifiedUnits;
               return (
                 <div
                   data-testid="product-cod-purchase-box"
@@ -490,42 +504,59 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </div>
 
                   {codEligibility.eligible ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {onAddToCart && (
-                        <button
-                          type="button"
-                          onClick={() => onAddToCart(product)}
-                          data-testid="add-fullsize-cod-btn"
-                          className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-md cursor-pointer hover:brightness-105 transition-all font-arabic"
-                        >
-                          <ShoppingBag className="w-4 h-4 shrink-0" />
-                          <span>
-                            {quantityInCart > 0
-                              ? language === 'ar'
-                                ? `أضيفي عبوة أخرى (${quantityInCart} بالحقيبة)`
-                                : `Add Another (${quantityInCart} in Bag)`
-                              : language === 'ar'
-                              ? 'أضيفي العبوة الكاملة للحقيبة'
-                              : 'Add Full Size to Bag'}
-                          </span>
-                        </button>
-                      )}
-                      {onOpenCart && (cartItemsCount > 0 || quantityInCart > 0) && (
-                        <button
-                          type="button"
-                          onClick={onOpenCart}
-                          data-testid="open-cod-bag-from-detail-btn"
-                          className={`py-2.5 px-3.5 rounded-xl border text-xs font-bold cursor-pointer font-arabic transition-colors ${
-                            isDark
-                              ? 'bg-[#0A1128] border-[#D4AF37]/50 text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950'
-                              : 'bg-white border-[#8C6D1F]/60 text-[#8C6D1F] hover:bg-[#8C6D1F] hover:text-white'
-                          }`}
+                    <div className="space-y-2">
+                      {maxVerifiedUnits !== null && (
+                        <div
+                          data-testid="product-verified-batch-units"
+                          className="text-[11px] font-arabic text-emerald-500 font-medium"
                         >
                           {language === 'ar'
-                            ? `عرض الحقيبة (${cartItemsCount})`
-                            : `View Bag (${cartItemsCount})`}
-                        </button>
+                            ? `متوفر بالمستودع الموثق: ${maxVerifiedUnits} قطعة`
+                            : `Verified warehouse stock: ${maxVerifiedUnits} unit(s)`}
+                        </div>
                       )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onAddToCart && (
+                          <button
+                            type="button"
+                            disabled={reachedVerifiedStockCap}
+                            onClick={() => onAddToCart(product)}
+                            data-testid="add-fullsize-cod-btn"
+                            className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E2C366] text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed hover:brightness-105 transition-all font-arabic"
+                          >
+                            <ShoppingBag className="w-4 h-4 shrink-0" />
+                            <span>
+                              {reachedVerifiedStockCap
+                                ? language === 'ar'
+                                  ? `الحد المتاح بالحقيبة (${quantityInCart}/${maxVerifiedUnits})`
+                                  : `Max Available in Bag (${quantityInCart}/${maxVerifiedUnits})`
+                                : quantityInCart > 0
+                                ? language === 'ar'
+                                  ? `أضيفي عبوة أخرى (${quantityInCart} بالحقيبة)`
+                                  : `Add Another (${quantityInCart} in Bag)`
+                                : language === 'ar'
+                                ? 'أضيفي العبوة الكاملة للحقيبة'
+                                : 'Add Full Size to Bag'}
+                            </span>
+                          </button>
+                        )}
+                        {onOpenCart && (cartItemsCount > 0 || quantityInCart > 0) && (
+                          <button
+                            type="button"
+                            onClick={onOpenCart}
+                            data-testid="open-cod-bag-from-detail-btn"
+                            className={`py-2.5 px-3.5 rounded-xl border text-xs font-bold cursor-pointer font-arabic transition-colors ${
+                              isDark
+                                ? 'bg-[#0A1128] border-[#D4AF37]/50 text-[#D4AF37] hover:bg-[#D4AF37] hover:text-slate-950'
+                                : 'bg-white border-[#8C6D1F]/60 text-[#8C6D1F] hover:bg-[#8C6D1F] hover:text-white'
+                            }`}
+                          >
+                            {language === 'ar'
+                              ? `عرض الحقيبة (${cartItemsCount})`
+                              : `View Bag (${cartItemsCount})`}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ) : (
                     <p

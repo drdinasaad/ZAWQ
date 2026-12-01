@@ -45,6 +45,14 @@ export interface Product {
   sourceSeller?: string;
   claims?: string[];
   limitations?: string[];
+  gtinType?: 'GTIN-8' | 'UPC-A' | 'EAN-13' | 'GTIN-14' | null;
+  normalizedBarcode?: string | null;
+  externalMetadataSource?: {
+    provider: string;
+    externalId?: string;
+    attribution?: string;
+    syncedAt?: string;
+  } | null;
 }
 
 /**
@@ -133,6 +141,8 @@ export interface ResolvedCartItem {
   reasonAr?: string;
   unitPriceEgp: number | null;
   lineTotalEgp: number | null;
+  availableUnits?: number | null;
+  verifiedBatchStock?: boolean;
 }
 
 export interface CodShippingConfig {
@@ -190,7 +200,169 @@ export interface CodOrder {
   trackingNumber?: string | null;
   statusHistory: CodOrderStatusHistoryEntry[];
   notificationStatus: 'not_configured' | 'sent' | 'failed';
+  inventoryReservationIds?: string[];
+  inventoryStatus?:
+    | 'untracked_legacy'
+    | 'reserved'
+    | 'dispatched'
+    | 'released'
+    | 'returned_quarantined';
   createdAt: string;
   updatedAt: string;
 }
+
+export type SupplierVerificationStatus =
+  | 'unverified'
+  | 'pending_review'
+  | 'verified'
+  | 'rejected'
+  | 'inactive';
+
+export type SupplierType =
+  | 'brand_official'
+  | 'authorized_distributor'
+  | 'pharmacy_wholesaler'
+  | 'importer'
+  | 'other';
+
+export interface SupplierDocumentRef {
+  id: string;
+  title: string;
+  referenceNumber?: string;
+  url?: string;
+  notes?: string;
+  uploadedAt: string;
+  uploadedBy?: string;
+}
+
+export interface Supplier {
+  id: string;
+  name: string;
+  businessName: string;
+  contactPerson: string;
+  phone: string;
+  email: string;
+  address: string;
+  supplierType: SupplierType;
+  verificationStatus: SupplierVerificationStatus;
+  verificationNotes?: string;
+  documents: SupplierDocumentRef[];
+  isActive: boolean;
+  verifiedAt?: string | null;
+  verifiedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+}
+
+export type InventoryBatchStatus =
+  | 'pending_inspection'
+  | 'available'
+  | 'quarantined'
+  | 'expired'
+  | 'depleted'
+  | 'rejected';
+
+export type InventoryInspectionStatus = 'pending' | 'approved' | 'rejected';
+
+export interface InventoryBatch {
+  id: string;
+  productId: string;
+  supplierId: string;
+  supplierNameSnapshot?: string;
+  supplierInvoiceReference: string;
+  batchNumber: string;
+  manufactureDate?: string | null;
+  expiryDate?: string | null;
+  quantityReceived: number;
+  quantityAvailable: number;
+  quantityReserved: number;
+  quantityDispatched: number;
+  quantityQuarantined: number;
+  purchaseCostEgp: number;
+  status: InventoryBatchStatus;
+  inspectionStatus: InventoryInspectionStatus;
+  inspectionNotes?: string;
+  verificationEvidence?: string;
+  inspectedAt?: string | null;
+  inspectedBy?: string | null;
+  receivedAt: string;
+  receivedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type InventoryMovementType =
+  | 'stock_received'
+  | 'stock_reserved'
+  | 'stock_released'
+  | 'stock_dispatched'
+  | 'stock_adjusted'
+  | 'stock_returned'
+  | 'stock_quarantined'
+  | 'stock_rejected';
+
+export interface InventoryMovement {
+  id: string;
+  batchId: string;
+  productId: string;
+  orderId?: string | null;
+  returnInspectionId?: string | null;
+  movementType: InventoryMovementType;
+  quantity: number;
+  previousQuantity: number;
+  newQuantity: number;
+  reason: string;
+  performedBy: string;
+  createdAt: string;
+}
+
+export type InventoryReservationStatus = 'active' | 'released' | 'consumed' | 'expired';
+
+export interface InventoryReservation {
+  id: string;
+  orderId: string;
+  productId: string;
+  batchId: string;
+  quantity: number;
+  status: InventoryReservationStatus;
+  reservedAt: string;
+  expiresAt: string;
+  releasedAt?: string | null;
+  dispatchedAt?: string | null;
+  releaseReason?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ReturnInspectionStatus =
+  | 'returned'
+  | 'pending_inspection'
+  | 'approved_for_restock'
+  | 'quarantined'
+  | 'rejected';
+
+export interface ReturnInspectionRecord {
+  id: string;
+  orderId: string;
+  productId: string;
+  batchId: string;
+  quantity: number;
+  status: ReturnInspectionStatus;
+  reason: string;
+  inspectionNotes?: string;
+  inspectedBy?: string | null;
+  inspectedAt?: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicProductInventorySummary {
+  productId: string;
+  availableUnits: number;
+  hasVerifiedStock: boolean;
+  nearestExpiryDate?: string | null;
+}
+
 
