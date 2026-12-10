@@ -60,8 +60,8 @@ jobs:
       - name: Run Firestore Security Rules tests against local emulator
         run: bun run test:rules
 
-      - name: Run Browser E2E tests (Playwright)
-        run: bun run test:e2e
+      - name: Run Browser E2E tests (Playwright against local Firestore emulator)
+        run: firebase emulators:exec --only firestore --project demo-zawq-ci-nonprod "bun run test:e2e"
 
       - name: Clean up temporary CI Firebase config
         if: always() && steps.ci_firebase_config.outputs.created == 'true'

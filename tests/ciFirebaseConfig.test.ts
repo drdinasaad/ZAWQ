@@ -154,8 +154,71 @@ describe('CI Firebase Configuration Strategy', () => {
     const lintIdx = workflow.indexOf('bun run lint');
     const buildIdx = workflow.indexOf('bun run build');
     const testIdx = workflow.indexOf('bun run test');
+    const e2eIdx = workflow.indexOf('bun run test:e2e');
     assert.ok(genIdx > 0, 'CI workflow must invoke generate-ci-firebase-config.mjs');
-    assert.ok(genIdx < lintIdx && lintIdx < buildIdx && buildIdx < testIdx);
+    assert.ok(genIdx < lintIdx && lintIdx < buildIdx && buildIdx < testIdx && testIdx < e2eIdx);
     assert.match(workflow, /rm -f firebase-applet-config\.json/);
+    assert.match(
+      workflow,
+      /firebase emulators:exec --only firestore --project demo-zawq-ci-nonprod "bun run test:e2e"/
+    );
+    assert.equal(workflow.includes(PRODUCTION_PROJECT_ID), false);
+  });
+
+  it('enforces non-production Firebase isolation and CI emulator requirement in playwright.config.ts', () => {
+    const pwConfig = fs.readFileSync(
+      path.resolve(process.cwd(), 'playwright.config.ts'),
+      'utf8'
+    );
+    assert.match(pwConfig, /DEFAULT_E2E_PROJECT_ID = 'demo-zawq-ci-nonprod'/);
+    assert.match(pwConfig, /DEFAULT_E2E_DATABASE_ID = 'ci-nonprod-zawq-db'/);
+    assert.match(pwConfig, /delete env\.GOOGLE_APPLICATION_CREDENTIALS/);
+    assert.match(pwConfig, /process\.env\.CI === 'true' && !process\.env\.FIRESTORE_EMULATOR_HOST/);
+    assert.equal(pwConfig.includes(PRODUCTION_PROJECT_ID), false);
+  });
+
+  it('routes Firebase Admin Firestore cleanly to FIRESTORE_EMULATOR_HOST without ADC metadata lookup', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const script = [
+      "import { getFirebaseAdminProjectId, getConfiguredFirestoreDatabaseId, getFirebaseAdminFirestore } from './server/firebaseAdmin';",
+      'const db = getFirebaseAdminFirestore();',
+      'const settings = (db as unknown as { _settings?: Record<string, unknown> })._settings || {};',
+      'console.log(JSON.stringify({',
+      '  projectId: getFirebaseAdminProjectId(),',
+      '  databaseId: getConfiguredFirestoreDatabaseId(),',
+      '  servicePath: settings.servicePath,',
+      '  port: settings.port,',
+      '  ssl: settings.ssl,',
+      '}));',
+    ].join('\n');
+
+    const stdout = execFileSync(
+      'npx',
+      ['tsx', '-e', script],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080',
+          FIREBASE_PROJECT_ID: DEFAULT_CI_FIREBASE_CONFIG.projectId,
+          FIRESTORE_DATABASE_ID: DEFAULT_CI_FIREBASE_CONFIG.firestoreDatabaseId,
+          GOOGLE_APPLICATION_CREDENTIALS: '',
+        },
+        encoding: 'utf8',
+      }
+    ).trim();
+
+    const parsed = JSON.parse(stdout.split('\n').pop() || '{}') as {
+      projectId?: string;
+      databaseId?: string;
+      servicePath?: string;
+      port?: number;
+      ssl?: boolean;
+    };
+    assert.equal(parsed.projectId, DEFAULT_CI_FIREBASE_CONFIG.projectId);
+    assert.equal(parsed.databaseId, DEFAULT_CI_FIREBASE_CONFIG.firestoreDatabaseId);
+    assert.equal(parsed.servicePath, '127.0.0.1');
+    assert.equal(parsed.port, 8080);
+    assert.equal(parsed.ssl, false);
   });
 });
