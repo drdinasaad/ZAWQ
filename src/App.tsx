@@ -3334,7 +3334,7 @@ export default function App() {
           setIsAuthModalOpen(true);
         }}
         onOrderCreated={() => void refreshPublicInventoryAvailability()}
-        onRefreshInventory={() => void refreshPublicInventoryAvailability()}
+        onRefreshInventory={refreshPublicInventoryAvailability}
         language={language}
         theme={theme}
       />
