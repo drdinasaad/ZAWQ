@@ -1,18 +1,22 @@
 import React, { useMemo, useState } from 'react';
-import { X, Package, AlertCircle } from 'lucide-react';
+import { X, Package, AlertCircle, Loader2, RefreshCw } from 'lucide-react';
 import { zawqStore } from '../services/store';
 import { Product } from '../types';
 import { classifyMerchantUrl, sanitizeImageUrl, sanitizeMerchantUrl } from '../services/catalogSanitizer';
 import {
   ExternalMetadataSourceRecord,
   normalizeAndValidateBarcode,
-  normalizeProductBarcodeFields,
 } from '../shared/barcodeUtils';
 import type { OpenBeautyFactsApiResponse } from '../services/openBeautyFactsApi';
 import {
   AppliedOpenBeautyFactsFields,
   OpenBeautyFactsPreviewCard,
 } from './OpenBeautyFactsPreviewCard';
+import {
+  CreateProductInput,
+  persistNewProduct,
+  PersistProductResult,
+} from '../services/productPersistenceService';
 
 const PRESET_ADD_BRANDS = [
   'The Ordinary',
@@ -30,12 +34,13 @@ const PRESET_ADD_BRANDS = [
 interface AddProductModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onProductAdded: (newProd: Product) => void;
+  onProductAdded: (newProd: Product, persistResult?: PersistProductResult) => void;
   existingProducts?: readonly Product[];
   lookupObfImpl?: (
     barcode: string,
     options?: { excludeProductId?: string }
   ) => Promise<OpenBeautyFactsApiResponse>;
+  persistNewProductImpl?: (input: CreateProductInput) => Promise<PersistProductResult>;
 }
 
 export const AddProductModal: React.FC<AddProductModalProps> = ({
@@ -44,6 +49,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   onProductAdded,
   existingProducts,
   lookupObfImpl,
+  persistNewProductImpl,
 }) => {
   const [productName, setProductName] = useState('');
   const [nameAr, setNameAr] = useState('');
@@ -62,6 +68,8 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   const [codEligibleInStock, setCodEligibleInStock] = useState(false);
   const [priceSource, setPriceSource] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [retryableError, setRetryableError] = useState<boolean>(false);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
 
   const catalogProducts = useMemo(
     () => existingProducts ?? zawqStore.getProducts(),
@@ -92,12 +100,17 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       setIngredients(applied.ingredients);
     }
     setExternalMetadataSource(applied.externalMetadataSource);
-    if (formError) setFormError(null);
+    if (formError) {
+      setFormError(null);
+      setRetryableError(false);
+    }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSave = async () => {
+    if (isSaving) return;
     setFormError(null);
+    setRetryableError(false);
+
     if (!productName.trim()) {
       setFormError('Product name is required.');
       return;
@@ -147,44 +160,66 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       }
     }
 
-    const barcodeFields = normalizeProductBarcodeFields(trimmedBarcode || undefined);
-
-    const newProd = zawqStore.addProduct({
+    const inputPayload: CreateProductInput = {
       name: productName.trim(),
       nameAr: nameAr.trim() || productName.trim(),
       brand,
       category,
       priceEgp: Number.isFinite(parsedFullPrice) && parsedFullPrice > 0 ? parsedFullPrice : null,
-      samplePriceEgp: sample2ml && Number.isFinite(parsedSamplePrice) && parsedSamplePrice > 0 ? parsedSamplePrice : null,
+      samplePriceEgp:
+        sample2ml && Number.isFinite(parsedSamplePrice) && parsedSamplePrice > 0
+          ? parsedSamplePrice
+          : null,
       sampleSize: sample2ml ? '2ml' : null,
       size: size.trim() || '30ml',
       imageUrl: cleanImageUrl,
       ingredients,
-      barcode: barcodeFields.barcode,
-      gtinType: barcodeFields.gtinType,
-      normalizedBarcode: barcodeFields.normalizedBarcode,
+      barcode: trimmedBarcode || undefined,
       ...(externalMetadataSource ? { externalMetadataSource } : {}),
       inStock: codEligibleInStock ? true : null,
       availabilityStatus: codEligibleInStock ? 'in_stock' : 'unavailable',
       priceVerified: codEligibleInStock,
-      priceType: codEligibleInStock ? 'verified_merchant' : 'estimated',
       priceSource: codEligibleInStock ? priceSource.trim() : null,
-      lastVerifiedAt: codEligibleInStock ? new Date().toISOString() : null,
       description: '',
       amazonUrl: sanitizeMerchantUrl(trimmedAmazonUrl),
-    });
+    };
 
-    onProductAdded(newProd);
-    onClose();
+    setIsSaving(true);
+    try {
+      const saveFn = persistNewProductImpl ?? ((payload: CreateProductInput) => persistNewProduct(payload));
+      const result = await saveFn(inputPayload);
+
+      if (!result.ok || !result.product) {
+        setFormError(
+          result.messageEn ||
+            'Failed to persist product to Firestore. Local catalog was not permanently updated.'
+        );
+        setRetryableError(Boolean(result.retryable));
+        return;
+      }
+
+      onProductAdded(result.product, result);
+      onClose();
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void executeSave();
   };
 
   return (
     <div
-      onClick={onClose}
+      onClick={() => {
+        if (!isSaving) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        data-testid="add-product-modal"
         className="relative w-full max-w-xl bg-white rounded-3xl border border-slate-200 shadow-2xl p-4 sm:p-7 text-slate-800 max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-200"
       >
         {/* Header */}
@@ -194,8 +229,9 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
           </h3>
           <button
             type="button"
+            disabled={isSaving}
             onClick={onClose}
-            className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+            className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-40"
           >
             <X className="w-5 h-5" />
           </button>
@@ -203,9 +239,26 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           {formError && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span className="font-medium">{formError}</span>
+            <div
+              data-testid="add-product-error"
+              className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span className="font-medium">{formError}</span>
+              </div>
+              {retryableError && (
+                <button
+                  type="button"
+                  data-testid="add-product-retry-btn"
+                  disabled={isSaving}
+                  onClick={() => void executeSave()}
+                  className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry Save</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -550,21 +603,25 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
           {/* Buttons */}
           <div className="pt-3 border-t border-slate-100 space-y-2">
             <p className="text-[10px] text-slate-500">
-              Saves to the local browser catalog cache only (does not upload to Firestore or create physical inventory).
+              Saves directly to the Firestore &apos;products&apos; catalog and syncs to the storefront (requires verified admin sign-in; does not create physical inventory).
             </p>
             <div className="flex items-center justify-end gap-2.5">
               <button
                 type="button"
+                disabled={isSaving}
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-semibold cursor-pointer disabled:opacity-40"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold shadow-md cursor-pointer transition-all"
+                data-testid="save-add-product-btn"
+                disabled={isSaving}
+                className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-bold shadow-md cursor-pointer disabled:cursor-not-allowed transition-all inline-flex items-center gap-1.5"
               >
-                Save to Local Catalog
+                {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isSaving ? 'Saving to Firestore...' : 'Save to Firestore Catalog'}</span>
               </button>
             </div>
           </div>

@@ -410,6 +410,20 @@ class ZawqStore {
     return newProd;
   }
 
+  public upsertProduct(product: Product): Product {
+    const clean = sanitizeAppProduct(product);
+    const existingIndex = this.products.findIndex((p) => p.id === clean.id);
+    if (existingIndex === -1) {
+      this.products = [clean, ...this.products];
+    } else {
+      this.products = this.products.map((p, idx) =>
+        idx === existingIndex ? sanitizeAppProduct({ ...p, ...clean, id: p.id }) : p
+      );
+    }
+    this.saveCatalogState();
+    return clean;
+  }
+
   public deleteProduct(id: string) {
     this.products = this.products.filter((p) => p.id !== id);
     this.saveCatalogState();

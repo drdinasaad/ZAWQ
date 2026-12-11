@@ -247,7 +247,7 @@ export const OpenBeautyFactsPreviewCard: React.FC<OpenBeautyFactsPreviewCardProp
 
     onApplySelectedFields(payload);
     setAppliedBanner(
-      `Applied ${selectedCount} selected field(s) to draft with Open Beauty Facts attribution. Save to Local Catalog to persist.`
+      `Applied ${selectedCount} selected field(s) to draft with Open Beauty Facts attribution. Save to Firestore Catalog to persist.`
     );
   };
 

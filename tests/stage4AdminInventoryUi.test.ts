@@ -467,7 +467,10 @@ describe('Stage 4 — Admin Inventory API Wrapper & UI Components', () => {
       assert.ok(html.includes('ordinary-niacinamide-edit-test'));
       assert.ok(html.includes('14 sellable unit(s) across approved batches'));
       assert.ok(html.includes('Manage Stock Batches'));
-      assert.ok(html.includes('Updates the local browser catalog cache only'));
+      assert.ok(
+        html.includes("Updates the Firestore &#x27;products&#x27; catalog") ||
+          html.includes("Updates the Firestore 'products' catalog")
+      );
       assert.equal(html.includes('Mark In Stock'), false);
 
       // Update via zawqStore.updateProduct: ID cannot drift, and unverified source still blocks verification

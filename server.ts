@@ -108,6 +108,13 @@ import {
   lookupOpenBeautyFactsProduct,
   OpenBeautyFactsCache,
 } from './server/services/openBeautyFactsService';
+import {
+  CatalogAuditBackend,
+  createFirestoreCatalogAuditBackend,
+  InMemoryCatalogAuditStore,
+  listCatalogAuditServerSide,
+  recordCatalogAuditServerSide,
+} from './server/services/catalogAuditService';
 
 dotenv.config();
 
@@ -219,6 +226,7 @@ export interface CreateServerAppOptions {
   obfUserAgent?: string;
   obfTimeoutMs?: number;
   isAdminUser?: (auth: AuthenticatedFirebaseUser) => Promise<boolean>;
+  catalogAuditBackend?: CatalogAuditBackend;
 }
 
 export function createApp(options: CreateServerAppOptions = {}) {
@@ -268,6 +276,9 @@ export function createApp(options: CreateServerAppOptions = {}) {
   const TRUSTED_CATALOG_MAP = new Map<string, Product>(TRUSTED_CATALOG.map((p) => [p.id, p]));
   const obfCache =
     options.obfCache !== undefined ? options.obfCache : new OpenBeautyFactsCache();
+  const catalogAuditBackend =
+    options.catalogAuditBackend ??
+    createFirestoreCatalogAuditBackend(new InMemoryCatalogAuditStore());
 
   const rateLimitStore = options.rateLimitStore ?? new InMemoryRateLimitStore();
   const now = options.now ?? (() => Date.now());
@@ -2072,6 +2083,45 @@ Respond naturally and concisely in ${replyLang === 'ar' ? 'Arabic (warm Egyptian
         excludeProductId,
       });
 
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  // 12. Authenticated Admin-Only Catalog Persistence & Enrichment Audit Log Routes
+  expressApp.post(
+    '/api/admin/catalog/audit-log',
+    makeIpLimiter('admin-catalog-audit-write', FIFTEEN_MINUTES_MS, 180),
+    authMiddleware,
+    makeUidLimiter('admin-catalog-audit-write', FIFTEEN_MINUTES_MS, 150),
+    express.json({ limit: '16kb' }),
+    requireJsonContentType,
+    asyncHandler(async (req, res) => {
+      if (!req.auth) {
+        return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      }
+      const result = await recordCatalogAuditServerSide(
+        { auth: req.auth, body: req.body },
+        { backend: catalogAuditBackend, now }
+      );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  expressApp.get(
+    '/api/admin/catalog/audit-log',
+    makeIpLimiter('admin-catalog-audit-list', FIFTEEN_MINUTES_MS, 90),
+    authMiddleware,
+    makeUidLimiter('admin-catalog-audit-list', FIFTEEN_MINUTES_MS, 60),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) {
+        return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      }
+      const rawLimit = Number(req.query.limit);
+      const limit = Number.isFinite(rawLimit) ? rawLimit : 50;
+      const result = await listCatalogAuditServerSide(
+        { auth: req.auth, limit },
+        { backend: catalogAuditBackend }
+      );
       return res.status(result.status).json(result.body);
     })
   );

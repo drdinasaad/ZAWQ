@@ -59,6 +59,7 @@ import { EditProductModal } from './EditProductModal';
 import { FirebaseSyncModal } from './FirebaseSyncModal';
 import { SuppliersTab } from './SuppliersTab';
 import { InventoryTab } from './InventoryTab';
+import { BulkEnrichmentTab } from './BulkEnrichmentTab';
 import { auth, subscribeToProductsFromFirestore } from '../services/firebase';
 import { isVerifiedAffiliateUrl, sanitizeImageUrl, sanitizeMerchantUrl } from '../services/catalogSanitizer';
 import { resolveCanonicalProductId } from '../services/productIdentity';
@@ -89,6 +90,7 @@ import {
 type AdminTab =
   | 'overview'
   | 'products'
+  | 'bulk-enrichment'
   | 'suppliers'
   | 'inventory'
   | 'orders'
@@ -490,6 +492,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-600 font-mono">
                 {products.length}
               </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="admin-nav-bulk-enrichment"
+              onClick={() => setActiveTab('bulk-enrichment')}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-all cursor-pointer ${
+                activeTab === 'bulk-enrichment'
+                  ? 'bg-slate-900 text-white font-bold shadow-sm'
+                  : 'hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 text-sky-600" />
+              <span>OBF Enrichment</span>
             </button>
 
             <button
@@ -950,6 +966,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
                 <button
+                  type="button"
+                  onClick={() => setActiveTab('bulk-enrichment')}
+                  className="px-3 sm:px-3.5 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer transition-all"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                  <span>Bulk OBF Enrichment</span>
+                </button>
+
+                <button
                   onClick={() => setIsFirebaseSyncOpen(true)}
                   className="px-3 sm:px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-amber-100/80 hover:from-amber-100 hover:to-amber-200 border border-amber-300 text-amber-950 font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer transition-all hover:scale-[1.02]"
                 >
@@ -1209,6 +1234,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* TAB 2A: BULK OPEN BEAUTY FACTS ENRICHMENT */}
+        {activeTab === 'bulk-enrichment' && (
+          <BulkEnrichmentTab
+            products={products}
+            onShowToast={showToast}
+            onProductsSaved={() => setProducts(zawqStore.getProducts())}
+          />
         )}
 
         {/* TAB 2B: PRIVATE SUPPLIER DIRECTORY */}
@@ -2153,9 +2187,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onClose={() => setIsAddProductOpen(false)}
         onProductAdded={(newProd) => {
           setProducts(zawqStore.getProducts());
-          showToast(
-            `Saved ${newProd.name} to local catalog cache only (not uploaded to Firestore).`
-          );
+          showToast(`Saved ${newProd.name} to Firestore catalog.`);
         }}
       />
 
@@ -2168,9 +2200,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onManageBatches={(productId) => navigateToProductBatches(productId)}
         onProductUpdated={(updated) => {
           setProducts(zawqStore.getProducts());
-          showToast(
-            `Updated ${updated.name} in local catalog cache only (not uploaded to Firestore).`
-          );
+          showToast(`Updated ${updated.name} in Firestore catalog.`);
         }}
       />
 

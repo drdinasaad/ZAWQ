@@ -167,7 +167,7 @@ describe('Stage 1 Audit Fixes — Price Verification Persistence & Honest Persis
         onProductAdded: () => undefined,
       })
     );
-    assert.ok(addModalHtml.includes('local browser catalog cache only'));
+    assert.ok(addModalHtml.includes("Firestore &#x27;products&#x27; catalog") || addModalHtml.includes("Firestore 'products' catalog"));
   });
 
   it('1B-1: AdminDashboard and FirebaseSyncModal never claim localStorage operations wrote to Firestore', async () => {
