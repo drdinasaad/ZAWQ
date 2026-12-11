@@ -53,3 +53,67 @@ export interface OpenBeautyFactsLookupResult {
   messageEn: string;
   messageAr: string;
 }
+
+export type ShelfProductMatchType =
+  | 'catalog_match'
+  | 'external_match'
+  | 'external_candidate'
+  | 'recognized_not_in_catalog';
+
+export type ExternalDiscoveryLookupMethod =
+  | 'barcode'
+  | 'name_search'
+  | 'barcode_then_name_search'
+  | 'skipped'
+  | 'unavailable';
+
+export type ExternalDiscoveryStatus =
+  | 'matched'
+  | 'ambiguous_candidates'
+  | 'not_found'
+  | 'error_fallback';
+
+export interface ExternalObfCandidate {
+  source: 'open_beauty_facts';
+  barcode: string | null;
+  gtinValid: boolean;
+  productName: string | null;
+  productNameAr: string | null;
+  brand: string | null;
+  variant: string | null;
+  quantity: string | null;
+  categories: string[];
+  ingredients: string[];
+  ingredientsTextRaw: string | null;
+  imageUrl: string | null;
+  imageLicense: string | null;
+  externalProductUrl: string | null;
+  incompleteFields: OpenBeautyFactsIncompleteField[];
+  attribution: string;
+  matchedVia: 'barcode' | 'name_search';
+  verificationNotes?: string[];
+}
+
+export interface ShelfItemExternalDiscovery {
+  provider: 'open_beauty_facts';
+  lookupMethod: ExternalDiscoveryLookupMethod;
+  status: ExternalDiscoveryStatus;
+  attribution: string;
+  licensing: OpenBeautyFactsLicensingInfo;
+  disclaimer: string;
+  selectedMatch?: ExternalObfCandidate;
+  candidates?: ExternalObfCandidate[];
+  noteEn?: string;
+  noteAr?: string;
+}
+
+export interface OpenBeautyFactsSearchResponse {
+  ok: true;
+  status: 200;
+  cached: boolean;
+  query: string;
+  products: ExternalObfCandidate[];
+  licensing: OpenBeautyFactsLicensingInfo;
+  disclaimer: string;
+}
+

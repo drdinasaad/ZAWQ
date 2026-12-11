@@ -1,4 +1,9 @@
 import { Product } from '../../src/types';
+import { normalizeAndValidateBarcode } from '../../src/shared/barcodeUtils';
+import type {
+  ShelfItemExternalDiscovery,
+  ShelfProductMatchType,
+} from '../../src/shared/openBeautyFactsTypes';
 import {
   evaluateShelfConfidencePolicy,
   findStrictCatalogMatch,
@@ -6,6 +11,12 @@ import {
   MIN_SHELF_ITEM_CONFIDENCE_SCORE,
 } from '../../src/shared/catalogMatcher';
 import { parseQuotaOrRateLimitError } from '../advisorProviders';
+import {
+  createScanObfDiscoveryContext,
+  discoverExternalProductWithObf,
+  OpenBeautyFactsCache,
+  OpenBeautyFactsSearchCache,
+} from './openBeautyFactsService';
 
 export { MIN_SHELF_ITEM_CONFIDENCE_SCORE };
 export const DEFAULT_GEMINI_VISION_MODEL = 'gemini-4-hydrogen';
@@ -408,13 +419,17 @@ export interface SanitizedShelfDetectedItem {
   name: string;
   brand: string;
   category: string;
+  variant?: string;
   size?: string;
   activeIngredient?: string;
+  barcode?: string;
+  normalizedBarcode?: string;
   confidence?: 'high' | 'medium';
   confidenceScore: number;
   inCatalog: boolean;
   matchedProductId?: string;
-  matchType: 'catalog_match' | 'recognized_not_in_catalog';
+  matchType: ShelfProductMatchType;
+  externalDiscovery?: ShelfItemExternalDiscovery;
 }
 
 export interface SanitizedShelfScanResponsePayload {
@@ -627,9 +642,28 @@ export function parseAndSanitizeShelfModelOutput(
       typeof item.category === 'string' && item.category.trim()
         ? item.category.trim().slice(0, 60)
         : 'Skincare';
+    const sanitizedVariant =
+      typeof item.variant === 'string' &&
+      item.variant.trim() &&
+      !isPlaceholderOrGenericLabel(item.variant)
+        ? item.variant.trim().slice(0, 60)
+        : undefined;
     const sanitizedSize =
       typeof item.size === 'string' && item.size.trim()
         ? item.size.trim().slice(0, 40)
+        : undefined;
+    const rawBarcode =
+      typeof item.barcode === 'string' && item.barcode.trim()
+        ? item.barcode.trim().slice(0, 32)
+        : typeof item.gtin === 'string' && item.gtin.trim()
+        ? item.gtin.trim().slice(0, 32)
+        : undefined;
+    const barcodeValidation = rawBarcode
+      ? normalizeAndValidateBarcode(rawBarcode)
+      : { valid: false as const };
+    const validatedNormalizedBarcode =
+      barcodeValidation.valid && barcodeValidation.normalizedBarcode
+        ? barcodeValidation.normalizedBarcode
         : undefined;
 
     // Strict catalog verification: treats item.matchedProductId ONLY as an untrusted hint.
@@ -638,6 +672,7 @@ export function parseAndSanitizeShelfModelOutput(
       {
         name: sanitizedName,
         brand: sanitizedBrand,
+        variant: sanitizedVariant,
         size: sanitizedSize,
         matchedProductId: item.matchedProductId,
       },
@@ -648,10 +683,13 @@ export function parseAndSanitizeShelfModelOutput(
       name: sanitizedName,
       brand: sanitizedBrand,
       category: sanitizedCategory,
+      ...(sanitizedVariant ? { variant: sanitizedVariant } : {}),
       ...(sanitizedSize ? { size: sanitizedSize } : {}),
       ...(typeof item.activeIngredient === 'string' && item.activeIngredient.trim()
         ? { activeIngredient: item.activeIngredient.trim().slice(0, 100) }
         : {}),
+      ...(rawBarcode ? { barcode: rawBarcode } : {}),
+      ...(validatedNormalizedBarcode ? { normalizedBarcode: validatedNormalizedBarcode } : {}),
       confidence: confidenceCheck.normalizedLabel,
       confidenceScore: confidenceCheck.normalizedScore!,
       inCatalog: Boolean(matchedCatalogProd),
@@ -745,6 +783,87 @@ export function parseAndSanitizeShelfModelOutput(
     diagnosisSummary:
       rawSummary || (analysisStatus === 'NO_MATCHES' ? defaultNoMatchSummary : ''),
     recommendedProductIds: safeRecommendedIds,
+  };
+}
+
+export async function enrichShelfItemsWithOpenBeautyFacts(
+  payload: SanitizedShelfScanResponsePayload,
+  deps: {
+    fetchImpl?: typeof fetch;
+    cache?: OpenBeautyFactsCache | null;
+    searchCache?: OpenBeautyFactsSearchCache | null;
+    now?: () => number;
+    userAgent?: string;
+    timeoutMs?: number;
+    baseUrl?: string;
+    signal?: AbortSignal;
+    maxLookups?: number;
+  } = {}
+): Promise<SanitizedShelfScanResponsePayload> {
+  if (!payload || !Array.isArray(payload.detectedItems) || payload.detectedItems.length === 0) {
+    return payload;
+  }
+
+  const hasNonCatalogItems = payload.detectedItems.some(
+    (item) => !item.inCatalog && item.matchType !== 'catalog_match'
+  );
+  if (!hasNonCatalogItems) {
+    return payload;
+  }
+
+  const ctx = createScanObfDiscoveryContext({
+    fetchImpl: deps.fetchImpl,
+    cache: deps.cache,
+    searchCache: deps.searchCache,
+    now: deps.now,
+    userAgent: deps.userAgent,
+    timeoutMs: deps.timeoutMs,
+    baseUrl: deps.baseUrl,
+    signal: deps.signal,
+    maxLookups: deps.maxLookups,
+  });
+
+  const enrichedItems: SanitizedShelfDetectedItem[] = [];
+  for (const item of payload.detectedItems) {
+    if (item.inCatalog || item.matchType === 'catalog_match') {
+      enrichedItems.push(item);
+      continue;
+    }
+
+    try {
+      const discovery = await discoverExternalProductWithObf(
+        {
+          name: item.name,
+          brand: item.brand,
+          variant: item.variant,
+          size: item.size,
+          activeIngredient: item.activeIngredient,
+          barcode: item.barcode,
+          normalizedBarcode: item.normalizedBarcode,
+        },
+        ctx
+      );
+      enrichedItems.push({
+        ...item,
+        inCatalog: false,
+        matchedProductId: undefined,
+        matchType: discovery.matchType,
+        externalDiscovery: discovery.externalDiscovery,
+      });
+    } catch {
+      enrichedItems.push({
+        ...item,
+        inCatalog: false,
+        matchedProductId: undefined,
+        matchType: 'recognized_not_in_catalog',
+      });
+    }
+  }
+
+  return {
+    ...payload,
+    detectedItems: enrichedItems,
+    products: enrichedItems,
   };
 }
 

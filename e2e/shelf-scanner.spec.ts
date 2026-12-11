@@ -452,4 +452,232 @@ test.describe('Bathroom Shelf Scanner Browser Lifecycle & AI Integration', () =>
     );
     await expect(page.locator('[data-testid="shelf-scanner-no-matches"]')).toHaveCount(0);
   });
+
+  test('displays Open Beauty Facts external matches without NO_MATCHES, supports candidate confirmation and rejection, and handles broken external images gracefully', async ({
+    context,
+    page,
+  }) => {
+    await installFirebaseNetworkIsolation(context, [makeUser()]);
+
+    await page.addInitScript(() => {
+      HTMLMediaElement.prototype.play = function () {
+        return Promise.resolve();
+      };
+      HTMLCanvasElement.prototype.toDataURL = function () {
+        return 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+      };
+      const fakeMediaDevices = {
+        getUserMedia: async () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 64;
+          canvas.height = 48;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#10B981';
+            ctx.fillRect(0, 0, 64, 48);
+          }
+          return canvas.captureStream(1);
+        },
+      };
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        get: () => fakeMediaDevices,
+      });
+    });
+
+    // Abort external OBF image request so browser triggers natural onError fallback
+    await page.route('https://images.openbeautyfacts.org/**', async (route) => {
+      await route.abort('failed');
+    });
+
+    let obfScenario: 'obf_only' | 'mixed_candidates' = 'obf_only';
+    await page.route('**/api/ai/scan-shelf', async (route) => {
+      if (obfScenario === 'obf_only') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            analysisStatus: 'MATCHES_FOUND',
+            detectedItems: [
+              {
+                name: 'Caffeine Solution 5% + EGCG',
+                brand: 'The Ordinary',
+                category: 'Serum',
+                activeIngredient: 'Caffeine',
+                confidenceScore: 0.91,
+                inCatalog: false,
+                matchType: 'external_match',
+                externalDiscovery: {
+                  provider: 'open_beauty_facts',
+                  lookupMethod: 'name_search',
+                  status: 'matched',
+                  attribution: 'Product data from Open Beauty Facts (ODbL / CC-BY-SA)',
+                  selectedMatch: {
+                    barcode: '0769915195712',
+                    productName: 'Caffeine Solution 5% + EGCG',
+                    brand: 'The Ordinary',
+                    quantity: '30 ml',
+                    categories: ['Skin care', 'Face serums'],
+                    ingredients: ['Aqua', 'Caffeine', 'Epigallocatechin Gallatyl Glucoside'],
+                    imageUrl: 'https://images.openbeautyfacts.org/images/products/076/991/519/5712/front_en.jpg',
+                    externalProductUrl: 'https://world.openbeautyfacts.org/product/0769915195712',
+                    attribution: 'Product data from Open Beauty Facts (ODbL / CC-BY-SA)',
+                    matchedVia: 'name_search',
+                  },
+                },
+              },
+            ],
+            unidentifiedCount: 0,
+            routineGaps: [],
+            diagnosisSummary: 'Found your Caffeine Solution via Open Beauty Facts.',
+            recommendedProductIds: [],
+          }),
+        });
+        return;
+      }
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          analysisStatus: 'MATCHES_FOUND',
+          detectedItems: [
+            {
+              name: 'Niacinamide 10% + Zinc 1%',
+              brand: 'The Ordinary',
+              category: 'Serum',
+              activeIngredient: 'Niacinamide',
+              confidenceScore: 0.94,
+              inCatalog: true,
+              matchedProductId: 'ordinary-niacinamide',
+              matchType: 'catalog_match',
+            },
+            {
+              name: 'Hydro Boost Water Gel',
+              brand: 'Neutrogena',
+              category: 'Moisturizer',
+              activeIngredient: 'Hyaluronic Acid',
+              confidenceScore: 0.86,
+              inCatalog: false,
+              matchType: 'external_candidate',
+              externalDiscovery: {
+                provider: 'open_beauty_facts',
+                lookupMethod: 'name_search',
+                status: 'ambiguous_candidates',
+                attribution: 'Product data from Open Beauty Facts (ODbL / CC-BY-SA)',
+                candidates: [
+                  {
+                    barcode: '3574661188249',
+                    productName: 'Hydro Boost Water Gel',
+                    brand: 'Neutrogena',
+                    quantity: '50 ml',
+                    categories: ['Face moisturizers'],
+                    ingredients: ['Aqua', 'Dimethicone', 'Sodium Hyaluronate'],
+                    externalProductUrl: 'https://world.openbeautyfacts.org/product/3574661188249',
+                    attribution: 'Product data from Open Beauty Facts (ODbL / CC-BY-SA)',
+                    matchedVia: 'name_search',
+                  },
+                  {
+                    barcode: '3574661414140',
+                    productName: 'Hydro Boost Gel-Cream',
+                    brand: 'Neutrogena',
+                    quantity: '50 ml',
+                    categories: ['Face moisturizers'],
+                    ingredients: ['Aqua', 'Glycerin', 'Sodium Hyaluronate'],
+                    externalProductUrl: 'https://world.openbeautyfacts.org/product/3574661414140',
+                    attribution: 'Product data from Open Beauty Facts (ODbL / CC-BY-SA)',
+                    matchedVia: 'name_search',
+                  },
+                ],
+              },
+            },
+            {
+              name: 'Lip Sleeping Mask Berry',
+              brand: 'Laneige',
+              category: 'Skincare',
+              confidenceScore: 0.82,
+              inCatalog: false,
+              matchType: 'external_candidate',
+              externalDiscovery: {
+                provider: 'open_beauty_facts',
+                lookupMethod: 'name_search',
+                status: 'ambiguous_candidates',
+                attribution: 'Product data from Open Beauty Facts (ODbL / CC-BY-SA)',
+                candidates: [
+                  {
+                    barcode: '8809643050234',
+                    productName: 'Lip Sleeping Mask Berry 20g',
+                    brand: 'Laneige',
+                    quantity: '20 g',
+                    categories: ['Lip care'],
+                    ingredients: ['Diisostearyl Malate'],
+                    externalProductUrl: 'https://world.openbeautyfacts.org/product/8809643050234',
+                    attribution: 'Product data from Open Beauty Facts (ODbL / CC-BY-SA)',
+                    matchedVia: 'name_search',
+                  },
+                ],
+              },
+            },
+          ],
+          unidentifiedCount: 0,
+          routineGaps: [],
+          diagnosisSummary: 'Mixed catalog and Open Beauty Facts shelf.',
+          recommendedProductIds: [],
+        }),
+      });
+    });
+
+    await signInAndOpenScanner(page);
+
+    const snapReadyAndCapture = async () => {
+      await page.locator('[data-testid="shelf-scanner-open-camera-btn"]').click();
+      await expect(page.locator('[data-testid="shelf-scanner-video"]')).toBeVisible();
+      await page.waitForFunction(() => {
+        const v = document.querySelector('[data-testid="shelf-scanner-video"]') as HTMLVideoElement | null;
+        return Boolean(v && v.srcObject && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0);
+      });
+      const snapBtn = page.locator('[data-testid="shelf-scanner-snap-btn"]');
+      await expect(snapBtn).toBeEnabled();
+      await snapBtn.click();
+    };
+
+    // 1. OBF-only shelf renders external_match card, NEVER NO_MATCHES, shows availability notice & image error placeholder
+    await snapReadyAndCapture();
+    await expect(page.locator('[data-testid="shelf-scanner-no-matches"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="shelf-item-badge-external-match"]')).toContainText(
+      'Found in Open Beauty Facts'
+    );
+    await expect(page.locator('[data-testid="obf-external-match-details"]')).toContainText('0769915195712');
+    await expect(page.locator('[data-testid="obf-external-availability-notice"]')).toContainText(
+      /not in ZAWQ verified catalog/i
+    );
+    await expect(page.locator('[data-testid="external-image-placeholder"]')).toBeVisible();
+
+    // 2. Rescan into mixed shelf with catalog_match + 2 external_candidate cards
+    obfScenario = 'mixed_candidates';
+    await page.locator('button[title="Rescan another shelf"]').click();
+    await snapReadyAndCapture();
+
+    await expect(page.locator('[data-testid="shelf-item-badge-catalog"]')).toContainText('In ZAWQ Catalog');
+
+    const firstCandidateCard = page.locator('[data-testid="shelf-detected-card-1"]');
+    await expect(firstCandidateCard.locator('[data-testid="shelf-item-badge-external-candidate"]')).toContainText(
+      'Possible Open Beauty Facts Match'
+    );
+    await firstCandidateCard.locator('[data-testid="confirm-external-candidate-btn"]').first().click();
+    await expect(firstCandidateCard.locator('[data-testid="shelf-item-badge-external-match"]')).toContainText(
+      'Found in Open Beauty Facts'
+    );
+    await expect(firstCandidateCard.locator('[data-testid="obf-external-match-details"]')).toContainText(
+      '3574661188249'
+    );
+
+    const secondCandidateCard = page.locator('[data-testid="shelf-detected-card-2"]');
+    await secondCandidateCard.locator('[data-testid="reject-external-candidates-btn"]').click();
+    await expect(secondCandidateCard.locator('[data-testid="shelf-item-badge-recognized-only"]')).toContainText(
+      'Recognized · Not in Catalog'
+    );
+    await expect(secondCandidateCard.locator('[data-testid="obf-fallback-note"]')).toBeVisible();
+  });
 });
+

@@ -107,6 +107,7 @@ import {
 import {
   lookupOpenBeautyFactsProduct,
   OpenBeautyFactsCache,
+  OpenBeautyFactsSearchCache,
 } from './server/services/openBeautyFactsService';
 import {
   CatalogAuditBackend,
@@ -119,6 +120,7 @@ import {
   buildShelfVisionCandidateModels,
   classifyShelfScanError,
   DEFAULT_GEMINI_VISION_MODEL,
+  enrichShelfItemsWithOpenBeautyFacts,
   isTransientVisionDemandError,
   logShelfScanDiagnostic,
   parseAndSanitizeShelfModelOutput,
@@ -234,9 +236,13 @@ export interface CreateServerAppOptions {
   shippingFeeEnvOverride?: string;
   notificationWebhookUrl?: string;
   fetchImpl?: typeof fetch;
+  obfFetchImpl?: typeof fetch;
   obfCache?: OpenBeautyFactsCache | null;
+  obfSearchCache?: OpenBeautyFactsSearchCache | null;
   obfUserAgent?: string;
   obfTimeoutMs?: number;
+  obfBaseUrl?: string;
+  obfEnabled?: boolean;
   isAdminUser?: (auth: AuthenticatedFirebaseUser) => Promise<boolean>;
   catalogAuditBackend?: CatalogAuditBackend;
   geminiVisionModel?: string;
@@ -291,6 +297,13 @@ export function createApp(options: CreateServerAppOptions = {}) {
   const TRUSTED_CATALOG_MAP = new Map<string, Product>(TRUSTED_CATALOG.map((p) => [p.id, p]));
   const obfCache =
     options.obfCache !== undefined ? options.obfCache : new OpenBeautyFactsCache();
+  const obfSearchCache =
+    options.obfSearchCache !== undefined ? options.obfSearchCache : new OpenBeautyFactsSearchCache();
+  const obfFetchImpl = options.obfFetchImpl ?? options.fetchImpl;
+  const shouldRunShelfObfDiscovery =
+    options.obfEnabled !== undefined
+      ? options.obfEnabled
+      : options.geminiClient === undefined || Boolean(obfFetchImpl);
   const catalogAuditBackend =
     options.catalogAuditBackend ??
     createFirestoreCatalogAuditBackend(new InMemoryCatalogAuditStore());
@@ -718,7 +731,7 @@ Rules:
    - If detectedItems has items and additionalUnidentifiedCount == 0: set analysisStatus = "MATCHES_FOUND".
    - If detectedItems has items and additionalUnidentifiedCount > 0: set analysisStatus = "PARTIAL_MATCHES".
    - If detectedItems is []: set analysisStatus = "NO_MATCHES".
-6. Visually recognized products that are not in the trusted catalog should still be returned in detectedItems with matchedProductId omitted or "". Never assign a wrong catalog ID or match by brand alone. Include label size (e.g. "30ml") when clearly printed.
+6. Visually recognized products that are not in the trusted catalog should still be returned in detectedItems with matchedProductId omitted or "". Never assign a wrong catalog ID or match by brand alone. Include variant (e.g. "B5+", "SPF 50"), label size (e.g. "30ml"), activeIngredient (e.g. "Niacinamide 10%"), and exact barcode/GTIN digits ONLY when clearly printed and readable — omit if unreadable or uncertain.
 7. Set recommendedProductIds ONLY from the trusted catalog IDs below (or [] if none match):
 ${catalogSummary}
 
@@ -745,8 +758,10 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
                   name: { type: Type.STRING },
                   brand: { type: Type.STRING },
                   category: { type: Type.STRING },
+                  variant: { type: Type.STRING },
                   size: { type: Type.STRING },
                   activeIngredient: { type: Type.STRING },
+                  barcode: { type: Type.STRING },
                   confidence: { type: Type.STRING },
                   confidenceScore: { type: Type.NUMBER },
                   matchedProductId: { type: Type.STRING },
@@ -854,11 +869,37 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
           }
         }
 
-        const sanitizedPayload = parseAndSanitizeShelfModelOutput(
+        let sanitizedPayload = parseAndSanitizeShelfModelOutput(
           response,
           TRUSTED_CATALOG_MAP,
           language
         );
+
+        if (shouldRunShelfObfDiscovery && !controller.signal.aborted) {
+          const remainingMs = Math.max(500, timeoutMs - (now() - startedAt));
+          const obfStepTimeoutMs = Math.min(options.obfTimeoutMs ?? 3500, remainingMs);
+          try {
+            sanitizedPayload = await enrichShelfItemsWithOpenBeautyFacts(sanitizedPayload, {
+              fetchImpl: obfFetchImpl,
+              cache: obfCache,
+              searchCache: obfSearchCache,
+              now,
+              userAgent: options.obfUserAgent,
+              timeoutMs: obfStepTimeoutMs,
+              baseUrl: options.obfBaseUrl,
+              signal: controller.signal,
+            });
+          } catch {
+            // OBF discovery errors are strictly isolated from Gemini shelf scan results
+          }
+        }
+
+        const obfMatchedCount = sanitizedPayload.detectedItems.filter(
+          (it) => it.matchType === 'external_match'
+        ).length;
+        const obfCandidateCount = sanitizedPayload.detectedItems.filter(
+          (it) => it.matchType === 'external_candidate'
+        ).length;
 
         logShelfScanDiagnostic({
           level: 'info',
@@ -868,7 +909,7 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
           approxBytes,
           latencyMs: now() - startedAt,
           httpStatus: 200,
-          detail: `outcome=${sanitizedPayload.analysisStatus} detected=${sanitizedPayload.detectedItems.length} unknown=${sanitizedPayload.unidentifiedCount} recs=${sanitizedPayload.recommendedProductIds.length} attempts=${attemptsTried}`,
+          detail: `outcome=${sanitizedPayload.analysisStatus} detected=${sanitizedPayload.detectedItems.length} unknown=${sanitizedPayload.unidentifiedCount} obfMatched=${obfMatchedCount} obfCandidates=${obfCandidateCount} recs=${sanitizedPayload.recommendedProductIds.length} attempts=${attemptsTried}`,
         });
 
         return res.json(sanitizedPayload);

@@ -20,6 +20,9 @@ import {
   Info,
   Edit3,
   ShieldAlert,
+  Globe,
+  ExternalLink,
+  Package,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Category, Product, ProductStatus } from '../types';
@@ -27,6 +30,13 @@ import { analyzeActiveConflicts } from '../services/ingredientRules';
 import { AuthenticatedApiResult, postAuthenticatedJson } from '../services/apiClient';
 import { auth } from '../services/firebase';
 import { sanitizeImageUrl } from '../services/catalogSanitizer';
+import { normalizeAndValidateBarcode } from '../shared/barcodeUtils';
+import type {
+  ExternalObfCandidate,
+  OpenBeautyFactsIncompleteField,
+  ShelfItemExternalDiscovery,
+  ShelfProductMatchType,
+} from '../shared/openBeautyFactsTypes';
 import {
   evaluateShelfConfidencePolicy,
   findStrictCatalogMatch,
@@ -48,13 +58,17 @@ export interface DetectedShelfItem {
   name: string;
   brand: string;
   category: string;
+  variant?: string;
   size?: string;
   activeIngredient?: string;
+  barcode?: string;
+  normalizedBarcode?: string;
   confidence?: 'high' | 'medium';
   confidenceScore?: number;
   inCatalog?: boolean;
   matchedProductId?: string;
-  matchType?: 'catalog_match' | 'recognized_not_in_catalog';
+  matchType?: ShelfProductMatchType;
+  externalDiscovery?: ShelfItemExternalDiscovery;
 }
 
 interface RoutineGap {
@@ -233,6 +247,164 @@ function isGenericBrandLabel(val: string): boolean {
   return isPlaceholderOrGenericLabel(val);
 }
 
+const VALID_OBF_INCOMPLETE_FIELDS = new Set<OpenBeautyFactsIncompleteField>([
+  'productName',
+  'productNameAr',
+  'brand',
+  'imageUrl',
+  'ingredients',
+  'quantity',
+  'categories',
+]);
+
+export function sanitizeClientExternalObfUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed.toLowerCase().startsWith('https://')) return null;
+  const clean = sanitizeImageUrl(trimmed);
+  if (!clean || !clean.toLowerCase().startsWith('https://')) return null;
+  try {
+    const parsed = new URL(clean);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'openbeautyfacts.org' || host.endsWith('.openbeautyfacts.org')) {
+      return clean;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeClientObfCandidate(raw: unknown): ExternalObfCandidate | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const c = raw as Record<string, unknown>;
+  const productName = typeof c.productName === 'string' && c.productName.trim() ? c.productName.trim().slice(0, 200) : null;
+  const productNameAr = typeof c.productNameAr === 'string' && c.productNameAr.trim() ? c.productNameAr.trim().slice(0, 200) : null;
+  if (!productName && !productNameAr) return null;
+
+  const rawBarcode = typeof c.barcode === 'string' && c.barcode.trim() ? c.barcode.trim().slice(0, 32) : null;
+  const barcodeCheck = rawBarcode ? normalizeAndValidateBarcode(rawBarcode) : { valid: false as const };
+  const imageUrl = sanitizeClientExternalObfUrl(c.imageUrl);
+  const externalProductUrl = sanitizeClientExternalObfUrl(c.externalProductUrl);
+
+  return {
+    source: 'open_beauty_facts',
+    barcode: barcodeCheck.valid && barcodeCheck.normalizedBarcode ? barcodeCheck.normalizedBarcode : rawBarcode,
+    gtinValid: Boolean(barcodeCheck.valid && c.gtinValid !== false),
+    productName,
+    productNameAr,
+    brand: typeof c.brand === 'string' && c.brand.trim() ? c.brand.trim().slice(0, 120) : null,
+    variant: typeof c.variant === 'string' && c.variant.trim() ? c.variant.trim().slice(0, 80) : null,
+    quantity: typeof c.quantity === 'string' && c.quantity.trim() ? c.quantity.trim().slice(0, 64) : null,
+    categories: Array.isArray(c.categories)
+      ? c.categories.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 15)
+      : [],
+    ingredients: Array.isArray(c.ingredients)
+      ? c.ingredients.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 60)
+      : [],
+    ingredientsTextRaw:
+      typeof c.ingredientsTextRaw === 'string' && c.ingredientsTextRaw.trim()
+        ? c.ingredientsTextRaw.trim().slice(0, 1500)
+        : null,
+    imageUrl,
+    imageLicense:
+      typeof c.imageLicense === 'string' && c.imageLicense.trim()
+        ? c.imageLicense.trim().slice(0, 200)
+        : imageUrl
+        ? 'CC-BY-SA'
+        : null,
+    externalProductUrl,
+    incompleteFields: Array.isArray(c.incompleteFields)
+      ? c.incompleteFields.filter((f): f is OpenBeautyFactsIncompleteField =>
+          typeof f === 'string' && VALID_OBF_INCOMPLETE_FIELDS.has(f as OpenBeautyFactsIncompleteField)
+        )
+      : [],
+    attribution:
+      typeof c.attribution === 'string' && c.attribution.trim()
+        ? c.attribution.trim().slice(0, 240)
+        : 'Data © Open Beauty Facts contributors (ODbL).',
+    matchedVia: c.matchedVia === 'barcode' ? 'barcode' : 'name_search',
+    ...(Array.isArray(c.verificationNotes)
+      ? {
+          verificationNotes: c.verificationNotes.filter((n): n is string => typeof n === 'string').slice(0, 10),
+        }
+      : {}),
+  };
+}
+
+function sanitizeClientExternalDiscovery(raw: unknown): ShelfItemExternalDiscovery | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const d = raw as Record<string, unknown>;
+  if (d.provider !== 'open_beauty_facts') return undefined;
+
+  const selectedMatch = sanitizeClientObfCandidate(d.selectedMatch) ?? undefined;
+  const candidates = Array.isArray(d.candidates)
+    ? d.candidates.map((c) => sanitizeClientObfCandidate(c)).filter((c): c is ExternalObfCandidate => Boolean(c)).slice(0, 4)
+    : undefined;
+
+  const rawLicensing =
+    d.licensing && typeof d.licensing === 'object' && !Array.isArray(d.licensing)
+      ? (d.licensing as Record<string, unknown>)
+      : {};
+
+  const lookupMethod =
+    d.lookupMethod === 'barcode' ||
+    d.lookupMethod === 'name_search' ||
+    d.lookupMethod === 'barcode_then_name_search' ||
+    d.lookupMethod === 'skipped' ||
+    d.lookupMethod === 'unavailable'
+      ? d.lookupMethod
+      : 'name_search';
+
+  let status: ShelfItemExternalDiscovery['status'] =
+    d.status === 'matched' ||
+    d.status === 'ambiguous_candidates' ||
+    d.status === 'not_found' ||
+    d.status === 'error_fallback'
+      ? d.status
+      : 'not_found';
+
+  if (status === 'matched' && !selectedMatch) {
+    status = candidates && candidates.length > 0 ? 'ambiguous_candidates' : 'not_found';
+  }
+  if (status === 'ambiguous_candidates' && (!candidates || candidates.length === 0)) {
+    status = 'not_found';
+  }
+
+  return {
+    provider: 'open_beauty_facts',
+    lookupMethod,
+    status,
+    attribution:
+      typeof d.attribution === 'string' && d.attribution.trim()
+        ? d.attribution.trim().slice(0, 240)
+        : 'Data © Open Beauty Facts contributors (ODbL); images subject to CC-BY-SA.',
+    licensing: {
+      dataLicense:
+        typeof rawLicensing.dataLicense === 'string' && rawLicensing.dataLicense.trim()
+          ? rawLicensing.dataLicense.trim().slice(0, 120)
+          : 'Open Database License (ODbL)',
+      imageLicense:
+        typeof rawLicensing.imageLicense === 'string' && rawLicensing.imageLicense.trim()
+          ? rawLicensing.imageLicense.trim().slice(0, 160)
+          : 'Creative Commons Attribution-ShareAlike (CC-BY-SA)',
+      attributionText:
+        typeof rawLicensing.attributionText === 'string' && rawLicensing.attributionText.trim()
+          ? rawLicensing.attributionText.trim().slice(0, 260)
+          : 'Data © Open Beauty Facts contributors (ODbL).',
+      externalProductUrl: sanitizeClientExternalObfUrl(rawLicensing.externalProductUrl),
+    },
+    disclaimer:
+      typeof d.disclaimer === 'string' && d.disclaimer.trim()
+        ? d.disclaimer.trim().slice(0, 320)
+        : 'External community-sourced metadata (unverified). Does not guarantee availability for purchase on ZAWQ.',
+    ...(status === 'matched' && selectedMatch ? { selectedMatch } : {}),
+    ...(status === 'ambiguous_candidates' && candidates ? { candidates } : {}),
+    ...(typeof d.noteEn === 'string' && d.noteEn.trim() ? { noteEn: d.noteEn.trim().slice(0, 240) } : {}),
+    ...(typeof d.noteAr === 'string' && d.noteAr.trim() ? { noteAr: d.noteAr.trim().slice(0, 240) } : {}),
+  };
+}
+
 export function normalizeShelfScanResult(
   raw: unknown,
   trustedCatalogOrIds?: ReadonlySet<string> | ReadonlyArray<Product>
@@ -341,7 +513,16 @@ export function normalizeShelfScanResult(
 
     const cleanName = rawName || 'Unidentified Product';
     const cleanBrand = !isPlaceholderOrGenericLabel(rawBrand) ? rawBrand : 'Unknown Brand';
+    const cleanVariant =
+      typeof it.variant === 'string' && it.variant.trim() && !isPlaceholderOrGenericLabel(it.variant)
+        ? it.variant.trim()
+        : undefined;
     const cleanSize = typeof it.size === 'string' && it.size.trim() ? it.size.trim() : undefined;
+    const rawBarcode =
+      typeof it.barcode === 'string' && it.barcode.trim() ? it.barcode.trim().slice(0, 32) : undefined;
+    const barcodeCheck = rawBarcode ? normalizeAndValidateBarcode(rawBarcode) : { valid: false as const };
+    const cleanNormalizedBarcode =
+      barcodeCheck.valid && barcodeCheck.normalizedBarcode ? barcodeCheck.normalizedBarcode : undefined;
 
     // Independent frontend catalog verification:
     // - Never allow an automatic catalog match if valid numeric confidenceScore (>= 0.6) is missing.
@@ -353,6 +534,7 @@ export function normalizeShelfScanResult(
           {
             name: cleanName,
             brand: cleanBrand,
+            variant: cleanVariant,
             size: cleanSize,
             matchedProductId: it.matchedProductId,
           },
@@ -370,15 +552,32 @@ export function normalizeShelfScanResult(
     }
 
     const inCatalog = Boolean(verifiedMatchedId);
+    const sanitizedDiscovery = inCatalog ? undefined : sanitizeClientExternalDiscovery(it.externalDiscovery);
+    let resolvedMatchType: ShelfProductMatchType = 'recognized_not_in_catalog';
+    if (inCatalog) {
+      resolvedMatchType = 'catalog_match';
+    } else if (sanitizedDiscovery?.status === 'matched' && sanitizedDiscovery.selectedMatch) {
+      resolvedMatchType = 'external_match';
+    } else if (
+      sanitizedDiscovery?.status === 'ambiguous_candidates' &&
+      sanitizedDiscovery.candidates &&
+      sanitizedDiscovery.candidates.length > 0
+    ) {
+      resolvedMatchType = 'external_candidate';
+    }
+
     detectedItems.push({
       name: cleanName,
       brand: cleanBrand,
       category: typeof it.category === 'string' && it.category.trim() ? it.category.trim() : 'Skincare',
+      ...(cleanVariant ? { variant: cleanVariant } : {}),
       ...(cleanSize ? { size: cleanSize } : {}),
       activeIngredient:
         typeof it.activeIngredient === 'string' && it.activeIngredient.trim()
           ? it.activeIngredient.trim()
           : undefined,
+      ...(rawBarcode ? { barcode: rawBarcode } : {}),
+      ...(cleanNormalizedBarcode ? { normalizedBarcode: cleanNormalizedBarcode } : {}),
       ...(confidenceCheck.validForRecognition
         ? {
             confidence: confidenceCheck.normalizedLabel,
@@ -387,7 +586,8 @@ export function normalizeShelfScanResult(
         : {}),
       inCatalog,
       matchedProductId: verifiedMatchedId,
-      matchType: inCatalog ? 'catalog_match' : 'recognized_not_in_catalog',
+      matchType: resolvedMatchType,
+      ...(sanitizedDiscovery ? { externalDiscovery: sanitizedDiscovery } : {}),
     });
   }
 
@@ -490,6 +690,7 @@ export function matchDetectedItemToTrustedProduct(
     {
       name: item.name,
       brand: item.brand,
+      variant: item.variant,
       size: item.size,
       matchedProductId: item.matchedProductId,
     },
@@ -588,6 +789,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     name: '',
     activeIngredient: '',
   });
+  const [failedExternalImages, setFailedExternalImages] = useState<Record<string, true>>({});
 
   // Stop camera stream cleanly (safe from stale closures & async races)
   const stopCamera = useCallback(() => {
@@ -879,6 +1081,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     setScanResult(null);
     setScanError(null);
     setAllDetectedAdded(false);
+    setFailedExternalImages({});
 
     const stepsEn = [
       'Uploading vanity shelf photo securely...',
@@ -1165,6 +1368,83 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     setEditingIdx(null);
   };
 
+  const handleConfirmExternalCandidate = (itemIdx: number, candidate: ExternalObfCandidate) => {
+    if (!scanResult) return;
+    const safeDetected = Array.isArray(scanResult.detectedItems) ? scanResult.detectedItems : [];
+    const updated = safeDetected.map((it, i) => {
+      if (i !== itemIdx) return it;
+      const baseDiscovery: ShelfItemExternalDiscovery = it.externalDiscovery ?? {
+        provider: 'open_beauty_facts',
+        lookupMethod: candidate.matchedVia === 'barcode' ? 'barcode' : 'name_search',
+        status: 'matched',
+        attribution: candidate.attribution,
+        licensing: {
+          dataLicense: 'Open Database License (ODbL)',
+          imageLicense:
+            candidate.imageLicense ||
+            'Creative Commons Attribution-ShareAlike (CC-BY-SA) — external URL only',
+          attributionText: candidate.attribution,
+          externalProductUrl: candidate.externalProductUrl,
+        },
+        disclaimer:
+          'External community-sourced metadata (unverified). Does not guarantee availability for purchase on ZAWQ.',
+      };
+      return {
+        ...it,
+        name: candidate.productName || it.name,
+        brand: candidate.brand || it.brand,
+        size: candidate.quantity || it.size,
+        activeIngredient: it.activeIngredient || candidate.ingredients?.[0],
+        ...(candidate.barcode ? { barcode: candidate.barcode } : {}),
+        ...(candidate.gtinValid && candidate.barcode ? { normalizedBarcode: candidate.barcode } : {}),
+        inCatalog: false,
+        matchedProductId: undefined,
+        matchType: 'external_match' as const,
+        externalDiscovery: {
+          ...baseDiscovery,
+          status: 'matched' as const,
+          selectedMatch: candidate,
+          candidates: undefined,
+          licensing: {
+            ...baseDiscovery.licensing,
+            externalProductUrl: candidate.externalProductUrl,
+          },
+          noteEn: undefined,
+          noteAr: undefined,
+        },
+      };
+    });
+    setScanResult({ ...scanResult, detectedItems: updated, products: updated });
+    setSelectedIndices((prev) => (prev.includes(itemIdx) ? prev : [...prev, itemIdx]));
+  };
+
+  const handleRejectExternalCandidates = (itemIdx: number) => {
+    if (!scanResult) return;
+    const safeDetected = Array.isArray(scanResult.detectedItems) ? scanResult.detectedItems : [];
+    const updated = safeDetected.map((it, i) => {
+      if (i !== itemIdx) return it;
+      return {
+        ...it,
+        inCatalog: false,
+        matchedProductId: undefined,
+        matchType: 'recognized_not_in_catalog' as const,
+        externalDiscovery: it.externalDiscovery
+          ? {
+              ...it.externalDiscovery,
+              status: 'not_found' as const,
+              selectedMatch: undefined,
+              candidates: undefined,
+              noteEn:
+                'Suggested Open Beauty Facts matches declined. Keeping visual label only.',
+              noteAr:
+                'تم رفض الترشيحات المقترحة من Open Beauty Facts والاحتفاظ بالتعرف البصري فقط.',
+            }
+          : undefined,
+      };
+    });
+    setScanResult({ ...scanResult, detectedItems: updated, products: updated });
+  };
+
   // Explicit confirmation workflow: save only verified user-checked items and mark matched items Owned (deduplicated)
   const handleConfirmSaveSelected = () => {
     if (!scanResult || selectedIndices.length === 0) return;
@@ -1235,6 +1515,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
     setIsManualModalOpen(false);
     setManualFormError(null);
     setManualFeedback(null);
+    setFailedExternalImages({});
   };
 
   const detectedItems = Array.isArray(scanResult?.detectedItems) ? scanResult.detectedItems : [];
@@ -2127,17 +2408,35 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                 {language === 'ar' ? 'لم يتم العثور على مستحضرات أو قمتِ بحذف جميع العناصر.' : 'No items remaining. All items discarded.'}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 {detectedItems.map((item, idx) => {
                   const isChecked = selectedIndices.includes(idx);
                   const currentStatus = itemStatuses[idx] || 'favorite';
                   const isEditing = editingIdx === idx;
                   const catalogMatched = matchDetectedItemToTrustedProduct(item, products);
+                  const isExternalMatch =
+                    !catalogMatched &&
+                    item.matchType === 'external_match' &&
+                    Boolean(item.externalDiscovery?.selectedMatch);
+                  const isExternalCandidate =
+                    !catalogMatched &&
+                    item.matchType === 'external_candidate' &&
+                    Boolean(item.externalDiscovery?.candidates && item.externalDiscovery.candidates.length > 0);
+                  const extMatch = isExternalMatch ? item.externalDiscovery!.selectedMatch! : null;
+                  const extCandidates = isExternalCandidate ? item.externalDiscovery!.candidates! : [];
+
+                  const extImgUrl = extMatch?.imageUrl ? sanitizeClientExternalObfUrl(extMatch.imageUrl) : null;
+                  const extImgKey = extImgUrl ? `match-${idx}-${extImgUrl}` : '';
+                  const showExtImg = Boolean(extImgUrl && extImgKey && !failedExternalImages[extImgKey]);
+                  const catalogImgUrl = catalogMatched ? sanitizeImageUrl(catalogMatched.imageUrl) : '';
 
                   return (
                     <div
                       key={`detected-${idx}`}
-                      className={`p-3 rounded-2xl border transition-all flex flex-col justify-between gap-2.5 ${
+                      data-testid={`shelf-detected-card-${idx}`}
+                      className={`p-3.5 rounded-2xl border transition-all flex flex-col justify-between gap-2.5 ${
+                        isExternalCandidate && extCandidates.length > 1 ? 'sm:col-span-2 lg:col-span-2' : ''
+                      } ${
                         isChecked
                           ? isDark
                             ? 'bg-[#0E1736] border-[#D4AF37]/50 shadow-md'
@@ -2196,63 +2495,325 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-start gap-2.5 min-w-0">
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={() => handleToggleSelectItem(idx)}
-                              className="mt-1 w-4 h-4 rounded text-[#D4AF37] accent-[#D4AF37] cursor-pointer"
-                              aria-label={`Select ${item.name}`}
-                            />
-                            <div className="min-w-0">
-                              <span className="text-[10px] font-bold text-[#8C6D1F] dark:text-[#D4AF37] uppercase tracking-wider block truncate">
-                                {item.brand}
-                              </span>
-                              <h5 className={`text-xs font-bold truncate ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
-                                {item.name}
-                              </h5>
-                              <p className={`text-[10px] truncate ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                                {item.category} • {item.activeIngredient || 'Active'}
-                              </p>
-                              <span
-                                className={`inline-block mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-semibold font-arabic ${
-                                  catalogMatched
-                                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                                    : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
-                                }`}
+                        <div className="space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => handleToggleSelectItem(idx)}
+                                className="mt-1 w-4 h-4 rounded text-[#D4AF37] accent-[#D4AF37] cursor-pointer shrink-0"
+                                aria-label={`Select ${item.name}`}
+                              />
+
+                              {catalogMatched && catalogImgUrl ? (
+                                <img
+                                  src={catalogImgUrl}
+                                  alt={catalogMatched.name}
+                                  className="w-11 h-11 rounded-xl object-cover border border-emerald-500/30 shrink-0"
+                                />
+                              ) : isExternalMatch && showExtImg ? (
+                                <img
+                                  src={extImgUrl!}
+                                  alt={extMatch?.productName || item.name}
+                                  referrerPolicy="no-referrer"
+                                  loading="lazy"
+                                  onError={() =>
+                                    setFailedExternalImages((prev) => ({ ...prev, [extImgKey]: true }))
+                                  }
+                                  className="w-11 h-11 rounded-xl object-cover border border-sky-400/40 shrink-0 bg-white/80"
+                                />
+                              ) : isExternalMatch ? (
+                                <div
+                                  data-testid="external-image-placeholder"
+                                  className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${
+                                    isDark
+                                      ? 'bg-slate-900/70 border-sky-500/30 text-sky-300'
+                                      : 'bg-sky-50 border-sky-200 text-sky-700'
+                                  }`}
+                                >
+                                  <Package className="w-5 h-5" />
+                                </div>
+                              ) : null}
+
+                              <div className="min-w-0">
+                                <span className="text-[10px] font-bold text-[#8C6D1F] dark:text-[#D4AF37] uppercase tracking-wider block truncate">
+                                  {(extMatch && extMatch.brand) || item.brand}
+                                </span>
+                                <h5 className={`text-xs font-bold truncate ${isDark ? 'text-white' : 'text-[#0A1128]'}`}>
+                                  {language === 'ar' && extMatch?.productNameAr
+                                    ? extMatch.productNameAr
+                                    : extMatch?.productName || item.name}
+                                </h5>
+                                <p className={`text-[10px] truncate ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                                  {item.category}
+                                  {extMatch?.quantity || item.size ? ` · ${extMatch?.quantity || item.size}` : ''}
+                                  {item.activeIngredient ? ` · ${item.activeIngredient}` : ''}
+                                </p>
+
+                                {catalogMatched ? (
+                                  <span
+                                    data-testid="shelf-item-badge-catalog"
+                                    className="inline-block mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-semibold font-arabic bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                                  >
+                                    {language === 'ar' ? 'في كتالوج ذوق' : 'In ZAWQ Catalog'}
+                                  </span>
+                                ) : isExternalMatch ? (
+                                  <span
+                                    data-testid="shelf-item-badge-external-match"
+                                    className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-semibold font-arabic bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                                  >
+                                    <Globe className="w-2.5 h-2.5" />
+                                    <span>
+                                      {language === 'ar'
+                                        ? 'موجود في Open Beauty Facts'
+                                        : 'Found in Open Beauty Facts'}
+                                    </span>
+                                  </span>
+                                ) : isExternalCandidate ? (
+                                  <span
+                                    data-testid="shelf-item-badge-external-candidate"
+                                    className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-semibold font-arabic bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                  >
+                                    <HelpCircle className="w-2.5 h-2.5" />
+                                    <span>
+                                      {language === 'ar'
+                                        ? 'نتائج محتملة في Open Beauty Facts · يرجى التأكيد'
+                                        : 'Possible Open Beauty Facts Match · Confirm'}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span
+                                    data-testid="shelf-item-badge-recognized-only"
+                                    className="inline-block mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-semibold font-arabic bg-slate-500/15 text-slate-600 dark:text-slate-300"
+                                  >
+                                    {language === 'ar'
+                                      ? 'تم التعرف بصرياً · غير مدرج بالكتالوج'
+                                      : 'Recognized · Not in Catalog'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditItem(idx)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-[#D4AF37] hover:bg-[#D4AF37]/10 transition-colors cursor-pointer"
+                                title={language === 'ar' ? 'تعديل الاسم أو الماركة' : 'Edit detected item'}
+                                aria-label={language === 'ar' ? 'تعديل' : 'Edit'}
                               >
-                                {catalogMatched
-                                  ? language === 'ar'
-                                    ? 'في كتالوج ذوق'
-                                    : 'In ZAWQ Catalog'
-                                  : language === 'ar'
-                                  ? 'تم التعرف بصرياً · غير مدرج بالكتالوج'
-                                  : 'Recognized · Not in Catalog'}
-                              </span>
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveDetectedItem(idx)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                                title={language === 'ar' ? 'حذف من القائمة' : 'Discard item'}
+                                aria-label={language === 'ar' ? 'حذف' : 'Delete'}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleStartEditItem(idx)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-[#D4AF37] hover:bg-[#D4AF37]/10 transition-colors cursor-pointer"
-                              title={language === 'ar' ? 'تعديل الاسم أو الماركة' : 'Edit detected item'}
-                              aria-label={language === 'ar' ? 'تعديل' : 'Edit'}
+                          {/* Verified Open Beauty Facts External Product Details */}
+                          {isExternalMatch && extMatch && (
+                            <div
+                              data-testid="obf-external-match-details"
+                              className={`p-2.5 rounded-xl border text-[10px] space-y-1.5 font-arabic ${
+                                isDark
+                                  ? 'bg-[#091229] border-sky-500/30 text-slate-200'
+                                  : 'bg-sky-50/70 border-sky-200 text-slate-800'
+                              }`}
                             >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveDetectedItem(idx)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                              title={language === 'ar' ? 'حذف من القائمة' : 'Discard item'}
-                              aria-label={language === 'ar' ? 'حذف' : 'Delete'}
+                              <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+                                <div>
+                                  <span className="opacity-70">{language === 'ar' ? 'الباركود:' : 'Barcode:'}</span>{' '}
+                                  <span className="font-mono">
+                                    {extMatch.barcode || (language === 'ar' ? 'غير متوفر' : 'Unavailable')}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="opacity-70">{language === 'ar' ? 'الحجم:' : 'Size:'}</span>{' '}
+                                  <span>
+                                    {extMatch.quantity || (language === 'ar' ? 'غير متوفر' : 'Unavailable')}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div>
+                                <span className="opacity-70">{language === 'ar' ? 'الفئات:' : 'Categories:'}</span>{' '}
+                                <span>
+                                  {extMatch.categories.length > 0
+                                    ? extMatch.categories.slice(0, 3).join(', ')
+                                    : language === 'ar'
+                                    ? 'غير متوفر'
+                                    : 'Unavailable'}
+                                </span>
+                              </div>
+
+                              <div>
+                                <span className="opacity-70">{language === 'ar' ? 'المكونات:' : 'Ingredients:'}</span>{' '}
+                                <span className="line-clamp-2">
+                                  {extMatch.ingredients.length > 0
+                                    ? extMatch.ingredients.slice(0, 6).join(', ')
+                                    : extMatch.ingredientsTextRaw ||
+                                      (language === 'ar' ? 'غير متوفر' : 'Unavailable')}
+                                </span>
+                              </div>
+
+                              <p
+                                data-testid="obf-external-availability-notice"
+                                className={`text-[9.5px] leading-snug pt-1 border-t ${
+                                  isDark ? 'border-sky-500/20 text-sky-200/85' : 'border-sky-200 text-sky-900'
+                                }`}
+                              >
+                                {language === 'ar'
+                                  ? 'بيانات مجتمعية من Open Beauty Facts — غير مدرج في كتالوج ذوق الموثق ولا يضمن توفره للشراء.'
+                                  : 'External Open Beauty Facts record — not in ZAWQ verified catalog; purchase availability is not guaranteed.'}
+                              </p>
+
+                              <div className="flex items-center justify-between gap-2 text-[9px] opacity-75">
+                                <span className="truncate">{extMatch.attribution}</span>
+                                {extMatch.externalProductUrl && (
+                                  <a
+                                    href={extMatch.externalProductUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-0.5 text-[#D4AF37] hover:underline shrink-0"
+                                  >
+                                    <span>OBF</span>
+                                    <ExternalLink className="w-2.5 h-2.5" />
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Ambiguous Open Beauty Facts Candidate Selection UI */}
+                          {isExternalCandidate && extCandidates.length > 0 && (
+                            <div
+                              data-testid="obf-external-candidates-panel"
+                              className={`p-2.5 rounded-xl border text-[10px] space-y-2 font-arabic ${
+                                isDark
+                                  ? 'bg-[#091229] border-amber-500/35 text-slate-200'
+                                  : 'bg-amber-50/70 border-amber-200 text-slate-800'
+                              }`}
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
+                              <p className="text-[10px] leading-snug">
+                                {language === 'ar'
+                                  ? item.externalDiscovery?.noteAr ||
+                                    'تم العثور على نتائج محتملة من Open Beauty Facts. اختاري المنتج الصحيح أو ارفضي الكل:'
+                                  : item.externalDiscovery?.noteEn ||
+                                    'Possible Open Beauty Facts matches found. Confirm the right product or choose "None of these":'}
+                              </p>
+
+                              <div className="space-y-1.5">
+                                {extCandidates.map((cand, cIdx) => {
+                                  const candImg = cand.imageUrl
+                                    ? sanitizeClientExternalObfUrl(cand.imageUrl)
+                                    : null;
+                                  const candImgKey = candImg ? `cand-${idx}-${cIdx}-${candImg}` : '';
+                                  const showCandImg = Boolean(
+                                    candImg && candImgKey && !failedExternalImages[candImgKey]
+                                  );
+
+                                  return (
+                                    <div
+                                      key={`cand-${idx}-${cIdx}`}
+                                      data-testid="external-candidate-option"
+                                      className={`p-2 rounded-lg border flex items-center justify-between gap-2 ${
+                                        isDark
+                                          ? 'bg-[#0E1736] border-slate-700'
+                                          : 'bg-white border-amber-200'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        {showCandImg ? (
+                                          <img
+                                            src={candImg!}
+                                            alt={cand.productName || 'Candidate'}
+                                            referrerPolicy="no-referrer"
+                                            loading="lazy"
+                                            onError={() =>
+                                              setFailedExternalImages((prev) => ({
+                                                ...prev,
+                                                [candImgKey]: true,
+                                              }))
+                                            }
+                                            className="w-8 h-8 rounded-lg object-cover border border-slate-600/30 shrink-0 bg-white"
+                                          />
+                                        ) : (
+                                          <div className="w-8 h-8 rounded-lg border border-slate-600/30 flex items-center justify-center shrink-0 opacity-60">
+                                            <Package className="w-3.5 h-3.5" />
+                                          </div>
+                                        )}
+                                        <div className="min-w-0">
+                                          <p className="font-bold truncate">
+                                            {language === 'ar' && cand.productNameAr
+                                              ? cand.productNameAr
+                                              : cand.productName || 'Unnamed Product'}
+                                          </p>
+                                          <p className="text-[9.5px] opacity-80 truncate">
+                                            {cand.brand || (language === 'ar' ? 'ماركة غير محددة' : 'Unknown Brand')}
+                                            {cand.quantity ? ` · ${cand.quantity}` : ''}
+                                            {cand.barcode ? ` · ${cand.barcode}` : ''}
+                                          </p>
+                                        </div>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        data-testid="confirm-external-candidate-btn"
+                                        onClick={() => handleConfirmExternalCandidate(idx, cand)}
+                                        className="px-2 py-1 rounded-lg bg-[#D4AF37] text-slate-950 font-bold text-[9.5px] cursor-pointer hover:brightness-105 shrink-0"
+                                      >
+                                        {language === 'ar' ? 'تأكيد هذا المنتج' : 'Confirm This Product'}
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              <div className="flex items-center justify-between gap-2 pt-1">
+                                <span className="text-[9px] opacity-75 truncate">
+                                  {item.externalDiscovery?.attribution}
+                                </span>
+                                <button
+                                  type="button"
+                                  data-testid="reject-external-candidates-btn"
+                                  onClick={() => handleRejectExternalCandidates(idx)}
+                                  className={`px-2 py-1 rounded-lg border text-[9.5px] font-semibold cursor-pointer shrink-0 ${
+                                    isDark
+                                      ? 'border-slate-700 text-slate-300 hover:text-white'
+                                      : 'border-slate-300 text-slate-700 hover:text-slate-950'
+                                  }`}
+                                >
+                                  {language === 'ar' ? 'ليس أياً منها' : 'None of These'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Notice when OBF lookup found no match or fell back gracefully */}
+                          {!catalogMatched &&
+                            !isExternalMatch &&
+                            !isExternalCandidate &&
+                            item.externalDiscovery?.noteEn && (
+                              <p
+                                data-testid="obf-fallback-note"
+                                className={`text-[9.5px] leading-snug px-2 py-1.5 rounded-lg border font-arabic ${
+                                  isDark
+                                    ? 'bg-slate-900/50 border-slate-800 text-slate-400'
+                                    : 'bg-slate-50 border-slate-200 text-slate-600'
+                                }`}
+                              >
+                                {language === 'ar'
+                                  ? item.externalDiscovery.noteAr || item.externalDiscovery.noteEn
+                                  : item.externalDiscovery.noteEn}
+                              </p>
+                            )}
                         </div>
                       )}
 
