@@ -86,3 +86,98 @@ export function isExactNormalizedBarcodeMatch(a: unknown, b: unknown): boolean {
   if (!normA.valid || !normB.valid) return false;
   return normA.normalizedBarcode === normB.normalizedBarcode;
 }
+
+export interface NormalizedProductBarcodeFields {
+  barcode?: string;
+  gtinType: GtinBarcodeType | null;
+  normalizedBarcode: string | null;
+}
+
+/**
+ * Computes consistent barcode, gtinType, and normalizedBarcode fields for a product.
+ * Preserves legacy free-text barcode strings without inventing GS1 metadata when invalid.
+ */
+export function normalizeProductBarcodeFields(
+  rawBarcode: unknown,
+  _rawGtinType?: unknown,
+  rawNormalizedBarcode?: unknown
+): NormalizedProductBarcodeFields {
+  const trimmedBarcode = typeof rawBarcode === 'string' ? rawBarcode.trim().slice(0, 64) : '';
+  if (trimmedBarcode) {
+    const validated = normalizeAndValidateBarcode(trimmedBarcode);
+    if (validated.valid && validated.gtinType && validated.normalizedBarcode) {
+      return {
+        barcode: trimmedBarcode,
+        gtinType: validated.gtinType,
+        normalizedBarcode: validated.normalizedBarcode,
+      };
+    }
+    return {
+      barcode: trimmedBarcode,
+      gtinType: null,
+      normalizedBarcode: null,
+    };
+  }
+
+  if (typeof rawNormalizedBarcode === 'string' && rawNormalizedBarcode.trim()) {
+    const validated = normalizeAndValidateBarcode(rawNormalizedBarcode.trim());
+    if (validated.valid && validated.gtinType && validated.normalizedBarcode) {
+      return {
+        barcode: validated.normalizedBarcode,
+        gtinType: validated.gtinType,
+        normalizedBarcode: validated.normalizedBarcode,
+      };
+    }
+  }
+
+  return {
+    barcode: undefined,
+    gtinType: null,
+    normalizedBarcode: null,
+  };
+}
+
+export interface ExternalMetadataSourceRecord {
+  provider: string;
+  externalId?: string;
+  attribution?: string;
+  syncedAt?: string;
+}
+
+/**
+ * Sanitizes externalMetadataSource strictly to the 4 fields permitted by firestore.rules.
+ */
+export function sanitizeExternalMetadataSource(
+  raw: unknown
+): ExternalMetadataSourceRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const provider =
+    typeof obj.provider === 'string' ? obj.provider.trim().slice(0, 80) : '';
+  if (!provider) {
+    return null;
+  }
+
+  const externalId =
+    typeof obj.externalId === 'string' && obj.externalId.trim()
+      ? obj.externalId.trim().slice(0, 128)
+      : undefined;
+  const attribution =
+    typeof obj.attribution === 'string' && obj.attribution.trim()
+      ? obj.attribution.trim().slice(0, 240)
+      : undefined;
+  const syncedAt =
+    typeof obj.syncedAt === 'string' && obj.syncedAt.trim()
+      ? obj.syncedAt.trim().slice(0, 64)
+      : undefined;
+
+  return {
+    provider,
+    ...(externalId ? { externalId } : {}),
+    ...(attribution ? { attribution } : {}),
+    ...(syncedAt ? { syncedAt } : {}),
+  };
+}
+

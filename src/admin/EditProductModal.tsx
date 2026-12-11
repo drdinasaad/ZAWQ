@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Package,
@@ -15,6 +15,16 @@ import {
   sanitizeMerchantUrl,
 } from '../services/catalogSanitizer';
 import { getEquivalentProductIds, resolveCanonicalProductId } from '../services/productIdentity';
+import {
+  ExternalMetadataSourceRecord,
+  normalizeAndValidateBarcode,
+  normalizeProductBarcodeFields,
+} from '../shared/barcodeUtils';
+import type { OpenBeautyFactsApiResponse } from '../services/openBeautyFactsApi';
+import {
+  AppliedOpenBeautyFactsFields,
+  OpenBeautyFactsPreviewCard,
+} from './OpenBeautyFactsPreviewCard';
 
 interface EditProductModalProps {
   product: Product | null;
@@ -22,6 +32,11 @@ interface EditProductModalProps {
   onClose: () => void;
   onProductUpdated: (updated: Product) => void;
   onManageBatches?: (productId: string) => void;
+  existingProducts?: readonly Product[];
+  lookupObfImpl?: (
+    barcode: string,
+    options?: { excludeProductId?: string }
+  ) => Promise<OpenBeautyFactsApiResponse>;
 }
 
 export const EditProductModal: React.FC<EditProductModalProps> = ({
@@ -30,6 +45,8 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
   onClose,
   onProductUpdated,
   onManageBatches,
+  existingProducts,
+  lookupObfImpl,
 }) => {
   const [name, setName] = useState('');
   const [nameAr, setNameAr] = useState('');
@@ -42,11 +59,21 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
   const [imageUrl, setImageUrl] = useState('');
   const [description, setDescription] = useState('');
   const [descriptionAr, setDescriptionAr] = useState('');
-  const [amazonUrl, setAmazonUrl] = useState('');
-  const [barcode, setBarcode] = useState('');
+  const [amazonUrl, setAmazonUrl] = useState(product?.amazonUrl || '');
+  const [barcode, setBarcode] = useState(product?.barcode || '');
+  const [ingredients, setIngredients] = useState<string[]>(
+    Array.isArray(product?.ingredients) ? [...product.ingredients] : []
+  );
+  const [externalMetadataSource, setExternalMetadataSource] =
+    useState<ExternalMetadataSourceRecord | null>(product?.externalMetadataSource ?? null);
   const [priceVerified, setPriceVerified] = useState(false);
   const [priceSource, setPriceSource] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+
+  const catalogProducts = useMemo(
+    () => existingProducts ?? zawqStore.getProducts(),
+    [existingProducts]
+  );
 
   useEffect(() => {
     if (!product) return;
@@ -65,6 +92,8 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
     setDescriptionAr(product.descriptionAr || '');
     setAmazonUrl(product.amazonUrl || '');
     setBarcode(product.barcode || '');
+    setIngredients(Array.isArray(product.ingredients) ? [...product.ingredients] : []);
+    setExternalMetadataSource(product.externalMetadataSource ?? null);
     setPriceVerified(product.priceVerified === true);
     setPriceSource(product.priceSource || '');
     setFormError(null);
@@ -75,6 +104,29 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
   const canonicalId = resolveCanonicalProductId(product.id);
   const aliases = getEquivalentProductIds(product.id).filter((id) => id !== product.id);
   const previewImage = sanitizeImageUrl(imageUrl);
+
+  const handleApplyExternalFields = (applied: AppliedOpenBeautyFactsFields) => {
+    if (applied.productName) {
+      setName(applied.productName);
+    }
+    if (applied.productNameAr) {
+      setNameAr(applied.productNameAr);
+    }
+    if (applied.brand) {
+      setBrand(applied.brand);
+    }
+    if (applied.quantity) {
+      setSize(applied.quantity);
+    }
+    if (applied.imageUrl) {
+      setImageUrl(applied.imageUrl);
+    }
+    if (applied.ingredients && applied.ingredients.length > 0) {
+      setIngredients(applied.ingredients);
+    }
+    setExternalMetadataSource(applied.externalMetadataSource);
+    if (formError) setFormError(null);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,6 +191,18 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
       }
     }
 
+    const trimmedBarcode = barcode.trim();
+    const barcodeChanged = trimmedBarcode !== (product.barcode || '').trim();
+    if (trimmedBarcode && barcodeChanged) {
+      const barcodeValidation = normalizeAndValidateBarcode(trimmedBarcode);
+      if (!barcodeValidation.valid) {
+        setFormError(barcodeValidation.reason || 'Please enter a valid GS1 barcode.');
+        return;
+      }
+    }
+
+    const barcodeFields = normalizeProductBarcodeFields(trimmedBarcode || undefined);
+
     const updated = zawqStore.updateProduct(product.id, {
       name: name.trim(),
       nameAr: nameAr.trim() || name.trim(),
@@ -156,7 +220,11 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
       description: description.trim(),
       descriptionAr: descriptionAr.trim() || undefined,
       amazonUrl: sanitizeMerchantUrl(trimmedUrl),
-      barcode: barcode.trim() || undefined,
+      barcode: barcodeFields.barcode,
+      gtinType: barcodeFields.gtinType,
+      normalizedBarcode: barcodeFields.normalizedBarcode,
+      ingredients,
+      ...(externalMetadataSource !== null ? { externalMetadataSource } : {}),
       priceVerified,
       priceType: priceVerified ? 'verified_merchant' : 'estimated',
       priceSource: priceVerified ? priceSource.trim() : null,
@@ -425,12 +493,55 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
               </label>
               <input
                 type="text"
+                data-testid="edit-product-barcode-input"
                 value={barcode}
-                onChange={(e) => setBarcode(e.target.value)}
-                placeholder="EAN-13 / UPC-A / GTIN-14"
+                onChange={(e) => {
+                  setBarcode(e.target.value);
+                  if (formError) setFormError(null);
+                }}
+                placeholder="EAN-13 / UPC-A / GTIN-8 / GTIN-14"
                 className="w-full py-2 px-3 rounded-xl border border-slate-200 font-mono"
               />
             </div>
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <OpenBeautyFactsPreviewCard
+              mode="edit"
+              barcodeValue={barcode}
+              existingProducts={catalogProducts}
+              excludeProductId={product.id}
+              currentDraft={{
+                name,
+                nameAr,
+                brand,
+                size,
+                imageUrl,
+                ingredients,
+              }}
+              lookupImpl={lookupObfImpl}
+              onApplySelectedFields={handleApplyExternalFields}
+            />
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Ingredients ({ingredients.length})
+            </label>
+            <input
+              type="text"
+              value={ingredients.join(', ')}
+              onChange={(e) => {
+                const list = e.target.value
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .slice(0, 60);
+                setIngredients(list);
+              }}
+              placeholder="Comma-separated ingredients"
+              className="w-full py-2 px-3 rounded-xl border border-slate-200"
+            />
           </div>
 
           {/* External Affiliate Link (Kept separate from ZAWQ physical inventory) */}

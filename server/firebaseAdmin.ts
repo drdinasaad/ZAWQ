@@ -145,6 +145,10 @@ import {
   inferSkinTypes,
   sanitizeAppProduct,
 } from '../src/services/catalogSanitizer';
+import {
+  normalizeProductBarcodeFields,
+  sanitizeExternalMetadataSource,
+} from '../src/shared/barcodeUtils';
 
 export function mapDocToProductSafe(
   id: string,
@@ -200,6 +204,15 @@ export function mapDocToProductSafe(
     lastVerifiedAt:
       typeof data.lastVerifiedAt === 'string' ? data.lastVerifiedAt : null,
   });
+
+  const barcodeFields = normalizeProductBarcodeFields(
+    data.barcode,
+    data.gtinType,
+    data.normalizedBarcode
+  );
+  const externalMetadataSource = sanitizeExternalMetadataSource(
+    data.externalMetadataSource
+  );
 
   return sanitizeAppProduct({
     id: id || (typeof data.id === 'string' ? data.id : ''),
@@ -262,6 +275,10 @@ export function mapDocToProductSafe(
       typeof (data.amazonUrl ?? data.affiliate_amazon) === 'string'
         ? String(data.amazonUrl ?? data.affiliate_amazon)
         : undefined,
+    barcode: barcodeFields.barcode,
+    gtinType: barcodeFields.gtinType,
+    normalizedBarcode: barcodeFields.normalizedBarcode,
+    externalMetadataSource,
     sourceSeller:
       typeof data.sourceSeller === 'string' ? data.sourceSeller : undefined,
   });

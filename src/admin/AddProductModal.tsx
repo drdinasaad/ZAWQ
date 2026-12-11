@@ -1,23 +1,59 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { X, Package, AlertCircle } from 'lucide-react';
 import { zawqStore } from '../services/store';
 import { Product } from '../types';
 import { classifyMerchantUrl, sanitizeImageUrl, sanitizeMerchantUrl } from '../services/catalogSanitizer';
+import {
+  ExternalMetadataSourceRecord,
+  normalizeAndValidateBarcode,
+  normalizeProductBarcodeFields,
+} from '../shared/barcodeUtils';
+import type { OpenBeautyFactsApiResponse } from '../services/openBeautyFactsApi';
+import {
+  AppliedOpenBeautyFactsFields,
+  OpenBeautyFactsPreviewCard,
+} from './OpenBeautyFactsPreviewCard';
+
+const PRESET_ADD_BRANDS = [
+  'The Ordinary',
+  'La Roche-Posay',
+  'Beauty of Joseon',
+  'COSRX',
+  'Skin1004',
+  'SOON',
+  'SkinCeuticals',
+  'Le Labo',
+  'CeraVe',
+  'Lattafa',
+];
 
 interface AddProductModalProps {
   isOpen: boolean;
   onClose: () => void;
   onProductAdded: (newProd: Product) => void;
+  existingProducts?: readonly Product[];
+  lookupObfImpl?: (
+    barcode: string,
+    options?: { excludeProductId?: string }
+  ) => Promise<OpenBeautyFactsApiResponse>;
 }
 
 export const AddProductModal: React.FC<AddProductModalProps> = ({
   isOpen,
   onClose,
   onProductAdded,
+  existingProducts,
+  lookupObfImpl,
 }) => {
   const [productName, setProductName] = useState('');
+  const [nameAr, setNameAr] = useState('');
   const [brand, setBrand] = useState('The Ordinary');
   const [category, setCategory] = useState<'Skincare' | 'Fragrance' | 'Makeup' | 'Haircare'>('Skincare');
+  const [size, setSize] = useState('30ml');
+  const [barcode, setBarcode] = useState('');
+  const [ingredients, setIngredients] = useState<string[]>([]);
+  const [externalMetadataSource, setExternalMetadataSource] =
+    useState<ExternalMetadataSourceRecord | null>(null);
   const [fullPrice, setFullPrice] = useState('850');
   const [sample2ml, setSample2ml] = useState(true);
   const [sample2mlPrice, setSample2mlPrice] = useState('60');
@@ -27,9 +63,37 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   const [priceSource, setPriceSource] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
+  const catalogProducts = useMemo(
+    () => existingProducts ?? zawqStore.getProducts(),
+    [existingProducts]
+  );
+
   if (!isOpen) return null;
 
   const previewImageUrl = sanitizeImageUrl(imageUrl);
+
+  const handleApplyExternalFields = (applied: AppliedOpenBeautyFactsFields) => {
+    if (applied.productName) {
+      setProductName(applied.productName);
+    }
+    if (applied.productNameAr) {
+      setNameAr(applied.productNameAr);
+    }
+    if (applied.brand) {
+      setBrand(applied.brand);
+    }
+    if (applied.quantity) {
+      setSize(applied.quantity);
+    }
+    if (applied.imageUrl) {
+      setImageUrl(applied.imageUrl);
+    }
+    if (applied.ingredients && applied.ingredients.length > 0) {
+      setIngredients(applied.ingredients);
+    }
+    setExternalMetadataSource(applied.externalMetadataSource);
+    if (formError) setFormError(null);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,6 +101,15 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     if (!productName.trim()) {
       setFormError('Product name is required.');
       return;
+    }
+
+    const trimmedBarcode = barcode.trim();
+    if (trimmedBarcode) {
+      const barcodeValidation = normalizeAndValidateBarcode(trimmedBarcode);
+      if (!barcodeValidation.valid) {
+        setFormError(barcodeValidation.reason || 'Please enter a valid GS1 barcode.');
+        return;
+      }
     }
 
     const trimmedAmazonUrl = amazonUrl.trim();
@@ -74,16 +147,23 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       }
     }
 
+    const barcodeFields = normalizeProductBarcodeFields(trimmedBarcode || undefined);
+
     const newProd = zawqStore.addProduct({
       name: productName.trim(),
-      nameAr: productName.trim(),
+      nameAr: nameAr.trim() || productName.trim(),
       brand,
       category,
       priceEgp: Number.isFinite(parsedFullPrice) && parsedFullPrice > 0 ? parsedFullPrice : null,
       samplePriceEgp: sample2ml && Number.isFinite(parsedSamplePrice) && parsedSamplePrice > 0 ? parsedSamplePrice : null,
       sampleSize: sample2ml ? '2ml' : null,
-      size: '30ml',
+      size: size.trim() || '30ml',
       imageUrl: cleanImageUrl,
+      ingredients,
+      barcode: barcodeFields.barcode,
+      gtinType: barcodeFields.gtinType,
+      normalizedBarcode: barcodeFields.normalizedBarcode,
+      ...(externalMetadataSource ? { externalMetadataSource } : {}),
       inStock: codEligibleInStock ? true : null,
       availabilityStatus: codEligibleInStock ? 'in_stock' : 'unavailable',
       priceVerified: codEligibleInStock,
@@ -154,17 +234,101 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                 onChange={(e) => setBrand(e.target.value)}
                 className="w-full py-2.5 px-3 rounded-xl border border-slate-200 focus:outline-none focus:border-[#D4AF37] bg-white cursor-pointer"
               >
-                <option value="The Ordinary">The Ordinary</option>
-                <option value="La Roche-Posay">La Roche-Posay</option>
-                <option value="Beauty of Joseon">Beauty of Joseon</option>
-                <option value="COSRX">COSRX</option>
-                <option value="Skin1004">Skin1004</option>
-                <option value="SOON">SOON</option>
-                <option value="SkinCeuticals">SkinCeuticals</option>
-                <option value="Le Labo">Le Labo</option>
-                <option value="CeraVe">CeraVe</option>
-                <option value="Lattafa">Lattafa</option>
+                {PRESET_ADD_BRANDS.map((preset) => (
+                  <option key={preset} value={preset}>
+                    {preset}
+                  </option>
+                ))}
+                {!PRESET_ADD_BRANDS.includes(brand) && (
+                  <option value={brand}>{brand}</option>
+                )}
               </select>
+            </div>
+          </div>
+
+          {/* Barcode / GTIN Lookup Section */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Barcode / GTIN Reference (Optional)
+                </label>
+                <input
+                  type="text"
+                  data-testid="add-product-barcode-input"
+                  value={barcode}
+                  onChange={(e) => {
+                    setBarcode(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
+                  placeholder="EAN-13 / UPC-A / GTIN-8 / GTIN-14"
+                  className="w-full py-2 px-3 rounded-xl border border-slate-200 bg-white font-mono focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Pack Size
+                </label>
+                <input
+                  type="text"
+                  value={size}
+                  onChange={(e) => setSize(e.target.value)}
+                  placeholder="30ml"
+                  className="w-full py-2 px-3 rounded-xl border border-slate-200 bg-white focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+            </div>
+
+            <OpenBeautyFactsPreviewCard
+              mode="add"
+              barcodeValue={barcode}
+              existingProducts={catalogProducts}
+              currentDraft={{
+                name: productName,
+                nameAr,
+                brand,
+                size,
+                imageUrl,
+                ingredients,
+              }}
+              lookupImpl={lookupObfImpl}
+              onApplySelectedFields={handleApplyExternalFields}
+            />
+          </div>
+
+          {/* Optional Arabic Name & Draft Ingredients Preview */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Product Name (AR) (Optional)
+              </label>
+              <input
+                type="text"
+                dir="rtl"
+                value={nameAr}
+                onChange={(e) => setNameAr(e.target.value)}
+                placeholder="الاسم بالعربية (اختياري)"
+                className="w-full py-2 px-3 rounded-xl border border-slate-200 focus:outline-none focus:border-[#D4AF37]"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Draft Ingredients ({ingredients.length})
+              </label>
+              <input
+                type="text"
+                value={ingredients.join(', ')}
+                onChange={(e) => {
+                  const list = e.target.value
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+                    .slice(0, 60);
+                  setIngredients(list);
+                }}
+                placeholder="Comma-separated ingredients (optional)"
+                className="w-full py-2 px-3 rounded-xl border border-slate-200 focus:outline-none focus:border-[#D4AF37]"
+              />
             </div>
           </div>
 

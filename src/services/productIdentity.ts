@@ -1,5 +1,6 @@
 import { Product, ProductStatus, SharedLibraryProfile } from '../types';
 import { sanitizeImageUrl } from './catalogSanitizer';
+import { isExactNormalizedBarcodeMatch, normalizeAndValidateBarcode } from '../shared/barcodeUtils';
 
 /**
  * Primary legacy seed product IDs -> canonical 109-catalog product IDs.
@@ -595,3 +596,57 @@ export function hasProductMatchInCatalog(
 ): boolean {
   return Boolean(findProductByIdOrAlias(products, productId));
 }
+
+export interface BarcodeConflict {
+  id: string;
+  canonicalId: string;
+  name: string;
+  brand: string;
+  normalizedBarcode: string;
+}
+
+/**
+ * Finds existing catalog products with an exact normalized barcode match,
+ * excluding the target product ID (and its known canonical/legacy aliases).
+ * Never uses fuzzy matching across variants or sizes.
+ */
+export function findBarcodeConflicts(
+  products: readonly Product[],
+  rawBarcode: unknown,
+  excludeProductId?: string | null
+): BarcodeConflict[] {
+  const validated = normalizeAndValidateBarcode(rawBarcode);
+  if (!validated.valid || !validated.normalizedBarcode) {
+    return [];
+  }
+
+  const targetBarcode = validated.normalizedBarcode;
+  const conflicts: BarcodeConflict[] = [];
+  const seenCanonical = new Set<string>();
+
+  for (const product of products) {
+    if (!product || !product.id) continue;
+    if (excludeProductId && areEquivalentProductIds(product.id, excludeProductId)) {
+      continue;
+    }
+
+    const candidateBarcode = product.normalizedBarcode || product.barcode;
+    if (!candidateBarcode) continue;
+
+    if (isExactNormalizedBarcodeMatch(candidateBarcode, targetBarcode)) {
+      const canonicalId = resolveCanonicalProductId(product.id) || product.id;
+      if (seenCanonical.has(canonicalId)) continue;
+      seenCanonical.add(canonicalId);
+      conflicts.push({
+        id: product.id,
+        canonicalId,
+        name: product.name,
+        brand: product.brand,
+        normalizedBarcode: targetBarcode,
+      });
+    }
+  }
+
+  return conflicts;
+}
+

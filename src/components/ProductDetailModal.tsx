@@ -1013,6 +1013,35 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 ))}
               </div>
 
+              {product.externalMetadataSource?.provider === 'open_beauty_facts' && (
+                <p
+                  data-testid="obf-overview-attribution"
+                  className={`text-[10px] font-arabic ${
+                    isDark ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                >
+                  {language === 'ar'
+                    ? `مرجع بيانات تكميلي: ${
+                        product.externalMetadataSource.attribution || 'Open Beauty Facts (ODbL)'
+                      }${
+                        product.normalizedBarcode || product.externalMetadataSource.externalId
+                          ? ` · باركود ${product.normalizedBarcode || product.externalMetadataSource.externalId}`
+                          : ''
+                      }`
+                    : `Supplemental metadata source: ${
+                        product.externalMetadataSource.attribution || 'Open Beauty Facts (ODbL)'
+                      }${
+                        product.normalizedBarcode || product.externalMetadataSource.externalId
+                          ? ` · GTIN ${product.normalizedBarcode || product.externalMetadataSource.externalId}`
+                          : ''
+                      }${
+                        product.imageUrl.includes('openbeautyfacts.org')
+                          ? ' (image: CC-BY-SA)'
+                          : ''
+                      }`}
+                </p>
+              )}
+
               {/* Private Personal Library Notes & Experience Log */}
               {(onSaveNote || onAddLog) && (
                 <div
@@ -1211,6 +1240,35 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               ) : (
                 <p className="text-xs text-slate-400 italic font-arabic">
                   {language === 'ar' ? 'قائمة المكونات غير متوفرة حالياً.' : 'Ingredient list unavailable for this item.'}
+                </p>
+              )}
+
+              {product.externalMetadataSource?.provider === 'open_beauty_facts' && (
+                <p
+                  data-testid="obf-product-attribution"
+                  className={`text-[10px] pt-2 border-t font-arabic ${
+                    isDark ? 'border-slate-800 text-slate-400' : 'border-[#E5E5DF] text-slate-500'
+                  }`}
+                >
+                  {language === 'ar'
+                    ? `مرجع بيانات تكميلي: ${
+                        product.externalMetadataSource.attribution || 'Open Beauty Facts (ODbL)'
+                      }${
+                        product.normalizedBarcode || product.externalMetadataSource.externalId
+                          ? ` · باركود ${product.normalizedBarcode || product.externalMetadataSource.externalId}`
+                          : ''
+                      }`
+                    : `Supplemental metadata source: ${
+                        product.externalMetadataSource.attribution || 'Open Beauty Facts (ODbL)'
+                      }${
+                        product.normalizedBarcode || product.externalMetadataSource.externalId
+                          ? ` · GTIN ${product.normalizedBarcode || product.externalMetadataSource.externalId}`
+                          : ''
+                      }${
+                        product.imageUrl.includes('openbeautyfacts.org')
+                          ? ' (image: CC-BY-SA)'
+                          : ''
+                      }`}
                 </p>
               )}
             </div>

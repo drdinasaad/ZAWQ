@@ -38,9 +38,11 @@ import {
   runAdvisorProviderChain,
 } from './server/advisorProviders';
 import {
+  AuthenticatedFirebaseUser,
   createFirebaseAuthMiddleware,
   FirebaseTokenVerifier,
 } from './server/middleware/auth';
+import { getFirebaseAdminFirestore, PRIMARY_ADMIN_EMAIL } from './server/firebaseAdmin';
 import { createSecurityHeadersMiddleware } from './server/middleware/securityHeaders';
 import {
   createRateLimitMiddleware,
@@ -67,6 +69,7 @@ import {
   cleanupOrphanedFeedSubcollections,
   deleteAccountServerSide,
   deleteFeedPostRecursively,
+  isStarterTierIamLimitationError,
 } from './server/services/accountAndPostCleanupService';
 import {
   createCodOrderServerSide,
@@ -101,6 +104,10 @@ import {
   releaseExpiredReservationsAdminServerSide,
   releaseExpiredReservationsServerSide,
 } from './server/services/inventoryService';
+import {
+  lookupOpenBeautyFactsProduct,
+  OpenBeautyFactsCache,
+} from './server/services/openBeautyFactsService';
 
 dotenv.config();
 
@@ -208,6 +215,10 @@ export interface CreateServerAppOptions {
   shippingFeeEnvOverride?: string;
   notificationWebhookUrl?: string;
   fetchImpl?: typeof fetch;
+  obfCache?: OpenBeautyFactsCache | null;
+  obfUserAgent?: string;
+  obfTimeoutMs?: number;
+  isAdminUser?: (auth: AuthenticatedFirebaseUser) => Promise<boolean>;
 }
 
 export function createApp(options: CreateServerAppOptions = {}) {
@@ -255,6 +266,8 @@ export function createApp(options: CreateServerAppOptions = {}) {
 
   const TRUSTED_CATALOG: Product[] = options.trustedCatalog ?? buildTrustedCatalog();
   const TRUSTED_CATALOG_MAP = new Map<string, Product>(TRUSTED_CATALOG.map((p) => [p.id, p]));
+  const obfCache =
+    options.obfCache !== undefined ? options.obfCache : new OpenBeautyFactsCache();
 
   const rateLimitStore = options.rateLimitStore ?? new InMemoryRateLimitStore();
   const now = options.now ?? (() => Date.now());
@@ -1988,6 +2001,77 @@ Respond naturally and concisely in ${replyLang === 'ar' ? 'Arabic (warm Egyptian
         { auth: req.auth, inspectionId, body: req.body },
         { backend: options.inventoryBackend, now }
       );
+      return res.status(result.status).json(result.body);
+    })
+  );
+
+  // 11. Authenticated Admin-Only Open Beauty Facts Barcode Lookup Proxy
+  expressApp.get(
+    '/api/admin/catalog/open-beauty-facts/:barcode',
+    makeIpLimiter('admin-obf-lookup', FIFTEEN_MINUTES_MS, 60),
+    authMiddleware,
+    makeUidLimiter('admin-obf-lookup', FIFTEEN_MINUTES_MS, 30),
+    asyncHandler(async (req, res) => {
+      if (!req.auth) {
+        return res.status(401).json({ error: 'AUTH_REQUIRED' });
+      }
+
+      let isAdmin = false;
+      try {
+        if (options.isAdminUser) {
+          isAdmin = await options.isAdminUser(req.auth);
+        } else if (options.supplierBackend) {
+          isAdmin = await options.supplierBackend.isAdminUser(req.auth);
+        } else if (options.inventoryBackend) {
+          isAdmin = await options.inventoryBackend.isAdminUser(req.auth);
+        } else if (req.auth.emailVerified) {
+          if (req.auth.email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL) {
+            isAdmin = true;
+          } else {
+            const snap = await getFirebaseAdminFirestore()
+              .collection('admins')
+              .doc(req.auth.uid)
+              .get();
+            isAdmin = Boolean(snap.exists && snap.data()?.role === 'admin');
+          }
+        }
+      } catch (err) {
+        if (isStarterTierIamLimitationError(err)) {
+          return res.status(503).json({
+            error: 'ADMIN_VERIFICATION_UNAVAILABLE',
+            iamLimitation: true,
+            messageEn:
+              'Admin role verification requires Firestore Admin IAM permissions unavailable in this runtime.',
+            messageAr: 'تعذر التحقق من صلاحية المدير بسبب قيود صلاحيات الخادم.',
+          });
+        }
+        throw err;
+      }
+
+      if (!isAdmin) {
+        return res.status(403).json({
+          error: 'ADMIN_REQUIRED',
+          messageEn: 'Verified administrator access is required.',
+          messageAr: 'يلزم صلاحية مدير موثق للبحث عن بيانات المنتجات.',
+        });
+      }
+
+      const rawBarcode = typeof req.params.barcode === 'string' ? req.params.barcode : '';
+      const excludeProductId =
+        typeof req.query.excludeProductId === 'string'
+          ? req.query.excludeProductId.trim().slice(0, 128)
+          : undefined;
+
+      const result = await lookupOpenBeautyFactsProduct(rawBarcode, {
+        fetchImpl: options.fetchImpl,
+        cache: obfCache,
+        now,
+        userAgent: options.obfUserAgent,
+        timeoutMs: options.obfTimeoutMs,
+        trustedCatalog: TRUSTED_CATALOG,
+        excludeProductId,
+      });
+
       return res.status(result.status).json(result.body);
     })
   );

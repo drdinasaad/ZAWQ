@@ -1,4 +1,8 @@
 import { Category, Product, SkinType } from '../types';
+import {
+  normalizeProductBarcodeFields,
+  sanitizeExternalMetadataSource,
+} from '../shared/barcodeUtils';
 
 export interface RawCatalogProductRecord {
   id?: string;
@@ -303,6 +307,19 @@ export function sanitizeAppProduct(product: Product): Product {
     ? product.galleryUrls.map((u) => sanitizeImageUrl(u)).filter((u): u is string => Boolean(u))
     : [];
   const priceClassification = classifyCatalogProductPrice(product);
+  const barcodeFields = normalizeProductBarcodeFields(
+    product.barcode,
+    product.gtinType,
+    product.normalizedBarcode
+  );
+  const hasAnyBarcodeField =
+    product.barcode !== undefined ||
+    product.gtinType !== undefined ||
+    product.normalizedBarcode !== undefined;
+  const externalMeta =
+    product.externalMetadataSource !== undefined
+      ? sanitizeExternalMetadataSource(product.externalMetadataSource)
+      : undefined;
 
   return {
     ...product,
@@ -324,6 +341,14 @@ export function sanitizeAppProduct(product: Product): Product {
         ? product.reviewsCount
         : null,
     amazonUrl: sanitizeMerchantUrl(product.amazonUrl),
+    ...(hasAnyBarcodeField
+      ? {
+          barcode: barcodeFields.barcode,
+          gtinType: barcodeFields.gtinType,
+          normalizedBarcode: barcodeFields.normalizedBarcode,
+        }
+      : {}),
+    ...(externalMeta !== undefined ? { externalMetadataSource: externalMeta } : {}),
   };
 }
 

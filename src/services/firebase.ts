@@ -31,6 +31,10 @@ import {
   sanitizeImageUrl,
   sanitizeMerchantUrl,
 } from './catalogSanitizer';
+import {
+  normalizeProductBarcodeFields,
+  sanitizeExternalMetadataSource,
+} from '../shared/barcodeUtils';
 
 export function assertValidConfiguredDatabaseId(rawDatabaseId: unknown): string {
   const clean = typeof rawDatabaseId === 'string' ? rawDatabaseId.trim() : '';
@@ -234,6 +238,15 @@ export function mapDocToProduct(id: string, data: DocumentData): Product {
     lastVerifiedAt: typeof data.lastVerifiedAt === 'string' ? data.lastVerifiedAt : null,
   });
 
+  const barcodeFields = normalizeProductBarcodeFields(
+    data.barcode,
+    data.gtinType,
+    data.normalizedBarcode
+  );
+  const externalMetadataSource = sanitizeExternalMetadataSource(
+    data.externalMetadataSource
+  );
+
   return {
     id: id || data.id,
     name,
@@ -263,7 +276,10 @@ export function mapDocToProduct(id: string, data: DocumentData): Product {
     ingredients: Array.isArray(data.ingredients) ? data.ingredients : [],
     amazonUrl: sanitizeMerchantUrl(data.amazonUrl ?? data.affiliate_amazon),
     sourceType: data.sourceType || undefined,
-    barcode: typeof data.barcode === 'string' ? data.barcode : undefined,
+    barcode: barcodeFields.barcode,
+    gtinType: barcodeFields.gtinType,
+    normalizedBarcode: barcodeFields.normalizedBarcode,
+    externalMetadataSource,
     texture: typeof data.texture === 'string' ? data.texture : undefined,
     fragranceProfile: typeof data.fragranceProfile === 'string' ? data.fragranceProfile : undefined,
     lastUpdatedAt:

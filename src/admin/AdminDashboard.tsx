@@ -2149,8 +2149,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* ADD PRODUCT MODAL */}
       <AddProductModal
         isOpen={isAddProductOpen}
+        existingProducts={products}
         onClose={() => setIsAddProductOpen(false)}
         onProductAdded={(newProd) => {
+          setProducts(zawqStore.getProducts());
           showToast(
             `Saved ${newProd.name} to local catalog cache only (not uploaded to Firestore).`
           );
@@ -2160,6 +2162,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* EDIT PRODUCT MODAL */}
       <EditProductModal
         product={editingProduct}
+        existingProducts={products}
         verifiedBatchUnits={editingProduct ? getVerifiedBatchUnits(editingProduct.id) : null}
         onClose={() => setEditingProduct(null)}
         onManageBatches={(productId) => navigateToProductBatches(productId)}

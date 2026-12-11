@@ -2,6 +2,10 @@ import { Product } from '../types';
 import { INITIAL_PRODUCTS } from '../data/products';
 import { sanitizeAppProduct, sanitizeImageUrl, sanitizeMerchantUrl } from './catalogSanitizer';
 import {
+  normalizeProductBarcodeFields,
+  sanitizeExternalMetadataSource,
+} from '../shared/barcodeUtils';
+import {
   StorageScope,
   USER_SCOPED_KEYS,
   getActiveStorageScope,
@@ -350,6 +354,16 @@ class ZawqStore {
 
   public addProduct(product: Partial<Product>): Product {
     const cleanImage = sanitizeImageUrl(product.imageUrl);
+    const barcodeFields = normalizeProductBarcodeFields(
+      product.barcode,
+      product.gtinType,
+      product.normalizedBarcode
+    );
+    const cleanExternalMeta =
+      product.externalMetadataSource !== undefined
+        ? sanitizeExternalMetadataSource(product.externalMetadataSource)
+        : undefined;
+
     const newProd: Product = sanitizeAppProduct({
       id: product.id || `prod-${Date.now()}`,
       name: product.name || 'New Product',
@@ -376,7 +390,10 @@ class ZawqStore {
       ingredients: product.ingredients || [],
       amazonUrl: sanitizeMerchantUrl(product.amazonUrl),
       sourceType: product.sourceType,
-      barcode: product.barcode,
+      barcode: barcodeFields.barcode,
+      gtinType: barcodeFields.gtinType,
+      normalizedBarcode: barcodeFields.normalizedBarcode,
+      ...(cleanExternalMeta !== undefined ? { externalMetadataSource: cleanExternalMeta } : {}),
       texture: product.texture,
       fragranceProfile: product.fragranceProfile,
       priceVerified: product.priceVerified === true,
@@ -402,9 +419,36 @@ class ZawqStore {
     let updatedProduct: Product | null = null;
     this.products = this.products.map((p) => {
       if (p.id !== id) return p;
+      const mergedBarcodeUpdate =
+        'barcode' in updates || 'normalizedBarcode' in updates || 'gtinType' in updates
+          ? normalizeProductBarcodeFields(
+              'barcode' in updates ? updates.barcode : p.barcode,
+              'gtinType' in updates ? updates.gtinType : undefined,
+              'normalizedBarcode' in updates
+                ? updates.normalizedBarcode
+                : 'barcode' in updates
+                ? undefined
+                : p.normalizedBarcode
+            )
+          : null;
+      const mergedExternalMeta =
+        'externalMetadataSource' in updates
+          ? sanitizeExternalMetadataSource(updates.externalMetadataSource)
+          : undefined;
+
       updatedProduct = sanitizeAppProduct({
         ...p,
         ...updates,
+        ...(mergedBarcodeUpdate
+          ? {
+              barcode: mergedBarcodeUpdate.barcode,
+              gtinType: mergedBarcodeUpdate.gtinType,
+              normalizedBarcode: mergedBarcodeUpdate.normalizedBarcode,
+            }
+          : {}),
+        ...('externalMetadataSource' in updates
+          ? { externalMetadataSource: mergedExternalMeta }
+          : {}),
         id: p.id,
         lastUpdatedAt: new Date().toISOString(),
       });
