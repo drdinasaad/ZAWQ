@@ -16,6 +16,7 @@ import {
   stopMediaStreamTracks,
 } from '../src/services/shelfCamera';
 import {
+  buildShelfVisionCandidateModels,
   classifyShelfScanError,
   DEFAULT_GEMINI_VISION_MODEL,
   FALLBACK_GEMINI_VISION_MODEL,
@@ -30,7 +31,13 @@ import {
   matchDetectedItemToTrustedProduct,
   normalizeShelfScanResult,
 } from '../src/components/BathroomShelfScanner';
+import {
+  evaluateShelfConfidencePolicy,
+  findStrictCatalogMatch,
+} from '../src/shared/catalogMatcher';
 import { INITIAL_PRODUCTS } from '../src/data/products';
+import { resolveCanonicalProductId } from '../src/services/productIdentity';
+import type { Product } from '../src/types';
 
 const PNG_MAGIC = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
@@ -467,12 +474,14 @@ describe('Bathroom Shelf Scanner — Camera Lifecycle & AI Image Analysis', () =
             return {
               text: `\`\`\`json
 {
+  "analysisStatus": "MATCHES_FOUND",
   "detectedItems": [
     {
       "name": "${INITIAL_PRODUCTS[0].name}",
       "brand": "${INITIAL_PRODUCTS[0].brand}",
       "category": "${INITIAL_PRODUCTS[0].category}",
-      "activeIngredient": "Niacinamide"
+      "activeIngredient": "Niacinamide",
+      "confidenceScore": 0.92
     }
   ],
   "routineGaps": [
@@ -518,11 +527,13 @@ describe('Bathroom Shelf Scanner — Camera Lifecycle & AI Image Analysis', () =
     });
 
     const validJsonText = JSON.stringify({
+      analysisStatus: 'MATCHES_FOUND',
       detectedItems: [
         {
           name: INITIAL_PRODUCTS[0].name,
           brand: INITIAL_PRODUCTS[0].brand,
           category: INITIAL_PRODUCTS[0].category,
+          confidenceScore: 0.92,
         },
       ],
       routineGaps: [],
@@ -716,7 +727,7 @@ describe('Bathroom Shelf Scanner — Camera Lifecycle & AI Image Analysis', () =
       assert.equal(body.products.length, 1);
       assert.equal(body.detectedItems[0].inCatalog, true);
       assert.equal(body.detectedItems[0].matchType, 'catalog_match');
-      assert.equal(body.detectedItems[0].matchedProductId, firstProd.id);
+      assert.equal(body.detectedItems[0].matchedProductId, resolveCanonicalProductId(firstProd.id));
       assert.deepEqual(body.recommendedProductIds, [firstProd.id]);
     });
   });
@@ -951,8 +962,8 @@ describe('Bathroom Shelf Scanner — Camera Lifecycle & AI Image Analysis', () =
       const body = await res.json();
       assert.equal(body.analysisStatus, 'PARTIAL_MATCHES');
       assert.equal(body.detectedItems.length, 1);
-      assert.equal(body.detectedItems[0].matchedProductId, firstProd.id);
-      assert.equal(body.unidentifiedCount, 2);
+      assert.equal(body.detectedItems[0].matchedProductId, resolveCanonicalProductId(firstProd.id));
+      assert.equal(body.unidentifiedCount, 1);
       assert.deepEqual(body.unidentifiedNotes, ['One frosted bottle in the back row was out of focus.']);
     });
   });
@@ -1060,5 +1071,635 @@ describe('Bathroom Shelf Scanner — Camera Lifecycle & AI Image Analysis', () =
     assert.ok(partialHtml.includes('2 other visible item(s) could not be reliably recognized'));
     assert.ok(partialHtml.includes('Recognized · Not in Catalog'));
     assert.ok(partialHtml.includes('Indie Barrier Mist'));
+  });
+
+  it('REL1: enforces strict catalog matching (negatives: brand-only, variants, sizes, weak substrings, wrong catalog IDs, duplicates; positives: exact + size disambiguation)', () => {
+    const syntheticCatalog: Product[] = [
+      ...INITIAL_PRODUCTS,
+      {
+        ...INITIAL_PRODUCTS[0],
+        id: 'cicaplast-b5-40ml',
+        name: 'Cicaplast Baume B5 Soothing Repairing Balm',
+        brand: 'La Roche-Posay',
+        size: '40ml',
+      },
+      {
+        ...INITIAL_PRODUCTS[0],
+        id: 'cicaplast-b5-100ml',
+        name: 'Cicaplast Baume B5 Soothing Repairing Balm',
+        brand: 'La Roche-Posay',
+        size: '100ml',
+      },
+      {
+        ...INITIAL_PRODUCTS[0],
+        id: 'dup-serum-a',
+        name: 'Peptide Complex Serum',
+        brand: 'DupLab',
+        size: '30ml',
+      },
+      {
+        ...INITIAL_PRODUCTS[0],
+        id: 'dup-serum-b',
+        name: 'Peptide Complex Serum',
+        brand: 'DupLab',
+        size: '30ml',
+      },
+    ];
+
+    // 1. Same brand, different product -> NEVER matches
+    assert.equal(
+      findStrictCatalogMatch(
+        { name: 'Glycolic Acid 7% Toning Solution', brand: 'The Ordinary' },
+        syntheticCatalog
+      ),
+      undefined
+    );
+
+    // 2. Similar name, different variant token (B5+ vs B5, 5% vs 10%) -> NEVER matches
+    assert.equal(
+      findStrictCatalogMatch(
+        { name: 'Cicaplast Baume B5+ Soothing Repairing Balm', brand: 'La Roche-Posay', size: '40ml' },
+        syntheticCatalog
+      ),
+      undefined
+    );
+    assert.equal(
+      findStrictCatalogMatch(
+        { name: 'Hyaluronic Acid 2% + B5+', brand: 'The Ordinary' },
+        syntheticCatalog
+      ),
+      undefined
+    );
+    assert.equal(
+      findStrictCatalogMatch(
+        { name: 'Niacinamide 5% + Zinc 1%', brand: 'The Ordinary' },
+        syntheticCatalog
+      ),
+      undefined
+    );
+
+    // 3. Differing size (50ml vs catalog 30ml) -> NEVER matches
+    assert.equal(
+      findStrictCatalogMatch(
+        { name: 'Niacinamide 10% + Zinc 1%', brand: 'The Ordinary', size: '50ml' },
+        syntheticCatalog
+      ),
+      undefined
+    );
+
+    // 4. Single shared word or partial substring -> NEVER matches
+    assert.equal(
+      findStrictCatalogMatch({ name: 'Serum', brand: 'The Ordinary' }, syntheticCatalog),
+      undefined
+    );
+    assert.equal(
+      findStrictCatalogMatch({ name: 'Effaclar', brand: 'La Roche-Posay' }, syntheticCatalog),
+      undefined
+    );
+
+    // 5. Missing or generic brand -> NEVER matches even when product name matches
+    assert.equal(
+      findStrictCatalogMatch({ name: 'Niacinamide 10% + Zinc 1%', brand: '' }, syntheticCatalog),
+      undefined
+    );
+    assert.equal(
+      findStrictCatalogMatch(
+        { name: 'Niacinamide 10% + Zinc 1%', brand: 'Unknown Brand' },
+        syntheticCatalog
+      ),
+      undefined
+    );
+
+    // 6. Conflicting valid catalog matchedProductId -> NEVER forces wrong product or accepts conflicting hint
+    assert.equal(
+      findStrictCatalogMatch(
+        {
+          name: 'Hyaluronic Acid 2% + B5',
+          brand: 'The Ordinary',
+          matchedProductId: 'ordinary-niacinamide',
+        },
+        syntheticCatalog
+      ),
+      undefined
+    );
+    assert.equal(
+      findStrictCatalogMatch(
+        {
+          name: 'Totally Unlisted Serum',
+          brand: 'The Ordinary',
+          matchedProductId: 'ordinary-niacinamide',
+        },
+        syntheticCatalog
+      ),
+      undefined
+    );
+
+    // 7. Ambiguous / duplicate distinct canonical catalog entries without size disambiguation -> NEVER guesses
+    assert.equal(
+      findStrictCatalogMatch(
+        { name: 'Cicaplast Baume B5 Soothing Repairing Balm', brand: 'La Roche-Posay' },
+        syntheticCatalog
+      ),
+      undefined
+    );
+    assert.equal(
+      findStrictCatalogMatch(
+        { name: 'Peptide Complex Serum', brand: 'DupLab', size: '30ml' },
+        syntheticCatalog
+      ),
+      undefined
+    );
+
+    // 8. Positive: exact identity with harmless casing/punctuation/brand prefix differences
+    const exactMatch = findStrictCatalogMatch(
+      { name: 'niacinamide 10% + zinc 1%', brand: 'Ordinary', size: '30 ml' },
+      syntheticCatalog
+    );
+    assert.equal(exactMatch?.id, 'ordinary-niacinamide');
+
+    // 9. Positive: size disambiguates 40ml vs 100ml variant
+    const sizedMatch = findStrictCatalogMatch(
+      {
+        name: 'Cicaplast Baume B5 Soothing Repairing Balm',
+        brand: 'La Roche Posay',
+        size: '100ml',
+      },
+      syntheticCatalog
+    );
+    assert.equal(sizedMatch?.id, 'cicaplast-b5-100ml');
+
+    // 10. Positive: frontend manual entry works with valid name+brand without confidenceScore,
+    // while AI-shaped items without valid confidenceScore NEVER match
+    const manualMatch = matchDetectedItemToTrustedProduct(
+      { name: 'Niacinamide 10% + Zinc 1%', brand: 'The Ordinary' },
+      INITIAL_PRODUCTS
+    );
+    assert.equal(manualMatch?.id, 'ordinary-niacinamide');
+
+    const aiUnverifiedMatch = matchDetectedItemToTrustedProduct(
+      {
+        name: 'Niacinamide 10% + Zinc 1%',
+        brand: 'The Ordinary',
+        matchedProductId: 'ordinary-niacinamide',
+      },
+      INITIAL_PRODUCTS
+    );
+    assert.equal(aiUnverifiedMatch, undefined);
+  });
+
+  it('REL2: enforces strict AI response contract & rejects arbitrary partial objects, invalid types, and contradictory combinations', async () => {
+    const trustedMap = new Map(INITIAL_PRODUCTS.map((p) => [p.id, p]));
+    const trustedIds = new Set(INITIAL_PRODUCTS.map((p) => p.id));
+
+    const invalidResponses: Array<{ label: string; payload: unknown }> = [
+      { label: 'routineGaps_only', payload: { routineGaps: [] } },
+      { label: 'missing_detectedItems', payload: { analysisStatus: 'MATCHES_FOUND', routineGaps: [] } },
+      { label: 'missing_status', payload: { detectedItems: [] } },
+      { label: 'non_empty_products_compat_rejected', payload: { products: [{ name: 'Niacinamide 10% + Zinc 1%', brand: 'The Ordinary', confidenceScore: 0.9 }] } },
+      { label: 'non_array_detectedItems', payload: { analysisStatus: 'MATCHES_FOUND', detectedItems: 'broken' } },
+      { label: 'invalid_analysisStatus', payload: { analysisStatus: 'BAD_STATUS', detectedItems: [] } },
+      { label: 'invalid_routineGaps_type', payload: { analysisStatus: 'NO_MATCHES', detectedItems: [], routineGaps: 'oops' } },
+      { label: 'invalid_recommendedIds_type', payload: { analysisStatus: 'NO_MATCHES', detectedItems: [], recommendedProductIds: 'bad' } },
+      { label: 'invalid_unidentifiedNotes_type', payload: { analysisStatus: 'NO_MATCHES', detectedItems: [], unidentifiedNotes: 'note' } },
+      { label: 'invalid_diagnosisSummary_type', payload: { analysisStatus: 'NO_MATCHES', detectedItems: [], diagnosisSummary: 123 } },
+      {
+        label: 'contradiction_NO_MATCHES_with_confident_items',
+        payload: {
+          analysisStatus: 'NO_MATCHES',
+          detectedItems: [
+            { name: INITIAL_PRODUCTS[0].name, brand: INITIAL_PRODUCTS[0].brand, category: 'Skincare', confidenceScore: 0.9 },
+          ],
+        },
+      },
+      {
+        label: 'contradiction_MATCHES_FOUND_empty',
+        payload: { analysisStatus: 'MATCHES_FOUND', detectedItems: [] },
+      },
+      {
+        label: 'contradiction_PARTIAL_MATCHES_empty',
+        payload: { analysisStatus: 'PARTIAL_MATCHES', detectedItems: [], unidentifiedCount: 1 },
+      },
+      {
+        label: 'contradiction_PARTIAL_MATCHES_zero_unidentified',
+        payload: {
+          analysisStatus: 'PARTIAL_MATCHES',
+          detectedItems: [
+            { name: INITIAL_PRODUCTS[0].name, brand: INITIAL_PRODUCTS[0].brand, category: 'Skincare', confidenceScore: 0.9 },
+          ],
+          unidentifiedCount: 0,
+        },
+      },
+    ];
+
+    for (const { label, payload } of invalidResponses) {
+      assert.throws(
+        () => parseAndSanitizeShelfModelOutput({ text: JSON.stringify(payload) }, trustedMap, 'en'),
+        (err: unknown) => (err as { code?: string })?.code === 'AI_INVALID_RESPONSE',
+        `Expected AI_INVALID_RESPONSE for ${label}`
+      );
+    }
+
+    // Frontend strict checks reject { routineGaps: [] }, invalid status, and non-array detectedItems
+    assert.equal(normalizeShelfScanResult({ routineGaps: [] }, trustedIds), null);
+    assert.equal(normalizeShelfScanResult({ status: 'BOGUS', detectedItems: [] }, trustedIds), null);
+    assert.equal(normalizeShelfScanResult({ analysisStatus: 'NO_MATCHES', detectedItems: {} }, trustedIds), null);
+
+    // End-to-end HTTP check: `{ "routineGaps": [] }` yields 502 AI_INVALID_RESPONSE
+    const appPartialErr = createApp({
+      verifyIdToken: createVerifier(),
+      geminiClient: {
+        models: {
+          generateContent: async () => ({ text: JSON.stringify({ routineGaps: [] }) }),
+        },
+      } as unknown as GoogleGenAI,
+    });
+    await withServer(appPartialErr, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/ai/scan-shelf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid.rel2.jwt' },
+        body: JSON.stringify({
+          imageBase64: `data:image/png;base64,${PNG_MAGIC.toString('base64')}`,
+          mimeType: 'image/png',
+          language: 'en',
+        }),
+      });
+      assert.equal(res.status, 502);
+      assert.equal((await res.json()).error, 'AI_INVALID_RESPONSE');
+    });
+  });
+
+  it('REL3: enforces explicit physical unidentifiedCount semantics (anti-double-counting, notes ignored, invalid counts rejected)', () => {
+    const trustedMap = new Map(INITIAL_PRODUCTS.map((p) => [p.id, p]));
+    const firstProd = INITIAL_PRODUCTS[0];
+
+    // 1. One low-confidence item in detectedItems + model reports unidentifiedCount: 1 -> total MUST be 1 (not 2!)
+    const oneLowWithLegacyCount = parseAndSanitizeShelfModelOutput(
+      {
+        text: JSON.stringify({
+          analysisStatus: 'PARTIAL_MATCHES',
+          detectedItems: [
+            { name: firstProd.name, brand: firstProd.brand, category: 'Skincare', confidenceScore: 0.91 },
+            { name: 'Blurry Bottle', brand: 'Unknown', category: 'Skincare', confidenceScore: 0.35 },
+          ],
+          unidentifiedCount: 1,
+          unidentifiedNotes: ['Note 1', 'Note 2', 'Note 3'],
+        }),
+      },
+      trustedMap
+    );
+    assert.equal(oneLowWithLegacyCount.unidentifiedCount, 1);
+    assert.equal(oneLowWithLegacyCount.analysisStatus, 'PARTIAL_MATCHES');
+
+    // 2. Multiple low-confidence items without unidentifiedCount -> exact filtered count (2)
+    const twoLowNoExplicitCount = parseAndSanitizeShelfModelOutput(
+      {
+        text: JSON.stringify({
+          analysisStatus: 'NO_MATCHES',
+          detectedItems: [
+            { name: 'Item A', brand: 'Brand A', category: 'Skincare', confidenceScore: 0.4 },
+            { name: 'Item B', brand: 'Brand B', category: 'Skincare', confidenceScore: 0.59 },
+          ],
+        }),
+      },
+      trustedMap
+    );
+    assert.equal(twoLowNoExplicitCount.unidentifiedCount, 2);
+
+    // 3. additionalUnidentifiedCount adds ONLY objects omitted from detectedItems
+    const additionalPlusFiltered = parseAndSanitizeShelfModelOutput(
+      {
+        text: JSON.stringify({
+          analysisStatus: 'PARTIAL_MATCHES',
+          detectedItems: [
+            { name: firstProd.name, brand: firstProd.brand, category: 'Skincare', confidenceScore: 0.92 },
+            { name: 'Unclear Tube', brand: 'Unknown', category: 'Skincare', confidenceScore: 0.45 },
+          ],
+          additionalUnidentifiedCount: 1,
+        }),
+      },
+      trustedMap
+    );
+    assert.equal(additionalPlusFiltered.unidentifiedCount, 2);
+
+    // 4. additionalUnidentifiedCount alone on mixed shelf
+    const additionalAlone = parseAndSanitizeShelfModelOutput(
+      {
+        text: JSON.stringify({
+          analysisStatus: 'PARTIAL_MATCHES',
+          detectedItems: [
+            { name: firstProd.name, brand: firstProd.brand, category: 'Skincare', confidenceScore: 0.92 },
+          ],
+          additionalUnidentifiedCount: 2,
+        }),
+      },
+      trustedMap
+    );
+    assert.equal(additionalAlone.unidentifiedCount, 2);
+    assert.equal(additionalAlone.analysisStatus, 'PARTIAL_MATCHES');
+
+    // 5. Zero unidentified objects never invents 1 and never uses unidentifiedNotes.length
+    const zeroUnidentifiedWithNotes = parseAndSanitizeShelfModelOutput(
+      {
+        text: JSON.stringify({
+          analysisStatus: 'MATCHES_FOUND',
+          detectedItems: [
+            { name: firstProd.name, brand: firstProd.brand, category: 'Skincare', confidenceScore: 0.92 },
+          ],
+          unidentifiedCount: 0,
+          additionalUnidentifiedCount: 0,
+          unidentifiedNotes: ['Cap slightly in shadow', 'Label partly tilted'],
+        }),
+      },
+      trustedMap
+    );
+    assert.equal(zeroUnidentifiedWithNotes.unidentifiedCount, 0);
+    assert.equal(zeroUnidentifiedWithNotes.analysisStatus, 'MATCHES_FOUND');
+
+    // 6. Invalid counts (-1, 1.5, '1', null) rejected cleanly
+    for (const badCount of [-1, 1.5, '1', null]) {
+      assert.throws(
+        () =>
+          parseAndSanitizeShelfModelOutput(
+            {
+              text: JSON.stringify({
+                analysisStatus: 'NO_MATCHES',
+                detectedItems: [],
+                unidentifiedCount: badCount,
+              }),
+            },
+            trustedMap
+          ),
+        (err: unknown) => (err as { code?: string })?.code === 'AI_INVALID_RESPONSE'
+      );
+    }
+
+    // 7. Frontend normalization also avoids double-counting & ignores notes length
+    const feNoDoubleCount = normalizeShelfScanResult(
+      {
+        analysisStatus: 'PARTIAL_MATCHES',
+        detectedItems: [
+          { name: firstProd.name, brand: firstProd.brand, category: 'Skincare', confidenceScore: 0.9 },
+          { name: 'Blurry Bottle', brand: 'Unknown', category: 'Skincare', confidenceScore: 0.35 },
+        ],
+        unidentifiedCount: 1,
+        unidentifiedNotes: ['A', 'B', 'C'],
+      },
+      INITIAL_PRODUCTS
+    );
+    assert.equal(feNoDoubleCount?.unidentifiedCount, 1);
+    assert.equal(feNoDoubleCount?.detectedItems.length, 1);
+  });
+
+  it('REL4: enforces MIN_SHELF_ITEM_CONFIDENCE_SCORE = 0.6 boundaries and rejects missing/null/string/out-of-range confidence across server & frontend', () => {
+    assert.equal(MIN_SHELF_ITEM_CONFIDENCE_SCORE, 0.6);
+    const trustedMap = new Map(INITIAL_PRODUCTS.map((p) => [p.id, p]));
+    const firstProd = INITIAL_PRODUCTS[0];
+
+    // Direct policy checks
+    assert.equal(evaluateShelfConfidencePolicy(0.59).validForRecognition, false);
+    assert.equal(evaluateShelfConfidencePolicy(0.6).validForRecognition, true);
+    assert.equal(evaluateShelfConfidencePolicy(0.61).validForRecognition, true);
+    assert.equal(evaluateShelfConfidencePolicy(1.0).validForRecognition, true);
+    assert.equal(evaluateShelfConfidencePolicy(undefined).validForRecognition, false);
+    assert.equal(evaluateShelfConfidencePolicy(null).validForRecognition, false);
+    assert.equal(evaluateShelfConfidencePolicy('0.9').validForRecognition, false);
+    assert.equal(evaluateShelfConfidencePolicy(-0.1).validForRecognition, false);
+    assert.equal(evaluateShelfConfidencePolicy(1.2).validForRecognition, false);
+    assert.equal(evaluateShelfConfidencePolicy(0.95, 'low').validForRecognition, false);
+    assert.equal(evaluateShelfConfidencePolicy(0.95, 'high', false).validForRecognition, false);
+
+    // Invalid / below-threshold scores on backend are filtered out -> NO_MATCHES + unidentifiedCount = 1
+    for (const badScore of [0.59, undefined, null, '0.9', -0.1, 1.2]) {
+      const res = parseAndSanitizeShelfModelOutput(
+        {
+          text: JSON.stringify({
+            analysisStatus: 'MATCHES_FOUND',
+            detectedItems: [
+              {
+                name: firstProd.name,
+                brand: firstProd.brand,
+                category: firstProd.category,
+                ...(badScore !== undefined ? { confidenceScore: badScore } : {}),
+                matchedProductId: firstProd.id,
+              },
+            ],
+          }),
+        },
+        trustedMap
+      );
+      assert.equal(res.analysisStatus, 'NO_MATCHES');
+      assert.equal(res.detectedItems.length, 0);
+      assert.equal(res.unidentifiedCount, 1);
+    }
+
+    // Valid threshold boundaries (0.60, 0.61, 1.0) pass & match catalog cleanly
+    for (const okScore of [0.6, 0.61, 1.0]) {
+      const res = parseAndSanitizeShelfModelOutput(
+        {
+          text: JSON.stringify({
+            analysisStatus: 'MATCHES_FOUND',
+            detectedItems: [
+              {
+                name: firstProd.name,
+                brand: firstProd.brand,
+                category: firstProd.category,
+                confidenceScore: okScore,
+                matchedProductId: firstProd.id,
+              },
+            ],
+          }),
+        },
+        trustedMap
+      );
+      assert.equal(res.analysisStatus, 'MATCHES_FOUND');
+      assert.equal(res.detectedItems.length, 1);
+      assert.equal(res.detectedItems[0].inCatalog, true);
+      assert.equal(res.detectedItems[0].matchedProductId, firstProd.id);
+    }
+
+    // Frontend NEVER derives 'high' or catalog match when confidenceScore is missing / invalid / 0.59
+    for (const badScore of [0.59, null, '0.9', -0.1, 1.2]) {
+      const fe = normalizeShelfScanResult(
+        {
+          analysisStatus: 'MATCHES_FOUND',
+          detectedItems: [
+            {
+              name: firstProd.name,
+              brand: firstProd.brand,
+              category: firstProd.category,
+              confidenceScore: badScore,
+              matchedProductId: firstProd.id,
+            },
+          ],
+        },
+        INITIAL_PRODUCTS
+      );
+      assert.equal(fe?.detectedItems.length, 0);
+      assert.equal(fe?.unidentifiedCount, 1);
+    }
+
+    const feMissingScore = normalizeShelfScanResult(
+      {
+        analysisStatus: 'MATCHES_FOUND',
+        detectedItems: [
+          {
+            name: firstProd.name,
+            brand: firstProd.brand,
+            category: firstProd.category,
+            matchedProductId: firstProd.id,
+          },
+        ],
+      },
+      INITIAL_PRODUCTS
+    );
+    assert.equal(feMissingScore?.detectedItems[0].inCatalog, false);
+    assert.equal(feMissingScore?.detectedItems[0].matchedProductId, undefined);
+    assert.equal(feMissingScore?.detectedItems[0].confidence, undefined);
+  });
+
+  it('REL5: verifies bounded retries, single-attempt short-circuit on non-transient errors, identical multimodal inputs on fallback, and timeout abort', async () => {
+    // 1. Candidate model list avoids duplicate fallback when primary == fallback
+    assert.deepEqual(buildShelfVisionCandidateModels('gemini-4-hydrogen', true), [
+      'gemini-4-hydrogen',
+      'gemini-4-hydrogen',
+      'gemini-3.5-flash-lite',
+    ]);
+    assert.deepEqual(buildShelfVisionCandidateModels('gemini-3.5-flash-lite', true), [
+      'gemini-3.5-flash-lite',
+      'gemini-3.5-flash-lite',
+    ]);
+    assert.deepEqual(buildShelfVisionCandidateModels('  ', true), []);
+
+    const validRequestBody = JSON.stringify({
+      imageBase64: `data:image/png;base64,${PNG_MAGIC.toString('base64')}`,
+      mimeType: 'image/png',
+      language: 'en',
+    });
+
+    // 2. Non-transient errors execute ONLY 1 attempt (no retry loop)
+    for (const [label, errorFactory, expectedStatus] of [
+      [
+        'auth_403',
+        () => Object.assign(new Error('PERMISSION_DENIED'), { status: 403 }),
+        502,
+      ],
+      [
+        'not_found_404',
+        () => Object.assign(new Error('NOT_FOUND'), { status: 404 }),
+        502,
+      ],
+      [
+        'quota_429',
+        () => Object.assign(new Error('429 RESOURCE_EXHAUSTED'), { status: 429 }),
+        429,
+      ],
+      [
+        'network_econnrefused',
+        () => Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }),
+        503,
+      ],
+    ] as const) {
+      let attemptCount = 0;
+      const appNonRetryable = createApp({
+        verifyIdToken: createVerifier(),
+        scanShelfRetryDelayMs: 0,
+        geminiClient: {
+          models: {
+            generateContent: async () => {
+              attemptCount += 1;
+              throw errorFactory();
+            },
+          },
+        } as unknown as GoogleGenAI,
+      });
+
+      await withServer(appNonRetryable, async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/api/ai/scan-shelf`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer valid.rel5${label.replace(/_/g, '')}.jwt`,
+          },
+          body: validRequestBody,
+        });
+        assert.equal(res.status, expectedStatus, `Status mismatch for ${label}`);
+        assert.equal(attemptCount, 1, `Expected 1 attempt for non-transient ${label}`);
+      });
+    }
+
+    // 3. Fallback attempt receives identical multimodal parts, systemInstruction, and responseSchema
+    const capturedRequests: Array<Record<string, unknown>> = [];
+    const appFallbackParity = createApp({
+      verifyIdToken: createVerifier(),
+      scanShelfRetryDelayMs: 0,
+      geminiClient: {
+        models: {
+          generateContent: async (req: Record<string, unknown>) => {
+            capturedRequests.push(req);
+            if (req.model === DEFAULT_GEMINI_VISION_MODEL) {
+              const err = new Error('503 UNAVAILABLE');
+              (err as any).status = 503;
+              throw err;
+            }
+            return {
+              text: JSON.stringify({
+                analysisStatus: 'NO_MATCHES',
+                detectedItems: [],
+                routineGaps: [],
+                diagnosisSummary: 'Fallback succeeded cleanly.',
+                recommendedProductIds: [],
+              }),
+            };
+          },
+        },
+      } as unknown as GoogleGenAI,
+    });
+
+    await withServer(appFallbackParity, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/ai/scan-shelf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid.rel5parity.jwt' },
+        body: validRequestBody,
+      });
+      assert.equal(res.status, 200);
+      assert.equal(capturedRequests.length, 3);
+      const primaryReq = capturedRequests[0] as any;
+      const fallbackReq = capturedRequests[2] as any;
+      assert.deepEqual(fallbackReq.contents, primaryReq.contents);
+      assert.equal(fallbackReq.config.systemInstruction, primaryReq.config.systemInstruction);
+      assert.deepEqual(fallbackReq.config.responseSchema, primaryReq.config.responseSchema);
+      assert.equal(fallbackReq.config.responseMimeType, primaryReq.config.responseMimeType);
+      assert.equal(Boolean(primaryReq.config.thinkingConfig), true);
+      assert.equal(fallbackReq.config.thinkingConfig, undefined);
+    });
+
+    // 4. Overall timeout cancels pending retry backoff without firing subsequent attempts
+    let timedOutAttempts = 0;
+    const appTimeoutRetry = createApp({
+      verifyIdToken: createVerifier(),
+      scanShelfTimeoutMs: 30,
+      scanShelfRetryDelayMs: 200,
+      geminiClient: {
+        models: {
+          generateContent: async () => {
+            timedOutAttempts += 1;
+            const err = new Error('503 UNAVAILABLE');
+            (err as any).status = 503;
+            throw err;
+          },
+        },
+      } as unknown as GoogleGenAI,
+    });
+
+    await withServer(appTimeoutRetry, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/ai/scan-shelf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid.rel5to.jwt' },
+        body: validRequestBody,
+      });
+      assert.equal(res.status, 504);
+      assert.equal((await res.json()).error, 'AI_TIMEOUT');
+      assert.equal(timedOutAttempts, 1);
+    });
   });
 });

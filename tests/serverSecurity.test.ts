@@ -103,12 +103,14 @@ function createMockAiHarness() {
             amSteps: ['Cleanse gently'],
             pmSteps: ['Moisturize'],
             cautions: ['Patch test first'],
+            analysisStatus: 'MATCHES_FOUND',
             detectedItems: [
               {
                 name: INITIAL_PRODUCTS[0].name,
                 brand: INITIAL_PRODUCTS[0].brand,
                 category: INITIAL_PRODUCTS[0].category,
                 activeIngredient: 'Salicylic Acid',
+                confidenceScore: 0.9,
               },
             ],
             routineGaps: [{ gap: 'Sunscreen', reason: 'UV protection', urgency: 'High' }],
@@ -955,7 +957,13 @@ describe('Z-02E — Consolidated Security & Regression Suite (Z-02B + Z-02C + Z-
       models: {
         generateContent: async () => ({
           text: JSON.stringify({
-            detectedItems: [null, {}, { category: 'Treatment' }, { name: 'Hydrating Cleanser' }],
+            analysisStatus: 'MATCHES_FOUND',
+            detectedItems: [
+              null,
+              {},
+              { category: 'Treatment' },
+              { name: 'Hydrating Cleanser', confidenceScore: 0.85 },
+            ],
             routineGaps: [null, { gap: 'Sunscreen', reason: 'UV protection', urgency: 'High' }],
             recommendedProductIds: ['untrusted-fake-id', INITIAL_PRODUCTS[0].id],
             diagnosisSummary: 'Looks solid overall',

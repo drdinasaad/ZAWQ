@@ -215,12 +215,14 @@ test.describe('Bathroom Shelf Scanner Browser Lifecycle & AI Integration', () =>
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
+          analysisStatus: 'MATCHES_FOUND',
           detectedItems: [
             {
               name: 'Niacinamide 10% + Zinc 1%',
               brand: 'The Ordinary',
               category: 'Serum',
               activeIngredient: 'Niacinamide',
+              confidenceScore: 0.92,
             },
           ],
           routineGaps: [
@@ -344,6 +346,7 @@ test.describe('Bathroom Shelf Scanner Browser Lifecycle & AI Integration', () =>
                 brand: 'Maison Unknown',
                 category: 'Skincare',
                 activeIngredient: 'Panthenol',
+                confidenceScore: 0.88,
                 inCatalog: false,
                 matchType: 'recognized_not_in_catalog',
               },

@@ -695,6 +695,12 @@ Instructions:
         options.geminiVisionModel === undefined
       );
       const controller = new AbortController();
+      const onClientClose = () => {
+        if (!res.writableEnded && !controller.signal.aborted) {
+          controller.abort();
+        }
+      };
+      res.on('close', onClientClose);
       let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
       let activeModelUsed = visionModel;
       let attemptsTried = 0;
@@ -704,12 +710,15 @@ Instructions:
         const systemInstruction = `You are the Zawq (ذوق) Shelf Vision Assistant.
 Analyze the skincare/beauty shelf image carefully.
 Rules:
-1. Only include a product in detectedItems when its name or brand is clearly readable with confidenceScore >= 0.6.
+1. Only include a product in detectedItems when its name and brand are clearly readable with numeric confidenceScore between 0.6 and 1.0. Omit low-confidence (< 0.6) or unreadable bottles from detectedItems.
 2. An empty detectedItems array ([]) is completely valid when no product can be reliably identified. Never force or guess products.
-3. NEVER fabricate product names, brands, barcodes, GTINs, or catalog IDs. Never label an unfamiliar or unreadable product as counterfeit.
-4. If some bottles are readable and others are blurry/unreadable, include only the clear ones in detectedItems, set unidentifiedCount to the count of blurry/unknown items, add brief neutral descriptions to unidentifiedNotes, and set analysisStatus to "PARTIAL_MATCHES".
-5. If NO products can be identified reliably, set detectedItems to [], analysisStatus to "NO_MATCHES", and provide a neutral diagnosisSummary.
-6. Visually recognized products that are not in the trusted catalog should still be returned in detectedItems with matchedProductId omitted or "". Never assign a wrong catalog ID.
+3. NEVER fabricate product names, brands, sizes, barcodes, GTINs, or catalog IDs. Never label an unfamiliar or unreadable product as counterfeit.
+4. Count physical objects once: set additionalUnidentifiedCount to the exact count of blurry/unreadable physical items NOT included in detectedItems (0 if none), and unidentifiedCount to the same total. Never put the same physical bottle in both detectedItems and additionalUnidentifiedCount. Keep unidentifiedNotes descriptive only.
+5. Consistency rules:
+   - If detectedItems has items and additionalUnidentifiedCount == 0: set analysisStatus = "MATCHES_FOUND".
+   - If detectedItems has items and additionalUnidentifiedCount > 0: set analysisStatus = "PARTIAL_MATCHES".
+   - If detectedItems is []: set analysisStatus = "NO_MATCHES".
+6. Visually recognized products that are not in the trusted catalog should still be returned in detectedItems with matchedProductId omitted or "". Never assign a wrong catalog ID or match by brand alone. Include label size (e.g. "30ml") when clearly printed.
 7. Set recommendedProductIds ONLY from the trusted catalog IDs below (or [] if none match):
 ${catalogSummary}
 
@@ -736,15 +745,17 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
                   name: { type: Type.STRING },
                   brand: { type: Type.STRING },
                   category: { type: Type.STRING },
+                  size: { type: Type.STRING },
                   activeIngredient: { type: Type.STRING },
                   confidence: { type: Type.STRING },
                   confidenceScore: { type: Type.NUMBER },
                   matchedProductId: { type: Type.STRING },
                 },
-                required: ['name', 'brand', 'category'],
+                required: ['name', 'brand', 'category', 'confidenceScore'],
               },
             },
             unidentifiedCount: { type: Type.INTEGER },
+            additionalUnidentifiedCount: { type: Type.INTEGER },
             unidentifiedNotes: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
@@ -894,6 +905,7 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
             : {}),
         });
       } finally {
+        res.off('close', onClientClose);
         if (timeoutHandle !== undefined) {
           clearTimeout(timeoutHandle);
         }

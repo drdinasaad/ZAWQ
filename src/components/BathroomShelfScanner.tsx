@@ -28,6 +28,12 @@ import { AuthenticatedApiResult, postAuthenticatedJson } from '../services/apiCl
 import { auth } from '../services/firebase';
 import { sanitizeImageUrl } from '../services/catalogSanitizer';
 import {
+  evaluateShelfConfidencePolicy,
+  findStrictCatalogMatch,
+  isPlaceholderOrGenericLabel,
+  normalizeIdentityText,
+} from '../shared/catalogMatcher';
+import {
   attachMediaStreamToVideo,
   checkCameraEnvironmentSupport,
   classifyCameraError,
@@ -42,6 +48,7 @@ export interface DetectedShelfItem {
   name: string;
   brand: string;
   category: string;
+  size?: string;
   activeIngredient?: string;
   confidence?: 'high' | 'medium';
   confidenceScore?: number;
@@ -219,22 +226,16 @@ function decodeBase64HeaderBytes(cleanBase64: string): Uint8Array | null {
 }
 
 function normalizeCatalogMatchString(val: unknown): string {
-  if (typeof val !== 'string') return '';
-  return val
-    .toLowerCase()
-    .replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
+  return normalizeIdentityText(val);
 }
 
 function isGenericBrandLabel(val: string): boolean {
-  const norm = normalizeCatalogMatchString(val);
-  return !norm || norm === 'unknown' || norm === 'unknown brand' || norm === 'غير معروف';
+  return isPlaceholderOrGenericLabel(val);
 }
 
 export function normalizeShelfScanResult(
   raw: unknown,
-  trustedCatalogIds?: ReadonlySet<string>
+  trustedCatalogOrIds?: ReadonlySet<string> | ReadonlyArray<Product>
 ): ShelfScanResult | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return null;
@@ -247,19 +248,30 @@ export function normalizeShelfScanResult(
     return null;
   }
 
-  const rawStatus =
-    typeof obj.analysisStatus === 'string'
+  if ('detectedItems' in obj && !Array.isArray(obj.detectedItems)) {
+    return null;
+  }
+  if ('products' in obj && !Array.isArray(obj.products)) {
+    return null;
+  }
+
+  const rawStatusField =
+    'analysisStatus' in obj
       ? obj.analysisStatus
-      : typeof obj.status === 'string'
+      : 'status' in obj
       ? obj.status
       : undefined;
   const hasExplicitStatus =
-    rawStatus === 'MATCHES_FOUND' ||
-    rawStatus === 'NO_MATCHES' ||
-    rawStatus === 'PARTIAL_MATCHES';
+    rawStatusField === 'MATCHES_FOUND' ||
+    rawStatusField === 'NO_MATCHES' ||
+    rawStatusField === 'PARTIAL_MATCHES';
+
+  if (rawStatusField !== undefined && !hasExplicitStatus) {
+    return null;
+  }
+
   const hasUsableDetected = Array.isArray(obj.detectedItems);
   const hasUsableProducts = Array.isArray(obj.products);
-  const hasUsableGaps = Array.isArray(obj.routineGaps);
   const hasUsableRecommended = Array.isArray(obj.recommendedProductIds);
   const hasUsableSummary =
     typeof obj.diagnosisSummary === 'string' && obj.diagnosisSummary.trim().length > 0;
@@ -269,7 +281,6 @@ export function normalizeShelfScanResult(
       hasExplicitStatus ||
       hasUsableDetected ||
       hasUsableProducts ||
-      hasUsableGaps ||
       hasUsableRecommended ||
       hasUsableSummary
     )
@@ -277,44 +288,108 @@ export function normalizeShelfScanResult(
     return null;
   }
 
+  const trustedProductsList = Array.isArray(trustedCatalogOrIds) ? trustedCatalogOrIds : undefined;
+  const trustedCatalogIds =
+    trustedCatalogOrIds instanceof Set
+      ? trustedCatalogOrIds
+      : trustedProductsList
+      ? new Set(trustedProductsList.map((p) => p.id))
+      : undefined;
+
   const rawItemsArray = hasUsableDetected
     ? (obj.detectedItems as unknown[])
     : hasUsableProducts
     ? (obj.products as unknown[])
     : [];
 
-  const detectedItems: DetectedShelfItem[] = rawItemsArray
-    .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object' && !Array.isArray(it)))
-    .filter((it) => {
-      const hasName = typeof it.name === 'string' && it.name.trim().length > 0;
-      const hasBrand = typeof it.brand === 'string' && it.brand.trim().length > 0;
-      return hasName || hasBrand;
-    })
-    .map((it) => {
-      const rawMatchedId =
-        typeof it.matchedProductId === 'string' && it.matchedProductId.trim()
-          ? it.matchedProductId.trim()
-          : undefined;
-      const safeMatchedId =
-        rawMatchedId && (!trustedCatalogIds || trustedCatalogIds.has(rawMatchedId))
-          ? rawMatchedId
-          : undefined;
-      const inCatalog = Boolean(safeMatchedId) || (it.inCatalog === true && Boolean(safeMatchedId));
-      return {
-        name: typeof it.name === 'string' && it.name.trim() ? it.name.trim() : 'Unidentified Product',
-        brand: typeof it.brand === 'string' && it.brand.trim() ? it.brand.trim() : 'Unknown Brand',
-        category: typeof it.category === 'string' && it.category.trim() ? it.category.trim() : 'Skincare',
-        activeIngredient:
-          typeof it.activeIngredient === 'string' && it.activeIngredient.trim()
-            ? it.activeIngredient.trim()
-            : undefined,
-        ...(it.confidence === 'high' || it.confidence === 'medium' ? { confidence: it.confidence } : {}),
-        ...(typeof it.confidenceScore === 'number' ? { confidenceScore: it.confidenceScore } : {}),
-        inCatalog,
-        matchedProductId: safeMatchedId,
-        matchType: inCatalog ? 'catalog_match' : 'recognized_not_in_catalog',
-      };
+  let filteredInvalidConfidenceCount = 0;
+  const detectedItems: DetectedShelfItem[] = [];
+
+  for (const rawIt of rawItemsArray) {
+    if (!rawIt || typeof rawIt !== 'object' || Array.isArray(rawIt)) {
+      continue;
+    }
+    const it = rawIt as Record<string, unknown>;
+    const rawName = typeof it.name === 'string' ? it.name.trim() : '';
+    const rawBrand = typeof it.brand === 'string' ? it.brand.trim() : '';
+    if (!rawName && !rawBrand) {
+      continue;
+    }
+
+    if (isPlaceholderOrGenericLabel(rawName)) {
+      filteredInvalidConfidenceCount += 1;
+      continue;
+    }
+
+    const hasConfidenceScoreField = Object.prototype.hasOwnProperty.call(it, 'confidenceScore');
+    const confidenceCheck = evaluateShelfConfidencePolicy(
+      it.confidenceScore,
+      it.confidence,
+      it.recognized
+    );
+
+    // If an explicit confidenceScore/confidence=low/recognized=false is present and fails policy,
+    // exclude from automatic recognition cleanly.
+    if (
+      it.recognized === false ||
+      (typeof it.confidence === 'string' && it.confidence.trim().toLowerCase() === 'low') ||
+      (hasConfidenceScoreField && !confidenceCheck.validForRecognition)
+    ) {
+      filteredInvalidConfidenceCount += 1;
+      continue;
+    }
+
+    const cleanName = rawName || 'Unidentified Product';
+    const cleanBrand = !isPlaceholderOrGenericLabel(rawBrand) ? rawBrand : 'Unknown Brand';
+    const cleanSize = typeof it.size === 'string' && it.size.trim() ? it.size.trim() : undefined;
+
+    // Independent frontend catalog verification:
+    // - Never allow an automatic catalog match if valid numeric confidenceScore (>= 0.6) is missing.
+    // - Never trust server-provided matchedProductId without verifying name + brand + size against trusted catalog.
+    let verifiedMatchedId: string | undefined;
+    if (confidenceCheck.validForRecognition) {
+      if (trustedProductsList) {
+        const verifiedProd = findStrictCatalogMatch(
+          {
+            name: cleanName,
+            brand: cleanBrand,
+            size: cleanSize,
+            matchedProductId: it.matchedProductId,
+          },
+          trustedProductsList
+        );
+        verifiedMatchedId = verifiedProd?.id;
+      } else if (
+        typeof it.matchedProductId === 'string' &&
+        it.matchedProductId.trim() &&
+        !isPlaceholderOrGenericLabel(cleanBrand) &&
+        (!trustedCatalogIds || trustedCatalogIds.has(it.matchedProductId.trim()))
+      ) {
+        verifiedMatchedId = it.matchedProductId.trim();
+      }
+    }
+
+    const inCatalog = Boolean(verifiedMatchedId);
+    detectedItems.push({
+      name: cleanName,
+      brand: cleanBrand,
+      category: typeof it.category === 'string' && it.category.trim() ? it.category.trim() : 'Skincare',
+      ...(cleanSize ? { size: cleanSize } : {}),
+      activeIngredient:
+        typeof it.activeIngredient === 'string' && it.activeIngredient.trim()
+          ? it.activeIngredient.trim()
+          : undefined,
+      ...(confidenceCheck.validForRecognition
+        ? {
+            confidence: confidenceCheck.normalizedLabel,
+            confidenceScore: confidenceCheck.normalizedScore,
+          }
+        : {}),
+      inCatalog,
+      matchedProductId: verifiedMatchedId,
+      matchType: inCatalog ? 'catalog_match' : 'recognized_not_in_catalog',
     });
+  }
 
   const routineGaps: RoutineGap[] = Array.isArray(obj.routineGaps)
     ? obj.routineGaps
@@ -339,9 +414,28 @@ export function normalizeShelfScanResult(
     : [];
 
   const parsedUnidentifiedCount =
-    typeof obj.unidentifiedCount === 'number' && Number.isFinite(obj.unidentifiedCount)
-      ? Math.max(0, Math.floor(obj.unidentifiedCount))
+    typeof obj.unidentifiedCount === 'number' &&
+    Number.isFinite(obj.unidentifiedCount) &&
+    Number.isInteger(obj.unidentifiedCount) &&
+    obj.unidentifiedCount >= 0
+      ? Math.min(50, obj.unidentifiedCount)
       : 0;
+  const parsedAdditionalUnidentifiedCount =
+    typeof obj.additionalUnidentifiedCount === 'number' &&
+    Number.isFinite(obj.additionalUnidentifiedCount) &&
+    Number.isInteger(obj.additionalUnidentifiedCount) &&
+    obj.additionalUnidentifiedCount >= 0
+      ? Math.min(50, obj.additionalUnidentifiedCount)
+      : undefined;
+
+  const unidentifiedCount =
+    parsedAdditionalUnidentifiedCount !== undefined
+      ? Math.max(
+          parsedAdditionalUnidentifiedCount + filteredInvalidConfidenceCount,
+          parsedUnidentifiedCount
+        )
+      : Math.max(parsedUnidentifiedCount, filteredInvalidConfidenceCount);
+
   const unidentifiedNotes = Array.isArray(obj.unidentifiedNotes)
     ? obj.unidentifiedNotes.filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
     : undefined;
@@ -349,7 +443,7 @@ export function normalizeShelfScanResult(
   let analysisStatus: ShelfScanAnalysisStatus;
   if (detectedItems.length === 0) {
     analysisStatus = 'NO_MATCHES';
-  } else if (rawStatus === 'PARTIAL_MATCHES' || parsedUnidentifiedCount > 0) {
+  } else if (rawStatusField === 'PARTIAL_MATCHES' || unidentifiedCount > 0) {
     analysisStatus = 'PARTIAL_MATCHES';
   } else {
     analysisStatus = 'MATCHES_FOUND';
@@ -359,10 +453,7 @@ export function normalizeShelfScanResult(
     analysisStatus,
     detectedItems,
     products: detectedItems,
-    unidentifiedCount:
-      analysisStatus === 'PARTIAL_MATCHES' && parsedUnidentifiedCount === 0
-        ? 1
-        : parsedUnidentifiedCount,
+    unidentifiedCount,
     ...(unidentifiedNotes && unidentifiedNotes.length > 0 ? { unidentifiedNotes } : {}),
     routineGaps,
     diagnosisSummary,
@@ -372,45 +463,38 @@ export function normalizeShelfScanResult(
 
 export function matchDetectedItemToTrustedProduct(
   rawItem: unknown,
-  catalog: Product[]
+  catalog: Product[],
+  options: { requireValidConfidence?: boolean } = {}
 ): Product | undefined {
   if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem) || !Array.isArray(catalog)) {
     return undefined;
   }
-  const item = rawItem as Partial<DetectedShelfItem>;
-  if (typeof item.matchedProductId === 'string' && item.matchedProductId.trim()) {
-    const direct = catalog.find((p) => p.id === item.matchedProductId);
-    if (direct) return direct;
+  const item = rawItem as Partial<DetectedShelfItem> & { recognized?: unknown };
+
+  // Enforce confidence policy when matching AI-detected items (explicit manual entry may opt out).
+  const isAiDetectedShape =
+    options.requireValidConfidence === true ||
+    Object.prototype.hasOwnProperty.call(item, 'confidenceScore') ||
+    Object.prototype.hasOwnProperty.call(item, 'inCatalog') ||
+    Object.prototype.hasOwnProperty.call(item, 'matchType') ||
+    Object.prototype.hasOwnProperty.call(item, 'matchedProductId');
+
+  if (options.requireValidConfidence !== false && isAiDetectedShape) {
+    const conf = evaluateShelfConfidencePolicy(item.confidenceScore, item.confidence, item.recognized);
+    if (!conf.validForRecognition) {
+      return undefined;
+    }
   }
 
-  const itemNameNorm = normalizeCatalogMatchString(item.name);
-  const itemBrandNorm = normalizeCatalogMatchString(item.brand);
-  if (!itemNameNorm) return undefined;
-
-  return catalog.find((p) => {
-    const prodNameNorm = normalizeCatalogMatchString(p.name);
-    const prodNameArNorm = normalizeCatalogMatchString(p.nameAr);
-    const prodBrandNorm = normalizeCatalogMatchString(p.brand);
-    if (!prodNameNorm) return false;
-
-    const nameMatches =
-      prodNameNorm === itemNameNorm ||
-      (Boolean(prodNameArNorm) && prodNameArNorm === itemNameNorm) ||
-      (itemNameNorm.length >= 6 &&
-        prodNameNorm.length >= 6 &&
-        (prodNameNorm.includes(itemNameNorm) || itemNameNorm.includes(prodNameNorm)));
-
-    if (!nameMatches) return false;
-
-    if (!isGenericBrandLabel(itemBrandNorm) && prodBrandNorm) {
-      return (
-        prodBrandNorm === itemBrandNorm ||
-        prodBrandNorm.includes(itemBrandNorm) ||
-        itemBrandNorm.includes(prodBrandNorm)
-      );
-    }
-    return true;
-  });
+  return findStrictCatalogMatch(
+    {
+      name: item.name,
+      brand: item.brand,
+      size: item.size,
+      matchedProductId: item.matchedProductId,
+    },
+    catalog
+  );
 }
 
 interface BathroomShelfScannerProps {
@@ -476,10 +560,7 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
   const [analysisStep, setAnalysisStep] = useState<string>('');
   const [scanResult, setScanResult] = useState<ShelfScanResult | null>(() =>
     initialScanResult
-      ? normalizeShelfScanResult(
-          initialScanResult,
-          new Set((Array.isArray(products) ? products : []).map((p) => p.id))
-        )
+      ? normalizeShelfScanResult(initialScanResult, Array.isArray(products) ? products : [])
       : null
   );
   const [scanError, setScanError] = useState<string | null>(null);
@@ -870,10 +951,10 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
         return;
       }
 
-      const trustedCatalogIds = new Set(
-        (Array.isArray(products) ? products : []).map((p) => p.id)
+      const finalResult = normalizeShelfScanResult(
+        apiRes.data,
+        Array.isArray(products) ? products : []
       );
-      const finalResult = normalizeShelfScanResult(apiRes.data, trustedCatalogIds);
       if (!finalResult) {
         setScanError(
           language === 'ar'
@@ -1007,7 +1088,8 @@ export const BathroomShelfScanner: React.FC<BathroomShelfScannerProps> = ({
 
     const catalogMatch = matchDetectedItemToTrustedProduct(
       { name: cleanName, brand: cleanBrand },
-      Array.isArray(products) ? products : []
+      Array.isArray(products) ? products : [],
+      { requireValidConfidence: false }
     );
 
     const newItem: ManualShelfItem = {

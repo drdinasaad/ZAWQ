@@ -1,6 +1,13 @@
 import { Product } from '../../src/types';
+import {
+  evaluateShelfConfidencePolicy,
+  findStrictCatalogMatch,
+  isPlaceholderOrGenericLabel,
+  MIN_SHELF_ITEM_CONFIDENCE_SCORE,
+} from '../../src/shared/catalogMatcher';
 import { parseQuotaOrRateLimitError } from '../advisorProviders';
 
+export { MIN_SHELF_ITEM_CONFIDENCE_SCORE };
 export const DEFAULT_GEMINI_VISION_MODEL = 'gemini-4-hydrogen';
 export const FALLBACK_GEMINI_VISION_MODEL = 'gemini-3.5-flash-lite';
 
@@ -98,12 +105,22 @@ export function resolveShelfVisionModel(overrideModel?: string): {
   };
 }
 
+/**
+ * Bounded candidate execution plan for transient 503 high-demand vision failures:
+ * - Attempt 1: primaryModel
+ * - Attempt 2: 1 retry on primaryModel after bounded abort-aware backoff
+ * - Attempt 3: optional fallback to FALLBACK_GEMINI_VISION_MODEL (only when distinct & allowed)
+ * Non-transient errors (429 quota, 401/403 auth, 404, safety block, invalid response, timeout)
+ * short-circuit immediately on attempt 1 without retries.
+ */
 export function buildShelfVisionCandidateModels(
   primaryModel: string,
   allowFallback = true
 ): string[] {
-  const candidates = [primaryModel, primaryModel];
-  if (allowFallback && primaryModel !== FALLBACK_GEMINI_VISION_MODEL) {
+  const cleanPrimary = typeof primaryModel === 'string' ? primaryModel.trim() : '';
+  if (!cleanPrimary) return [];
+  const candidates = [cleanPrimary, cleanPrimary];
+  if (allowFallback && cleanPrimary !== FALLBACK_GEMINI_VISION_MODEL) {
     candidates.push(FALLBACK_GEMINI_VISION_MODEL);
   }
   return candidates;
@@ -381,15 +398,20 @@ export function classifyShelfScanError(
 
 export type ShelfScanAnalysisStatus = 'MATCHES_FOUND' | 'NO_MATCHES' | 'PARTIAL_MATCHES';
 
-export const MIN_SHELF_ITEM_CONFIDENCE_SCORE = 0.6;
+const VALID_ANALYSIS_STATUSES = new Set<ShelfScanAnalysisStatus>([
+  'MATCHES_FOUND',
+  'NO_MATCHES',
+  'PARTIAL_MATCHES',
+]);
 
 export interface SanitizedShelfDetectedItem {
   name: string;
   brand: string;
   category: string;
+  size?: string;
   activeIngredient?: string;
   confidence?: 'high' | 'medium';
-  confidenceScore?: number;
+  confidenceScore: number;
   inCatalog: boolean;
   matchedProductId?: string;
   matchType: 'catalog_match' | 'recognized_not_in_catalog';
@@ -399,6 +421,12 @@ export interface SanitizedShelfScanResponsePayload {
   analysisStatus: ShelfScanAnalysisStatus;
   detectedItems: SanitizedShelfDetectedItem[];
   products: SanitizedShelfDetectedItem[];
+  /**
+   * Total count of distinct physical objects visible in the photo that could not be
+   * reliably identified (either below confidence threshold or omitted/unreadable).
+   * Never double-counts objects represented in both item-level array and summary counts,
+   * and never derives a count from `unidentifiedNotes.length`.
+   */
   unidentifiedCount: number;
   unidentifiedNotes?: string[];
   routineGaps: Array<{
@@ -410,86 +438,22 @@ export interface SanitizedShelfScanResponsePayload {
   recommendedProductIds: string[];
 }
 
-const PLACEHOLDER_ITEM_LABEL_REGEX =
-  /^(unknown(\s+(product|brand|item|bottle|label))?|unidentified(\s+(product|brand|item|bottle))?|unreadable(\s+(product|brand|item|bottle|label))?|unclear(\s+(product|brand|item|bottle|label))?|generic|none|n\/?a|\?+|غير معروف[ةه]?|غير محدد[ةه]?|منتج غير معروف|ماركة غير معروفة)$/i;
-
-function isPlaceholderLabel(value: unknown): boolean {
-  if (typeof value !== 'string') return true;
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  return PLACEHOLDER_ITEM_LABEL_REGEX.test(trimmed);
-}
-
-function normalizeMatchText(value: unknown): string {
-  if (typeof value !== 'string') return '';
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
-}
-
-function hasMeaningfulNameOverlap(itemName: string, catalogName: string, catalogNameAr?: string): boolean {
-  const normItem = normalizeMatchText(itemName);
-  const normCat = normalizeMatchText(catalogName);
-  const normCatAr = normalizeMatchText(catalogNameAr);
-  if (!normItem) return false;
-  if (normItem === normCat || (normCatAr && normItem === normCatAr)) return true;
-
-  const stopWords = new Set(['the', 'and', 'with', 'for', 'serum', 'cream', 'cleanser', 'gel', 'lotion', 'spf']);
-  const itemTokens = normItem.split(' ').filter((t) => t.length >= 3 && !stopWords.has(t));
-  const catText = `${normCat} ${normCatAr}`.trim();
-  const catTokens = new Set(catText.split(' ').filter((t) => t.length >= 3 && !stopWords.has(t)));
-
-  if (itemTokens.length === 0) {
-    return normCat.includes(normItem) || normItem.includes(normCat);
+function validateOptionalNonNegativeInt(
+  raw: unknown,
+  fieldName: string,
+  maxVal = 50
+): number | undefined {
+  if (raw === undefined) return undefined;
+  if (
+    typeof raw !== 'number' ||
+    !Number.isFinite(raw) ||
+    !Number.isInteger(raw) ||
+    raw < 0 ||
+    raw > maxVal
+  ) {
+    throw new ShelfScanTaggedError('AI_INVALID_RESPONSE', `invalid_${fieldName}`);
   }
-  return itemTokens.some((t) => catTokens.has(t));
-}
-
-function findVerifiedCatalogProduct(
-  name: string,
-  brand: string,
-  rawMatchedId: unknown,
-  trustedCatalogMap: ReadonlyMap<string, Product>
-): Product | undefined {
-  if (typeof rawMatchedId === 'string' && rawMatchedId.trim()) {
-    const direct = trustedCatalogMap.get(rawMatchedId.trim());
-    if (direct && hasMeaningfulNameOverlap(name, direct.name, direct.nameAr)) {
-      return direct;
-    }
-  }
-
-  const normItemName = normalizeMatchText(name);
-  if (!normItemName || isPlaceholderLabel(name)) return undefined;
-  const normItemBrand = isPlaceholderLabel(brand) ? '' : normalizeMatchText(brand);
-
-  for (const prod of trustedCatalogMap.values()) {
-    const normProdName = normalizeMatchText(prod.name);
-    const normProdNameAr = normalizeMatchText(prod.nameAr);
-    const normProdBrand = normalizeMatchText(prod.brand);
-
-    const nameMatches =
-      normProdName === normItemName ||
-      (Boolean(normProdNameAr) && normProdNameAr === normItemName) ||
-      (normItemName.length >= 6 &&
-        normProdName.length >= 6 &&
-        (normProdName.includes(normItemName) || normItemName.includes(normProdName)));
-
-    if (!nameMatches) continue;
-
-    if (normItemBrand && normProdBrand) {
-      const brandMatches =
-        normProdBrand === normItemBrand ||
-        normProdBrand.includes(normItemBrand) ||
-        normItemBrand.includes(normProdBrand);
-      if (!brandMatches) continue;
-    }
-
-    return prod;
-  }
-
-  return undefined;
+  return raw;
 }
 
 export function parseAndSanitizeShelfModelOutput(
@@ -543,26 +507,83 @@ export function parseAndSanitizeShelfModelOutput(
   }
 
   const parsed = rawParsed as Record<string, unknown>;
-  const hasDetectedArray = Array.isArray(parsed.detectedItems);
-  const hasProductsArray = Array.isArray(parsed.products);
-  const hasAnalysisStatus =
-    parsed.analysisStatus === 'MATCHES_FOUND' ||
-    parsed.analysisStatus === 'NO_MATCHES' ||
-    parsed.analysisStatus === 'PARTIAL_MATCHES';
-  const hasGapsArray = Array.isArray(parsed.routineGaps);
-  const hasRecsArray = Array.isArray(parsed.recommendedProductIds);
-  const hasSummary =
-    typeof parsed.diagnosisSummary === 'string' && parsed.diagnosisSummary.trim().length > 0;
+  const hasDetectedKey = Object.prototype.hasOwnProperty.call(parsed, 'detectedItems');
+  const hasProductsKey = Object.prototype.hasOwnProperty.call(parsed, 'products');
+  const hasStatusKey = Object.prototype.hasOwnProperty.call(parsed, 'analysisStatus');
 
-  if (
-    !hasDetectedArray &&
-    !hasProductsArray &&
-    !hasAnalysisStatus &&
-    !hasGapsArray &&
-    !hasRecsArray &&
-    !hasSummary
-  ) {
-    throw new ShelfScanTaggedError('AI_INVALID_RESPONSE', 'missing_expected_schema_fields');
+  if (hasStatusKey) {
+    if (
+      typeof parsed.analysisStatus !== 'string' ||
+      !VALID_ANALYSIS_STATUSES.has(parsed.analysisStatus as ShelfScanAnalysisStatus)
+    ) {
+      throw new ShelfScanTaggedError('AI_INVALID_RESPONSE', 'invalid_analysis_status');
+    }
+  }
+
+  // Validate shared optional field types strictly before branching
+  if (parsed.routineGaps !== undefined && !Array.isArray(parsed.routineGaps)) {
+    throw new ShelfScanTaggedError('AI_INVALID_RESPONSE', 'invalid_routine_gaps_type');
+  }
+  if (parsed.recommendedProductIds !== undefined && !Array.isArray(parsed.recommendedProductIds)) {
+    throw new ShelfScanTaggedError('AI_INVALID_RESPONSE', 'invalid_recommended_ids_type');
+  }
+  if (parsed.unidentifiedNotes !== undefined && !Array.isArray(parsed.unidentifiedNotes)) {
+    throw new ShelfScanTaggedError('AI_INVALID_RESPONSE', 'invalid_unidentified_notes_type');
+  }
+  if (parsed.diagnosisSummary !== undefined && typeof parsed.diagnosisSummary !== 'string') {
+    throw new ShelfScanTaggedError('AI_INVALID_RESPONSE', 'invalid_diagnosis_summary_type');
+  }
+
+  const parsedUnidentifiedCount = validateOptionalNonNegativeInt(
+    parsed.unidentifiedCount,
+    'unidentifiedCount'
+  );
+  const parsedAdditionalUnidentifiedCount = validateOptionalNonNegativeInt(
+    parsed.additionalUnidentifiedCount,
+    'additionalUnidentifiedCount'
+  );
+
+  // Documented explicit backward-compatibility NO_MATCHES alias:
+  // `{ products: [] }` (strictly an empty array, with `detectedItems` omitted and
+  // `analysisStatus` either omitted or `'NO_MATCHES'`) is safe because it explicitly declares
+  // zero detected products without inventing items or accepting arbitrary partial objects
+  // such as `{ routineGaps: [] }` or `{ diagnosisSummary: "..." }`.
+  const isLegacyEmptyProductsCompat =
+    !hasDetectedKey &&
+    hasProductsKey &&
+    Array.isArray(parsed.products) &&
+    parsed.products.length === 0 &&
+    (parsed.analysisStatus === undefined || parsed.analysisStatus === 'NO_MATCHES');
+
+  let declaredStatus: ShelfScanAnalysisStatus;
+  let rawItemsSource: unknown[];
+
+  if (isLegacyEmptyProductsCompat) {
+    declaredStatus = 'NO_MATCHES';
+    rawItemsSource = [];
+  } else {
+    if (!hasStatusKey) {
+      throw new ShelfScanTaggedError('AI_INVALID_RESPONSE', 'missing_analysis_status');
+    }
+    if (!hasDetectedKey || !Array.isArray(parsed.detectedItems)) {
+      throw new ShelfScanTaggedError('AI_INVALID_RESPONSE', 'missing_or_invalid_detected_items');
+    }
+    declaredStatus = parsed.analysisStatus as ShelfScanAnalysisStatus;
+    rawItemsSource = parsed.detectedItems as unknown[];
+  }
+
+  // Cross-field contradiction checks on empty arrays
+  if (declaredStatus === 'MATCHES_FOUND' && rawItemsSource.length === 0) {
+    throw new ShelfScanTaggedError(
+      'AI_INVALID_RESPONSE',
+      'contradictory_matches_found_empty_items'
+    );
+  }
+  if (declaredStatus === 'PARTIAL_MATCHES' && rawItemsSource.length === 0) {
+    throw new ShelfScanTaggedError(
+      'AI_INVALID_RESPONSE',
+      'contradictory_partial_matches_empty_items'
+    );
   }
 
   const safeRecommendedIds = Array.isArray(parsed.recommendedProductIds)
@@ -571,13 +592,7 @@ export function parseAndSanitizeShelfModelOutput(
         .slice(0, 4)
     : [];
 
-  const rawItemsSource = hasDetectedArray
-    ? (parsed.detectedItems as unknown[])
-    : hasProductsArray
-    ? (parsed.products as unknown[])
-    : [];
-
-  let filteredUnidentifiedCount = 0;
+  let filteredLowConfidenceCount = 0;
   const safeDetectedItems: SanitizedShelfDetectedItem[] = [];
 
   for (const rawItem of rawItemsSource) {
@@ -592,36 +607,40 @@ export function parseAndSanitizeShelfModelOutput(
       continue;
     }
 
-    const rawConfidence =
-      typeof item.confidence === 'string' ? item.confidence.trim().toLowerCase() : '';
-    const rawConfidenceScore =
-      typeof item.confidenceScore === 'number' && Number.isFinite(item.confidenceScore)
-        ? Math.max(0, Math.min(1, item.confidenceScore))
-        : undefined;
+    const confidenceCheck = evaluateShelfConfidencePolicy(
+      item.confidenceScore,
+      item.confidence,
+      item.recognized
+    );
+    const isUnknownPlaceholder = isPlaceholderOrGenericLabel(rawName);
 
-    const belowConfidenceThreshold =
-      item.recognized === false ||
-      rawConfidence === 'low' ||
-      (rawConfidenceScore !== undefined && rawConfidenceScore < MIN_SHELF_ITEM_CONFIDENCE_SCORE);
-
-    const isUnknownPlaceholder = isPlaceholderLabel(rawName);
-
-    if (belowConfidenceThreshold || isUnknownPlaceholder) {
-      filteredUnidentifiedCount += 1;
+    if (!confidenceCheck.validForRecognition || isUnknownPlaceholder) {
+      filteredLowConfidenceCount += 1;
       continue;
     }
 
     const sanitizedName = rawName.slice(0, 120);
-    const sanitizedBrand = !isPlaceholderLabel(rawBrand) ? rawBrand.slice(0, 80) : 'Unknown Brand';
+    const sanitizedBrand = !isPlaceholderOrGenericLabel(rawBrand)
+      ? rawBrand.slice(0, 80)
+      : 'Unknown Brand';
     const sanitizedCategory =
       typeof item.category === 'string' && item.category.trim()
         ? item.category.trim().slice(0, 60)
         : 'Skincare';
+    const sanitizedSize =
+      typeof item.size === 'string' && item.size.trim()
+        ? item.size.trim().slice(0, 40)
+        : undefined;
 
-    const matchedCatalogProd = findVerifiedCatalogProduct(
-      sanitizedName,
-      sanitizedBrand,
-      item.matchedProductId,
+    // Strict catalog verification: treats item.matchedProductId ONLY as an untrusted hint.
+    // Missing brand, weak overlap, variant/size conflict, or ambiguity stays unmatched.
+    const matchedCatalogProd = findStrictCatalogMatch(
+      {
+        name: sanitizedName,
+        brand: sanitizedBrand,
+        size: sanitizedSize,
+        matchedProductId: item.matchedProductId,
+      },
       trustedCatalogMap
     );
 
@@ -629,13 +648,12 @@ export function parseAndSanitizeShelfModelOutput(
       name: sanitizedName,
       brand: sanitizedBrand,
       category: sanitizedCategory,
+      ...(sanitizedSize ? { size: sanitizedSize } : {}),
       ...(typeof item.activeIngredient === 'string' && item.activeIngredient.trim()
         ? { activeIngredient: item.activeIngredient.trim().slice(0, 100) }
         : {}),
-      ...(rawConfidence === 'high' || rawConfidence === 'medium'
-        ? { confidence: rawConfidence as 'high' | 'medium' }
-        : {}),
-      ...(rawConfidenceScore !== undefined ? { confidenceScore: rawConfidenceScore } : {}),
+      confidence: confidenceCheck.normalizedLabel,
+      confidenceScore: confidenceCheck.normalizedScore!,
       inCatalog: Boolean(matchedCatalogProd),
       ...(matchedCatalogProd ? { matchedProductId: matchedCatalogProd.id } : {}),
       matchType: matchedCatalogProd ? 'catalog_match' : 'recognized_not_in_catalog',
@@ -646,10 +664,13 @@ export function parseAndSanitizeShelfModelOutput(
     }
   }
 
-  const parsedUnidentifiedCount =
-    typeof parsed.unidentifiedCount === 'number' && Number.isFinite(parsed.unidentifiedCount)
-      ? Math.max(0, Math.min(20, Math.floor(parsed.unidentifiedCount)))
-      : 0;
+  // Contradiction: model explicitly declared NO_MATCHES yet also emitted high-confidence items
+  if (declaredStatus === 'NO_MATCHES' && safeDetectedItems.length > 0) {
+    throw new ShelfScanTaggedError(
+      'AI_INVALID_RESPONSE',
+      'contradictory_no_matches_with_detected_items'
+    );
+  }
 
   const safeUnidentifiedNotes = Array.isArray(parsed.unidentifiedNotes)
     ? parsed.unidentifiedNotes
@@ -658,19 +679,29 @@ export function parseAndSanitizeShelfModelOutput(
         .slice(0, 6)
     : [];
 
-  let unidentifiedCount = Math.max(
-    parsedUnidentifiedCount + filteredUnidentifiedCount,
-    safeUnidentifiedNotes.length > 0 && parsedUnidentifiedCount === 0 && filteredUnidentifiedCount === 0
-      ? safeUnidentifiedNotes.length
-      : 0
+  // Physical unidentified object counting rule (prevents double counting & never reads count from notes):
+  // 1. If `additionalUnidentifiedCount` is supplied, by schema it represents objects NOT in `detectedItems`,
+  //    so total unidentified physical objects = additionalUnidentifiedCount + filteredLowConfidenceCount
+  //    (respecting Math.max with legacy `unidentifiedCount` if provided so already-inclusive totals don't double-add).
+  // 2. If only legacy `unidentifiedCount` is supplied, treat it as total unidentified objects on the shelf
+  //    and take Math.max(parsedUnidentifiedCount, filteredLowConfidenceCount) so filtered items in `detectedItems`
+  //    are NEVER double-counted on top of a total count.
+  const unidentifiedCount = Math.min(
+    50,
+    parsedAdditionalUnidentifiedCount !== undefined
+      ? Math.max(
+          parsedAdditionalUnidentifiedCount + filteredLowConfidenceCount,
+          parsedUnidentifiedCount ?? 0
+        )
+      : Math.max(parsedUnidentifiedCount ?? 0, filteredLowConfidenceCount)
   );
 
-  if (
-    parsed.analysisStatus === 'PARTIAL_MATCHES' &&
-    safeDetectedItems.length > 0 &&
-    unidentifiedCount === 0
-  ) {
-    unidentifiedCount = 1;
+  // Contradiction: model explicitly declared PARTIAL_MATCHES with recognized items yet 0 unidentified objects
+  if (declaredStatus === 'PARTIAL_MATCHES' && safeDetectedItems.length > 0 && unidentifiedCount === 0) {
+    throw new ShelfScanTaggedError(
+      'AI_INVALID_RESPONSE',
+      'contradictory_partial_matches_zero_unidentified'
+    );
   }
 
   let analysisStatus: ShelfScanAnalysisStatus;
