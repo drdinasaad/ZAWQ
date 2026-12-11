@@ -1,7 +1,7 @@
 import express, { NextFunction, Request, Response } from 'express';
 import dotenv from 'dotenv';
 import fs from 'fs';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { INITIAL_PRODUCTS } from './src/data/products';
@@ -115,13 +115,25 @@ import {
   listCatalogAuditServerSide,
   recordCatalogAuditServerSide,
 } from './server/services/catalogAuditService';
+import {
+  buildShelfVisionCandidateModels,
+  classifyShelfScanError,
+  DEFAULT_GEMINI_VISION_MODEL,
+  isTransientVisionDemandError,
+  logShelfScanDiagnostic,
+  parseAndSanitizeShelfModelOutput,
+  resolveConfiguredGeminiApiKey,
+  resolveShelfVisionModel,
+  ShelfScanTaggedError,
+  sleepWithAbort,
+} from './server/services/shelfScanAi';
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const AI_MODEL = 'gemini-4-hydrogen';
+const AI_MODEL = DEFAULT_GEMINI_VISION_MODEL;
 
 const QUERY_ARABIC_ALIAS_MAP: Array<[RegExp, string[]]> = [
   [/لاروش|بوزيه|بوزاي/, ['la roche-posay', 'cicaplast', 'effaclar', 'hyalu', 'anthelios', 'toleriane']],
@@ -227,6 +239,9 @@ export interface CreateServerAppOptions {
   obfTimeoutMs?: number;
   isAdminUser?: (auth: AuthenticatedFirebaseUser) => Promise<boolean>;
   catalogAuditBackend?: CatalogAuditBackend;
+  geminiVisionModel?: string;
+  scanShelfTimeoutMs?: number;
+  scanShelfRetryDelayMs?: number;
 }
 
 export function createApp(options: CreateServerAppOptions = {}) {
@@ -247,7 +262,7 @@ export function createApp(options: CreateServerAppOptions = {}) {
   );
 
   // Initialize server-side Gemini AI client (unless injected for tests)
-  const apiKey = process.env.GEMINI_API_KEY || '';
+  const apiKey = resolveConfiguredGeminiApiKey(process.env.GEMINI_API_KEY);
   const ai: GoogleGenAI | null =
     options.geminiClient !== undefined
       ? options.geminiClient
@@ -588,150 +603,300 @@ Instructions:
       }
 
       const { language, mimeType, cleanBase64 } = validation.data;
+      const approxBytes = Math.floor((cleanBase64.length * 3) / 4);
+      const startedAt = now();
+      const modelResolution = resolveShelfVisionModel(options.geminiVisionModel);
+      const activeModelLabel = modelResolution.model || AI_MODEL;
+
+      if (!ai) {
+        logShelfScanDiagnostic({
+          level: 'warn',
+          event: 'missing_api_key',
+          model: activeModelLabel,
+          mimeType,
+          approxBytes,
+          latencyMs: now() - startedAt,
+          httpStatus: 503,
+          errorCode: 'GEMINI_API_KEY_MISSING',
+          detail: 'GEMINI_API_KEY not configured or placeholder value present',
+        });
+        return res.status(503).json(aiUnavailablePayload('GEMINI_API_KEY_MISSING', language));
+      }
+
+      if (now() < geminiQuotaCooldownUntil) {
+        const retryAfterSeconds = Math.max(
+          1,
+          Math.ceil((geminiQuotaCooldownUntil - now()) / 1000)
+        );
+        res.setHeader('Retry-After', String(retryAfterSeconds));
+        logShelfScanDiagnostic({
+          level: 'info',
+          event: 'quota_cooldown_active',
+          model: activeModelLabel,
+          mimeType,
+          approxBytes,
+          latencyMs: now() - startedAt,
+          httpStatus: 429,
+          errorCode: 'AI_QUOTA_EXCEEDED',
+          detail: `cooldown_remaining=${retryAfterSeconds}s`,
+        });
+        return res.status(429).json({
+          aiUnavailable: true,
+          error: 'AI_QUOTA_EXCEEDED',
+          messageEn:
+            'AI vision capacity is temporarily rate-limited. Please wait a moment and try again, or add your items manually.',
+          messageAr:
+            'تم بلوغ الحد المؤقت لطلبات تحليل الصور بالذكاء الاصطناعي. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.',
+          language,
+          retryable: true,
+          retryAfterSeconds,
+        });
+      }
+
+      if (!modelResolution.ok) {
+        const classifiedModelErr = classifyShelfScanError(
+          new ShelfScanTaggedError(
+            'AI_MODEL_UNAVAILABLE',
+            modelResolution.reason || 'invalid_vision_model'
+          )
+        );
+        logShelfScanDiagnostic({
+          level: 'warn',
+          event: 'invalid_model_config',
+          model: modelResolution.model || 'empty',
+          mimeType,
+          approxBytes,
+          latencyMs: now() - startedAt,
+          httpStatus: classifiedModelErr.httpStatus,
+          errorCode: classifiedModelErr.errorCode,
+          detail: classifiedModelErr.safeDetail,
+        });
+        return res.status(classifiedModelErr.httpStatus).json({
+          aiUnavailable: true,
+          error: classifiedModelErr.errorCode,
+          messageEn: classifiedModelErr.messageEn,
+          messageAr: classifiedModelErr.messageAr,
+          language,
+          retryable: classifiedModelErr.retryable,
+        });
+      }
+
+      const visionModel = modelResolution.model;
+      const timeoutMs =
+        typeof options.scanShelfTimeoutMs === 'number' && options.scanShelfTimeoutMs > 0
+          ? options.scanShelfTimeoutMs
+          : 45_000;
+      const retryDelayMs =
+        typeof options.scanShelfRetryDelayMs === 'number' && options.scanShelfRetryDelayMs >= 0
+          ? options.scanShelfRetryDelayMs
+          : 500;
+      const candidateModels = buildShelfVisionCandidateModels(
+        visionModel,
+        options.geminiVisionModel === undefined
+      );
+      const controller = new AbortController();
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+      let activeModelUsed = visionModel;
+      let attemptsTried = 0;
 
       try {
-        if (!ai) {
-          return res.status(503).json(aiUnavailablePayload('GEMINI_API_KEY_MISSING', language));
-        }
-        if (!isGeminiAvailable()) {
-          return res.status(503).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
-        }
-
-        const catalogSummary = buildCatalogSummary();
+        const catalogSummary = buildCatalogSummary(25);
         const systemInstruction = `You are the Zawq (ذوق) Shelf Vision Assistant.
 Analyze the skincare/beauty shelf image carefully.
-Identify ONLY products clearly visible or state uncertainty if bottles are blurry. Never fabricate brand names if unreadable.
-Identify gentle routine gaps (e.g., daily sunscreen, gentle cleanser, barrier moisturizer) and match relevant items ONLY from the trusted catalog IDs below:
+Rules:
+1. Only include a product in detectedItems when its name or brand is clearly readable with confidenceScore >= 0.6.
+2. An empty detectedItems array ([]) is completely valid when no product can be reliably identified. Never force or guess products.
+3. NEVER fabricate product names, brands, barcodes, GTINs, or catalog IDs. Never label an unfamiliar or unreadable product as counterfeit.
+4. If some bottles are readable and others are blurry/unreadable, include only the clear ones in detectedItems, set unidentifiedCount to the count of blurry/unknown items, add brief neutral descriptions to unidentifiedNotes, and set analysisStatus to "PARTIAL_MATCHES".
+5. If NO products can be identified reliably, set detectedItems to [], analysisStatus to "NO_MATCHES", and provide a neutral diagnosisSummary.
+6. Visually recognized products that are not in the trusted catalog should still be returned in detectedItems with matchedProductId omitted or "". Never assign a wrong catalog ID.
+7. Set recommendedProductIds ONLY from the trusted catalog IDs below (or [] if none match):
 ${catalogSummary}
 
-Respond in ${language === 'ar' ? 'Arabic' : 'English'}.`;
+Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
 
-        const response = await ai.models.generateContent({
-          model: AI_MODEL,
-          contents: {
-            parts: [
-              {
-                inlineData: {
-                  mimeType,
-                  data: cleanBase64,
+        const abortPromise = new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            controller.abort();
+            const timeoutErr = new Error('Shelf vision analysis request timed out');
+            timeoutErr.name = 'AbortError';
+            reject(timeoutErr);
+          }, timeoutMs);
+        });
+
+        const responseSchema = {
+          type: Type.OBJECT,
+          properties: {
+            analysisStatus: { type: Type.STRING },
+            detectedItems: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  name: { type: Type.STRING },
+                  brand: { type: Type.STRING },
+                  category: { type: Type.STRING },
+                  activeIngredient: { type: Type.STRING },
+                  confidence: { type: Type.STRING },
+                  confidenceScore: { type: Type.NUMBER },
+                  matchedProductId: { type: Type.STRING },
                 },
+                required: ['name', 'brand', 'category'],
               },
-              {
-                text: `Analyze this skincare shelf photo and return detected items, routine gaps, a concise summary, and matching trusted catalog IDs in ${
-                  language === 'ar' ? 'Arabic' : 'English'
-                }.`,
+            },
+            unidentifiedCount: { type: Type.INTEGER },
+            unidentifiedNotes: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            routineGaps: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  gap: { type: Type.STRING },
+                  reason: { type: Type.STRING },
+                  urgency: { type: Type.STRING },
+                },
+                required: ['gap', 'reason', 'urgency'],
               },
-            ],
-          },
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                detectedItems: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      name: { type: Type.STRING },
-                      brand: { type: Type.STRING },
-                      category: { type: Type.STRING },
-                      activeIngredient: { type: Type.STRING },
-                    },
-                    required: ['name', 'brand', 'category'],
-                  },
-                },
-                routineGaps: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      gap: { type: Type.STRING },
-                      reason: { type: Type.STRING },
-                      urgency: { type: Type.STRING },
-                    },
-                    required: ['gap', 'reason', 'urgency'],
-                  },
-                },
-                diagnosisSummary: { type: Type.STRING },
-                recommendedProductIds: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
-              },
-              required: ['detectedItems', 'routineGaps', 'diagnosisSummary', 'recommendedProductIds'],
+            },
+            diagnosisSummary: { type: Type.STRING },
+            recommendedProductIds: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
             },
           },
-        });
+          required: ['analysisStatus', 'detectedItems', 'routineGaps', 'diagnosisSummary', 'recommendedProductIds'],
+        };
 
-        const rawParsed: unknown = JSON.parse(response.text || '{}');
-        if (!rawParsed || typeof rawParsed !== 'object' || Array.isArray(rawParsed)) {
-          return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
-        }
-        const parsed = rawParsed as Record<string, unknown>;
+        let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
+        let primaryTransientErr: unknown = null;
 
-        const safeRecommendedIds = Array.isArray(parsed.recommendedProductIds)
-          ? parsed.recommendedProductIds
-              .filter((id: unknown): id is string => typeof id === 'string' && TRUSTED_CATALOG_MAP.has(id))
-              .slice(0, 4)
-          : [];
+        for (let i = 0; i < candidateModels.length; i += 1) {
+          const candidateModel = candidateModels[i];
+          activeModelUsed = candidateModel;
+          attemptsTried = i + 1;
+          const isGemini4Series = /^gemini-4-/i.test(candidateModel);
 
-        const safeDetectedItems = Array.isArray(parsed.detectedItems)
-          ? parsed.detectedItems
-              .filter(
-                (item: unknown): item is Record<string, unknown> =>
-                  Boolean(item && typeof item === 'object' && !Array.isArray(item))
-              )
-              .filter((item) => {
-                const hasName = typeof item.name === 'string' && item.name.trim().length > 0;
-                const hasBrand = typeof item.brand === 'string' && item.brand.trim().length > 0;
-                return hasName || hasBrand;
-              })
-              .map((item: Record<string, unknown>) => ({
-                name:
-                  typeof item.name === 'string' && item.name.trim()
-                    ? item.name.trim().slice(0, 120)
-                    : 'Unidentified Product',
-                brand:
-                  typeof item.brand === 'string' && item.brand.trim()
-                    ? item.brand.trim().slice(0, 80)
-                    : 'Unknown Brand',
-                category:
-                  typeof item.category === 'string' && item.category.trim()
-                    ? item.category.trim().slice(0, 60)
-                    : 'Skincare',
-                ...(typeof item.activeIngredient === 'string' && item.activeIngredient.trim()
-                  ? { activeIngredient: item.activeIngredient.trim().slice(0, 100) }
+          try {
+            const generatePromise = ai.models.generateContent({
+              model: candidateModel,
+              contents: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType,
+                      data: cleanBase64,
+                    },
+                  },
+                  {
+                    text: `Analyze this skincare shelf photo and return detected items, routine gaps, a concise summary, and matching trusted catalog IDs in ${
+                      language === 'ar' ? 'Arabic' : 'English'
+                    }.`,
+                  },
+                ],
+              },
+              config: {
+                abortSignal: controller.signal,
+                systemInstruction,
+                ...(isGemini4Series
+                  ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
                   : {}),
-              }))
-              .slice(0, 15)
-          : [];
+                responseMimeType: 'application/json',
+                responseSchema,
+              },
+            });
 
-        const safeRoutineGaps = Array.isArray(parsed.routineGaps)
-          ? parsed.routineGaps
-              .filter(
-                (g: unknown): g is Record<string, unknown> =>
-                  Boolean(g && typeof g === 'object' && !Array.isArray(g))
-              )
-              .map((g) => ({
-                gap: typeof g.gap === 'string' ? g.gap.trim().slice(0, 140) : '',
-                reason: typeof g.reason === 'string' ? g.reason.trim().slice(0, 320) : '',
-                urgency: g.urgency === 'High' ? 'High' : 'Medium',
-              }))
-              .filter((g) => g.gap.length > 0 || g.reason.length > 0)
-              .slice(0, 8)
-          : [];
+            response = await Promise.race([generatePromise, abortPromise]);
+            break;
+          } catch (attemptErr) {
+            if (controller.signal.aborted) {
+              throw attemptErr;
+            }
+            if (isTransientVisionDemandError(attemptErr)) {
+              if (primaryTransientErr === null) {
+                primaryTransientErr = attemptErr;
+              }
+              if (i < candidateModels.length - 1) {
+                const backoffMs = retryDelayMs > 0 ? retryDelayMs * (i + 1) : 0;
+                if (backoffMs > 0) {
+                  await Promise.race([
+                    sleepWithAbort(backoffMs, controller.signal),
+                    abortPromise,
+                  ]);
+                }
+                continue;
+              }
+              activeModelUsed = visionModel;
+              throw primaryTransientErr;
+            }
+            if (
+              primaryTransientErr !== null &&
+              candidateModel !== visionModel &&
+              classifyShelfScanError(attemptErr).errorCode === 'AI_MODEL_UNAVAILABLE'
+            ) {
+              activeModelUsed = visionModel;
+              throw primaryTransientErr;
+            }
+            throw attemptErr;
+          }
+        }
 
-        return res.json({
-          detectedItems: safeDetectedItems,
-          routineGaps: safeRoutineGaps,
-          diagnosisSummary: typeof parsed.diagnosisSummary === 'string' ? parsed.diagnosisSummary : '',
-          recommendedProductIds: safeRecommendedIds,
+        const sanitizedPayload = parseAndSanitizeShelfModelOutput(
+          response,
+          TRUSTED_CATALOG_MAP,
+          language
+        );
+
+        logShelfScanDiagnostic({
+          level: 'info',
+          event: 'success',
+          model: activeModelUsed,
+          mimeType,
+          approxBytes,
+          latencyMs: now() - startedAt,
+          httpStatus: 200,
+          detail: `outcome=${sanitizedPayload.analysisStatus} detected=${sanitizedPayload.detectedItems.length} unknown=${sanitizedPayload.unidentifiedCount} recs=${sanitizedPayload.recommendedProductIds.length} attempts=${attemptsTried}`,
         });
+
+        return res.json(sanitizedPayload);
       } catch (err) {
-        recordGeminiFailure('/api/ai/scan-shelf', err);
-        return res.status(502).json(aiUnavailablePayload('AI_SERVICE_ERROR', language));
+        const classified = classifyShelfScanError(err, {
+          timedOut: controller.signal.aborted,
+        });
+        if (classified.isQuota) {
+          recordGeminiFailure('/api/ai/scan-shelf', err);
+        }
+        if (classified.retryAfterSeconds) {
+          res.setHeader('Retry-After', String(classified.retryAfterSeconds));
+        }
+        logShelfScanDiagnostic({
+          level: 'warn',
+          event: 'failed',
+          model: activeModelUsed,
+          mimeType,
+          approxBytes,
+          latencyMs: now() - startedAt,
+          httpStatus: classified.httpStatus,
+          errorCode: classified.errorCode,
+          detail: `${classified.safeDetail} attempts=${attemptsTried}`,
+        });
+        return res.status(classified.httpStatus).json({
+          aiUnavailable: true,
+          error: classified.errorCode,
+          messageEn: classified.messageEn,
+          messageAr: classified.messageAr,
+          language,
+          retryable: classified.retryable,
+          ...(classified.retryAfterSeconds
+            ? { retryAfterSeconds: classified.retryAfterSeconds }
+            : {}),
+        });
+      } finally {
+        if (timeoutHandle !== undefined) {
+          clearTimeout(timeoutHandle);
+        }
       }
     })
   );
