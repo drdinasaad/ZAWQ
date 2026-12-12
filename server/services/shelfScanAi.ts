@@ -1,14 +1,17 @@
 import { Product } from '../../src/types';
 import { normalizeAndValidateBarcode } from '../../src/shared/barcodeUtils';
 import type {
+  ShelfDetectionSource,
   ShelfItemExternalDiscovery,
   ShelfProductMatchType,
+  ShelfVerificationStatus,
 } from '../../src/shared/openBeautyFactsTypes';
 import {
   evaluateShelfConfidencePolicy,
   findStrictCatalogMatch,
   isPlaceholderOrGenericLabel,
   MIN_SHELF_ITEM_CONFIDENCE_SCORE,
+  normalizeIdentityText,
 } from '../../src/shared/catalogMatcher';
 import { parseQuotaOrRateLimitError } from '../advisorProviders';
 import {
@@ -17,6 +20,11 @@ import {
   OpenBeautyFactsCache,
   OpenBeautyFactsSearchCache,
 } from './openBeautyFactsService';
+import {
+  discoverExternalProductWithWebSearch,
+  WebProductSearchCache,
+  WebProductSearchRunner,
+} from './webProductSearchService';
 
 export { MIN_SHELF_ITEM_CONFIDENCE_SCORE };
 export const DEFAULT_GEMINI_VISION_MODEL = 'gemini-4-hydrogen';
@@ -118,23 +126,25 @@ export function resolveShelfVisionModel(overrideModel?: string): {
 
 /**
  * Bounded candidate execution plan for transient 503 high-demand vision failures:
- * - Attempt 1: primaryModel
- * - Attempt 2: 1 retry on primaryModel after bounded abort-aware backoff
- * - Attempt 3: optional fallback to FALLBACK_GEMINI_VISION_MODEL (only when distinct & allowed)
+ * - Normal order: 2 attempts on primaryModel, then 2 attempts on FALLBACK_GEMINI_VISION_MODEL
+ * - During active primary transient-demand cooldown (`preferFallbackFirst = true`):
+ *   2 attempts on FALLBACK_GEMINI_VISION_MODEL first, then 1 attempt on primaryModel
  * Non-transient errors (429 quota, 401/403 auth, 404, safety block, invalid response, timeout)
  * short-circuit immediately on attempt 1 without retries.
  */
 export function buildShelfVisionCandidateModels(
   primaryModel: string,
-  allowFallback = true
+  allowFallback = true,
+  preferFallbackFirst = false
 ): string[] {
   const cleanPrimary = typeof primaryModel === 'string' ? primaryModel.trim() : '';
   if (!cleanPrimary) return [];
-  const candidates = [cleanPrimary, cleanPrimary];
   if (allowFallback && cleanPrimary !== FALLBACK_GEMINI_VISION_MODEL) {
-    candidates.push(FALLBACK_GEMINI_VISION_MODEL);
+    return preferFallbackFirst
+      ? [FALLBACK_GEMINI_VISION_MODEL, FALLBACK_GEMINI_VISION_MODEL, cleanPrimary]
+      : [cleanPrimary, cleanPrimary, FALLBACK_GEMINI_VISION_MODEL, FALLBACK_GEMINI_VISION_MODEL];
   }
-  return candidates;
+  return [cleanPrimary, cleanPrimary];
 }
 
 export function isTransientVisionDemandError(err: unknown): boolean {
@@ -426,10 +436,117 @@ export interface SanitizedShelfDetectedItem {
   normalizedBarcode?: string;
   confidence?: 'high' | 'medium';
   confidenceScore: number;
+  detectionSource: ShelfDetectionSource;
+  verificationStatus: ShelfVerificationStatus;
   inCatalog: boolean;
   matchedProductId?: string;
   matchType: ShelfProductMatchType;
   externalDiscovery?: ShelfItemExternalDiscovery;
+}
+
+const GENERIC_PRODUCT_TYPE_WORDS = new Set([
+  'skin',
+  'skincare',
+  'face',
+  'facial',
+  'eye',
+  'eyes',
+  'body',
+  'hand',
+  'hands',
+  'foot',
+  'lip',
+  'lips',
+  'hair',
+  'scalp',
+  'sun',
+  'daily',
+  'night',
+  'day',
+  'anti',
+  'aging',
+  'age',
+  'repair',
+  'repairing',
+  'brightening',
+  'whitening',
+  'hydrating',
+  'moisturizing',
+  'moisturising',
+  'soothing',
+  'calming',
+  'purifying',
+  'care',
+  'cream',
+  'creme',
+  'gel',
+  'lotion',
+  'serum',
+  'cleanser',
+  'wash',
+  'toner',
+  'mist',
+  'balm',
+  'baume',
+  'oil',
+  'mask',
+  'scrub',
+  'peel',
+  'fluid',
+  'emulsion',
+  'essence',
+  'treatment',
+  'solution',
+  'foam',
+  'bar',
+  'soap',
+  'sunscreen',
+  'sunblock',
+  'ointment',
+  'moisturizer',
+  'كريم',
+  'غسول',
+  'سيروم',
+  'لوشن',
+  'مرطب',
+  'جل',
+  'واقي',
+  'شمس',
+  'للبشرة',
+  'للوجه',
+]);
+
+/**
+ * When Gemini puts only a generic descriptor in `name` (e.g. "Face Cream") and places
+ * the distinctive product line name in `variant`, promote the distinctive `variant` token
+ * into `name` so downstream catalog/OBF/web matching and UI preserve full identity.
+ */
+export function promoteGenericNameWithVariant(rawName: string, rawVariant?: string): string {
+  const cleanName = rawName.trim();
+  const cleanVariant = typeof rawVariant === 'string' ? rawVariant.trim() : '';
+  if (!cleanName || !cleanVariant || isPlaceholderOrGenericLabel(cleanVariant)) {
+    return cleanName;
+  }
+
+  const nameTokens = normalizeIdentityText(cleanName).split(' ').filter(Boolean);
+  if (nameTokens.length === 0) return cleanName;
+  const isPurelyGenericType = nameTokens.every((t) => GENERIC_PRODUCT_TYPE_WORDS.has(t));
+  if (!isPurelyGenericType) {
+    return cleanName;
+  }
+
+  const variantNorm = normalizeIdentityText(cleanVariant);
+  if (!variantNorm || normalizeIdentityText(cleanName).includes(variantNorm)) {
+    return cleanName;
+  }
+  const hasDistinctiveLetters = /[a-z\u0600-\u06ff]{2,}/i.test(cleanVariant);
+  const variantTokens = variantNorm.split(' ').filter(Boolean);
+  const hasNonGenericVariantToken = variantTokens.some((t) => !GENERIC_PRODUCT_TYPE_WORDS.has(t));
+  if (!hasDistinctiveLetters || !hasNonGenericVariantToken) {
+    return cleanName;
+  }
+
+  return `${cleanVariant} ${cleanName}`.slice(0, 120);
 }
 
 export interface SanitizedShelfScanResponsePayload {
@@ -634,7 +751,13 @@ export function parseAndSanitizeShelfModelOutput(
       continue;
     }
 
-    const sanitizedName = rawName.slice(0, 120);
+    const rawVariant =
+      typeof item.variant === 'string' &&
+      item.variant.trim() &&
+      !isPlaceholderOrGenericLabel(item.variant)
+        ? item.variant.trim().slice(0, 60)
+        : undefined;
+    const sanitizedName = promoteGenericNameWithVariant(rawName, rawVariant).slice(0, 120);
     const sanitizedBrand = !isPlaceholderOrGenericLabel(rawBrand)
       ? rawBrand.slice(0, 80)
       : 'Unknown Brand';
@@ -642,12 +765,7 @@ export function parseAndSanitizeShelfModelOutput(
       typeof item.category === 'string' && item.category.trim()
         ? item.category.trim().slice(0, 60)
         : 'Skincare';
-    const sanitizedVariant =
-      typeof item.variant === 'string' &&
-      item.variant.trim() &&
-      !isPlaceholderOrGenericLabel(item.variant)
-        ? item.variant.trim().slice(0, 60)
-        : undefined;
+    const sanitizedVariant = rawVariant;
     const sanitizedSize =
       typeof item.size === 'string' && item.size.trim()
         ? item.size.trim().slice(0, 40)
@@ -692,6 +810,8 @@ export function parseAndSanitizeShelfModelOutput(
       ...(validatedNormalizedBarcode ? { normalizedBarcode: validatedNormalizedBarcode } : {}),
       confidence: confidenceCheck.normalizedLabel,
       confidenceScore: confidenceCheck.normalizedScore!,
+      detectionSource: 'image_ocr',
+      verificationStatus: matchedCatalogProd ? 'verified_catalog' : 'unverified_visual_detection',
       inCatalog: Boolean(matchedCatalogProd),
       ...(matchedCatalogProd ? { matchedProductId: matchedCatalogProd.id } : {}),
       matchType: matchedCatalogProd ? 'catalog_match' : 'recognized_not_in_catalog',
@@ -702,8 +822,11 @@ export function parseAndSanitizeShelfModelOutput(
     }
   }
 
-  // Contradiction: model explicitly declared NO_MATCHES yet also emitted high-confidence items
-  if (declaredStatus === 'NO_MATCHES' && safeDetectedItems.length > 0) {
+  // Contradiction: model explicitly declared NO_MATCHES yet also emitted trusted catalog items.
+  // NOTE: When Gemini mistakenly emits `analysisStatus: "NO_MATCHES"` solely because a clearly read
+  // non-catalog product is absent from ZAWQ's catalog, preserve the extracted item and normalize
+  // `analysisStatus` below instead of throwing or erasing the detection.
+  if (declaredStatus === 'NO_MATCHES' && safeDetectedItems.some((item) => item.inCatalog)) {
     throw new ShelfScanTaggedError(
       'AI_INVALID_RESPONSE',
       'contradictory_no_matches_with_detected_items'
@@ -786,19 +909,27 @@ export function parseAndSanitizeShelfModelOutput(
   };
 }
 
+export interface ShelfExternalDiscoveryDeps {
+  fetchImpl?: typeof fetch;
+  cache?: OpenBeautyFactsCache | null;
+  searchCache?: OpenBeautyFactsSearchCache | null;
+  now?: () => number;
+  userAgent?: string;
+  timeoutMs?: number;
+  baseUrl?: string;
+  signal?: AbortSignal;
+  maxLookups?: number;
+  obfEnabled?: boolean;
+  webSearchEnabled?: boolean;
+  webSearchRunner?: WebProductSearchRunner | null;
+  webSearchCache?: WebProductSearchCache | null;
+  webSearchTimeoutMs?: number;
+  maxWebSearches?: number;
+}
+
 export async function enrichShelfItemsWithOpenBeautyFacts(
   payload: SanitizedShelfScanResponsePayload,
-  deps: {
-    fetchImpl?: typeof fetch;
-    cache?: OpenBeautyFactsCache | null;
-    searchCache?: OpenBeautyFactsSearchCache | null;
-    now?: () => number;
-    userAgent?: string;
-    timeoutMs?: number;
-    baseUrl?: string;
-    signal?: AbortSignal;
-    maxLookups?: number;
-  } = {}
+  deps: ShelfExternalDiscoveryDeps = {}
 ): Promise<SanitizedShelfScanResponsePayload> {
   if (!payload || !Array.isArray(payload.detectedItems) || payload.detectedItems.length === 0) {
     return payload;
@@ -808,6 +939,12 @@ export async function enrichShelfItemsWithOpenBeautyFacts(
     (item) => !item.inCatalog && item.matchType !== 'catalog_match'
   );
   if (!hasNonCatalogItems) {
+    return payload;
+  }
+
+  const runObf = deps.obfEnabled !== false;
+  const runWebSearch = Boolean(deps.webSearchEnabled && deps.webSearchRunner);
+  if (!runObf && !runWebSearch) {
     return payload;
   }
 
@@ -823,41 +960,105 @@ export async function enrichShelfItemsWithOpenBeautyFacts(
     maxLookups: deps.maxLookups,
   });
 
+  const maxWebSearches =
+    typeof deps.maxWebSearches === 'number' && deps.maxWebSearches > 0
+      ? deps.maxWebSearches
+      : 4;
+  let webSearchesUsed = 0;
+
   const enrichedItems: SanitizedShelfDetectedItem[] = [];
   for (const item of payload.detectedItems) {
     if (item.inCatalog || item.matchType === 'catalog_match') {
-      enrichedItems.push(item);
+      enrichedItems.push({
+        ...item,
+        detectionSource: 'image_ocr',
+        verificationStatus: 'verified_catalog',
+      });
       continue;
     }
 
-    try {
-      const discovery = await discoverExternalProductWithObf(
-        {
-          name: item.name,
-          brand: item.brand,
-          variant: item.variant,
-          size: item.size,
-          activeIngredient: item.activeIngredient,
-          barcode: item.barcode,
-          normalizedBarcode: item.normalizedBarcode,
-        },
-        ctx
-      );
-      enrichedItems.push({
-        ...item,
-        inCatalog: false,
-        matchedProductId: undefined,
-        matchType: discovery.matchType,
-        externalDiscovery: discovery.externalDiscovery,
-      });
-    } catch {
-      enrichedItems.push({
-        ...item,
-        inCatalog: false,
-        matchedProductId: undefined,
-        matchType: 'recognized_not_in_catalog',
-      });
+    let finalMatchType: ShelfProductMatchType = 'recognized_not_in_catalog';
+    let finalVerificationStatus: ShelfVerificationStatus = 'unverified_visual_detection';
+    let finalDiscovery: ShelfItemExternalDiscovery | undefined;
+
+    if (runObf) {
+      try {
+        const discovery = await discoverExternalProductWithObf(
+          {
+            name: item.name,
+            brand: item.brand,
+            variant: item.variant,
+            size: item.size,
+            activeIngredient: item.activeIngredient,
+            barcode: item.barcode,
+            normalizedBarcode: item.normalizedBarcode,
+          },
+          ctx
+        );
+        finalMatchType = discovery.matchType;
+        finalDiscovery = discovery.externalDiscovery;
+        if (discovery.matchType === 'external_match') {
+          finalVerificationStatus = 'verified_external_database';
+        } else if (discovery.matchType === 'external_candidate') {
+          finalVerificationStatus = 'external_candidate_pending';
+        }
+      } catch {
+        finalMatchType = 'recognized_not_in_catalog';
+        finalVerificationStatus = 'unverified_visual_detection';
+      }
     }
+
+    // Fallback to web search ONLY when ZAWQ catalog & Open Beauty Facts did not yield a match or candidate
+    if (
+      finalMatchType === 'recognized_not_in_catalog' &&
+      runWebSearch &&
+      deps.webSearchRunner &&
+      !deps.signal?.aborted &&
+      webSearchesUsed < maxWebSearches
+    ) {
+      webSearchesUsed += 1;
+      try {
+        const webDiscovery = await discoverExternalProductWithWebSearch(
+          {
+            name: item.name,
+            brand: item.brand,
+            variant: item.variant,
+            size: item.size,
+            activeIngredient: item.activeIngredient,
+            barcode: item.barcode,
+            normalizedBarcode: item.normalizedBarcode,
+          },
+          {
+            runner: deps.webSearchRunner,
+            cache: deps.webSearchCache,
+            now: deps.now,
+            timeoutMs: deps.webSearchTimeoutMs,
+            signal: deps.signal,
+            priorObfAttempted: runObf,
+          }
+        );
+
+        finalMatchType = webDiscovery.matchType;
+        finalDiscovery = webDiscovery.externalDiscovery;
+        if (webDiscovery.matchType === 'external_candidate') {
+          finalVerificationStatus = 'external_candidate_pending';
+        } else {
+          finalVerificationStatus = 'unverified_visual_detection';
+        }
+      } catch {
+        // Keep visual OCR recognition intact if web search fails unexpectedly
+      }
+    }
+
+    enrichedItems.push({
+      ...item,
+      detectionSource: 'image_ocr',
+      verificationStatus: finalVerificationStatus,
+      inCatalog: false,
+      matchedProductId: undefined,
+      matchType: finalMatchType,
+      ...(finalDiscovery ? { externalDiscovery: finalDiscovery } : {}),
+    });
   }
 
   return {
@@ -866,6 +1067,8 @@ export async function enrichShelfItemsWithOpenBeautyFacts(
     products: enrichedItems,
   };
 }
+
+export const enrichShelfItemsWithExternalDiscovery = enrichShelfItemsWithOpenBeautyFacts;
 
 export function logShelfScanDiagnostic(params: {
   level: 'info' | 'warn';

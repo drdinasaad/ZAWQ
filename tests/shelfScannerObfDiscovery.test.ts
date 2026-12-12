@@ -20,7 +20,15 @@ import {
   BathroomShelfScanner,
   normalizeShelfScanResult,
   sanitizeClientExternalObfUrl,
+  sanitizeClientExternalWebUrl,
 } from '../src/components/BathroomShelfScanner';
+import { promoteGenericNameWithVariant } from '../server/services/shelfScanAi';
+import {
+  createGeminiWebSearchRunner,
+  sanitizeExternalWebUrl,
+  WebProductSearchCache,
+  WebProductSearchRunner,
+} from '../server/services/webProductSearchService';
 import {
   extractConcentrationTokens,
   findStrictCatalogMatch,
@@ -929,5 +937,336 @@ describe('Bathroom Shelf Scanner — External Product Discovery via Open Beauty 
       trustedIds
     );
     assert.equal(emptyShelf?.analysisStatus, 'NO_MATCHES');
+  });
+
+  it('Tests 26–29: Preserves readable non-catalog products (even on NO_MATCHES), adds web-search candidate fallback, isolates search limits, and rejects blurry OCR cleanly', async () => {
+    const storeBeforeIds = zawqStore.getProducts().map((p) => p.id);
+
+    // Generic type + distinctive variant promotion (brand-agnostic)
+    assert.equal(promoteGenericNameWithVariant('Face Cream', 'Normelan'), 'Normelan Face Cream');
+    assert.equal(promoteGenericNameWithVariant('Anthelios Fluid', 'SPF 50+'), 'Anthelios Fluid');
+
+    // URL safety checks for web search links
+    assert.equal(sanitizeExternalWebUrl('https://pharmacy.example.eg/p/1'), 'https://pharmacy.example.eg/p/1');
+    assert.equal(sanitizeExternalWebUrl('http://pharmacy.example.eg/p/1'), null);
+    assert.equal(sanitizeExternalWebUrl('https://localhost/admin'), null);
+    assert.equal(sanitizeExternalWebUrl('https://127.0.0.1/secret'), null);
+    assert.equal(sanitizeExternalWebUrl('https://192.168.1.5/router'), null);
+    assert.equal(sanitizeClientExternalWebUrl('javascript:alert(1)'), null);
+
+    const obfMissFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/v3/product/')) {
+        return new Response(JSON.stringify({ status: 'failure' }), { status: 404 });
+      }
+      return new Response(JSON.stringify({ count: 0, products: [] }), { status: 200 });
+    }) as typeof fetch;
+
+    // Test 26A: Model outputs NO_MATCHES alongside readable Normelan OCR -> preserved as MATCHES_FOUND + unverified_visual_detection
+    const appOcrNoDb = createApp({
+      verifyIdToken: createVerifier(),
+      geminiClient: makeMockGemini({
+        analysisStatus: 'NO_MATCHES',
+        detectedItems: [
+          {
+            name: 'Face Cream',
+            brand: 'Green Pharmaceutical',
+            category: 'Skincare',
+            variant: 'Normelan',
+            size: '30ml',
+            barcode: '0745114809810',
+            confidenceScore: 0.95,
+            matchedProductId: '',
+          },
+        ],
+        unidentifiedCount: 0,
+        routineGaps: [],
+        diagnosisSummary:
+          'تم التعرف على كريم وجه من شركة Green Pharmaceutical، ولا يطابق المنتجات المتاحة في الكتالوج المعتمد.',
+        recommendedProductIds: [],
+      }),
+      obfFetchImpl: obfMissFetch,
+      obfCache: new OpenBeautyFactsCache(),
+      obfSearchCache: new OpenBeautyFactsSearchCache(),
+      webSearchEnabled: true,
+      webSearchRunner: async () => ({ results: [] }),
+      webSearchCache: new WebProductSearchCache(),
+    });
+
+    await withServer(appOcrNoDb, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/ai/scan-shelf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid.ocr26.jwt' },
+        body: makeScanBody('ar'),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.analysisStatus, 'MATCHES_FOUND');
+      assert.equal(body.detectedItems.length, 1);
+      assert.equal(body.detectedItems[0].name, 'Normelan Face Cream');
+      assert.equal(body.detectedItems[0].brand, 'Green Pharmaceutical');
+      assert.equal(body.detectedItems[0].normalizedBarcode, '0745114809810');
+      assert.equal(body.detectedItems[0].detectionSource, 'image_ocr');
+      assert.equal(body.detectedItems[0].verificationStatus, 'unverified_visual_detection');
+      assert.equal(body.detectedItems[0].matchType, 'recognized_not_in_catalog');
+      assert.equal(body.detectedItems[0].inCatalog, false);
+
+      const normalizedClient = normalizeShelfScanResult(body, INITIAL_PRODUCTS);
+      assert.ok(normalizedClient);
+      assert.equal(normalizedClient?.analysisStatus, 'MATCHES_FOUND');
+      assert.equal(
+        normalizedClient?.detectedItems[0].verificationStatus,
+        'unverified_visual_detection'
+      );
+
+      const arHtml = renderToStaticMarkup(
+        React.createElement(BathroomShelfScanner, {
+          products: INITIAL_PRODUCTS,
+          language: 'ar',
+          theme: 'light',
+          isAuthenticated: true,
+          initialScanResult: normalizedClient,
+        })
+      );
+      assert.equal(arHtml.includes('data-testid="shelf-scanner-no-matches"'), false);
+      assert.ok(arHtml.includes('Normelan Face Cream'));
+      assert.ok(arHtml.includes('0745114809810'));
+      assert.ok(arHtml.includes('تم الرصد من الصورة · غير مؤكّد بعد'));
+    });
+
+    // Test 26B: Genuinely unreadable/blurry bottle -> stays NO_MATCHES with honest Arabic message
+    const appBlurryFail = createApp({
+      verifyIdToken: createVerifier(),
+      geminiClient: makeMockGemini({
+        analysisStatus: 'NO_MATCHES',
+        detectedItems: [{ name: 'Blurry Cream', brand: 'Unknown', category: 'Skincare', confidenceScore: 0.4 }],
+        unidentifiedCount: 1,
+        routineGaps: [],
+        diagnosisSummary: '',
+        recommendedProductIds: [],
+      }),
+      obfFetchImpl: obfMissFetch,
+    });
+    await withServer(appBlurryFail, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/ai/scan-shelf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid.blur26.jwt' },
+        body: makeScanBody('ar'),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.analysisStatus, 'NO_MATCHES');
+      assert.equal(body.detectedItems.length, 0);
+      assert.equal(body.diagnosisSummary, 'لم نتمكن من التعرّف على منتجات معروفة في الصورة.');
+    });
+
+    // Test 27: OBF miss -> web search fallback finds verified candidates (ALWAYS stays external_candidate until user confirms)
+    let webQuerySeen = '';
+    const webRunnerWithCandidates: WebProductSearchRunner = async ({ query }) => {
+      webQuerySeen = query;
+      return {
+        results: [
+          {
+            title: 'Normelan Face Cream 30 ml - Green Pharmaceutical',
+            productName: 'Normelan Face Cream',
+            brand: 'Normelan',
+            quantity: '30 ml',
+            categories: ['Skincare', 'Brightening'],
+            snippet: 'Normelan brightening face cream 30 ml distributed by Green Pharmaceutical Egypt.',
+            url: 'https://pharmacy.example.eg/products/normelan-face-cream-30ml',
+          },
+          // Should be rejected: conflicting size (50ml vs 30ml)
+          {
+            title: 'Normelan Face Cream 50 ml',
+            productName: 'Normelan Face Cream',
+            brand: 'Normelan',
+            quantity: '50 ml',
+            url: 'https://pharmacy.example.eg/products/normelan-50ml',
+          },
+          // Should be rejected: conflicting brand
+          {
+            title: 'Hydrating Face Cream 30 ml',
+            productName: 'Hydrating Face Cream',
+            brand: 'UnrelatedBrand',
+            quantity: '30 ml',
+            url: 'https://pharmacy.example.eg/products/unrelated',
+          },
+          // Should be rejected: unsafe non-https URL
+          {
+            title: 'Unsafe Link',
+            productName: 'Normelan Face Cream',
+            brand: 'Green Pharmaceutical',
+            url: 'http://insecure.example.com/normelan',
+          },
+        ],
+      };
+    };
+
+    const appWebFallback = createApp({
+      verifyIdToken: createVerifier(),
+      geminiClient: makeMockGemini({
+        analysisStatus: 'MATCHES_FOUND',
+        detectedItems: [
+          {
+            name: 'Normelan Face Cream',
+            brand: 'Green Pharmaceutical',
+            category: 'Skincare',
+            size: '30ml',
+            barcode: '0745114809810',
+            confidenceScore: 0.94,
+          },
+        ],
+        routineGaps: [],
+        diagnosisSummary: 'Detected Normelan Face Cream.',
+        recommendedProductIds: [],
+      }),
+      obfFetchImpl: obfMissFetch,
+      obfCache: new OpenBeautyFactsCache(),
+      obfSearchCache: new OpenBeautyFactsSearchCache(),
+      webSearchEnabled: true,
+      webSearchRunner: webRunnerWithCandidates,
+      webSearchCache: new WebProductSearchCache(),
+    });
+
+    await withServer(appWebFallback, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/ai/scan-shelf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid.web27.jwt' },
+        body: makeScanBody('en'),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.ok(webQuerySeen.toLowerCase().includes('normelan'));
+      assert.equal(body.analysisStatus, 'MATCHES_FOUND');
+      const item = body.detectedItems[0];
+      assert.equal(item.matchType, 'external_candidate');
+      assert.equal(item.verificationStatus, 'external_candidate_pending');
+      assert.equal(item.detectionSource, 'image_ocr');
+      assert.equal(item.externalDiscovery.provider, 'web_search');
+      assert.equal(item.externalDiscovery.status, 'ambiguous_candidates');
+      assert.equal(item.externalDiscovery.selectedMatch, undefined);
+      assert.equal(item.externalDiscovery.candidates.length, 1);
+      assert.equal(
+        item.externalDiscovery.candidates[0].externalProductUrl,
+        'https://pharmacy.example.eg/products/normelan-face-cream-30ml'
+      );
+
+      // Client defensive guard: even if server returned web_search + status:'matched', client downgrades to pending candidate
+      const spoofedWebMatched = normalizeShelfScanResult(
+        {
+          analysisStatus: 'MATCHES_FOUND',
+          detectedItems: [
+            {
+              name: 'Normelan Face Cream',
+              brand: 'Green Pharmaceutical',
+              confidenceScore: 0.9,
+              externalDiscovery: {
+                provider: 'web_search',
+                lookupMethod: 'web_search',
+                status: 'matched',
+                attribution: 'Web',
+                licensing: { dataLicense: 'Web', imageLicense: 'None', attributionText: 'Web', externalProductUrl: null },
+                disclaimer: 'Web',
+                selectedMatch: item.externalDiscovery.candidates[0],
+              },
+            },
+          ],
+        },
+        INITIAL_PRODUCTS
+      );
+      assert.equal(spoofedWebMatched?.detectedItems[0].matchType, 'external_candidate');
+      assert.equal(
+        spoofedWebMatched?.detectedItems[0].verificationStatus,
+        'external_candidate_pending'
+      );
+
+      const enHtml = renderToStaticMarkup(
+        React.createElement(BathroomShelfScanner, {
+          products: INITIAL_PRODUCTS,
+          language: 'en',
+          theme: 'dark',
+          isAuthenticated: true,
+          initialScanResult: normalizeShelfScanResult(body, INITIAL_PRODUCTS),
+        })
+      );
+      assert.ok(enHtml.includes('Web Search Candidate · Confirm'));
+      assert.ok(enHtml.includes('Confirm This Product'));
+      assert.ok(enHtml.includes('https://pharmacy.example.eg/products/normelan-face-cream-30ml'));
+    });
+
+    // Test 28: Web search 429 quota cooldown is strictly isolated from Gemini Vision calls
+    const searchCooldown = { rateLimitedUntil: 0 };
+    let searchCalls = 0;
+    const isolatedRunner = createGeminiWebSearchRunner({
+      geminiClient: {
+        models: {
+          generateContent: async () => {
+            searchCalls += 1;
+            const err = new Error('Quota exceeded retry in 60s') as Error & { status?: number };
+            err.status = 429;
+            throw err;
+          },
+        },
+      } as unknown as GoogleGenAI,
+      cooldownState: searchCooldown,
+      now: () => 1_000_000,
+    });
+
+    const appQuotaIsolated = createApp({
+      verifyIdToken: createVerifier(),
+      geminiClient: makeMockGemini({
+        analysisStatus: 'MATCHES_FOUND',
+        detectedItems: [
+          {
+            name: 'Melano Free Cream',
+            brand: 'Macro Group',
+            category: 'Skincare',
+            size: '30g',
+            confidenceScore: 0.91,
+          },
+        ],
+        routineGaps: [],
+        diagnosisSummary: 'Detected Melano Free Cream.',
+        recommendedProductIds: [],
+      }),
+      obfFetchImpl: obfMissFetch,
+      obfCache: new OpenBeautyFactsCache(),
+      obfSearchCache: new OpenBeautyFactsSearchCache(),
+      webSearchEnabled: true,
+      webSearchRunner: isolatedRunner,
+      webSearchCache: new WebProductSearchCache(),
+    });
+
+    await withServer(appQuotaIsolated, async (baseUrl) => {
+      // Request 1 hits 429 inside web search -> still returns HTTP 200 with OCR item preserved
+      const r1 = await fetch(`${baseUrl}/api/ai/scan-shelf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid.iso1.jwt' },
+        body: makeScanBody('en'),
+      });
+      assert.equal(r1.status, 200);
+      const b1 = await r1.json();
+      assert.equal(b1.detectedItems[0].name, 'Melano Free Cream');
+      assert.equal(b1.detectedItems[0].verificationStatus, 'unverified_visual_detection');
+      assert.equal(b1.detectedItems[0].externalDiscovery.status, 'error_fallback');
+      assert.equal(searchCalls, 1);
+
+      // Request 2 immediately succeeds for Vision (not blocked by 429 cooldown!), while web search skips redundant call
+      const r2 = await fetch(`${baseUrl}/api/ai/scan-shelf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid.iso2.jwt' },
+        body: makeScanBody('en'),
+      });
+      assert.equal(r2.status, 200);
+      const b2 = await r2.json();
+      assert.equal(b2.detectedItems[0].name, 'Melano Free Cream');
+      assert.equal(searchCalls, 1);
+    });
+
+    // Test 29: Store catalog remains completely untouched
+    assert.deepEqual(
+      zawqStore.getProducts().map((p) => p.id),
+      storeBeforeIds
+    );
   });
 });

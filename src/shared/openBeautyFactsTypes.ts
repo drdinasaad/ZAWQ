@@ -60,10 +60,23 @@ export type ShelfProductMatchType =
   | 'external_candidate'
   | 'recognized_not_in_catalog';
 
+export type ShelfDetectionSource = 'image_ocr';
+
+export type ShelfVerificationStatus =
+  | 'verified_catalog'
+  | 'verified_external_database'
+  | 'external_candidate_pending'
+  | 'external_web_confirmed'
+  | 'unverified_visual_detection';
+
+export type ExternalDiscoveryProvider = 'open_beauty_facts' | 'web_search';
+
 export type ExternalDiscoveryLookupMethod =
   | 'barcode'
   | 'name_search'
   | 'barcode_then_name_search'
+  | 'web_search'
+  | 'barcode_then_name_search_then_web'
   | 'skipped'
   | 'unavailable';
 
@@ -74,7 +87,7 @@ export type ExternalDiscoveryStatus =
   | 'error_fallback';
 
 export interface ExternalObfCandidate {
-  source: 'open_beauty_facts';
+  source: ExternalDiscoveryProvider;
   barcode: string | null;
   gtinValid: boolean;
   productName: string | null;
@@ -88,14 +101,16 @@ export interface ExternalObfCandidate {
   imageUrl: string | null;
   imageLicense: string | null;
   externalProductUrl: string | null;
+  sourceTitle?: string | null;
+  snippet?: string | null;
   incompleteFields: OpenBeautyFactsIncompleteField[];
   attribution: string;
-  matchedVia: 'barcode' | 'name_search';
+  matchedVia: 'barcode' | 'name_search' | 'web_search';
   verificationNotes?: string[];
 }
 
 export interface ShelfItemExternalDiscovery {
-  provider: 'open_beauty_facts';
+  provider: ExternalDiscoveryProvider;
   lookupMethod: ExternalDiscoveryLookupMethod;
   status: ExternalDiscoveryStatus;
   attribution: string;

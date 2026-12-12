@@ -120,7 +120,8 @@ import {
   buildShelfVisionCandidateModels,
   classifyShelfScanError,
   DEFAULT_GEMINI_VISION_MODEL,
-  enrichShelfItemsWithOpenBeautyFacts,
+  enrichShelfItemsWithExternalDiscovery,
+  FALLBACK_GEMINI_VISION_MODEL,
   isTransientVisionDemandError,
   logShelfScanDiagnostic,
   parseAndSanitizeShelfModelOutput,
@@ -129,6 +130,12 @@ import {
   ShelfScanTaggedError,
   sleepWithAbort,
 } from './server/services/shelfScanAi';
+import {
+  createGeminiWebSearchRunner,
+  WebProductSearchCache,
+  WebProductSearchRunner,
+  WebSearchCooldownState,
+} from './server/services/webProductSearchService';
 
 dotenv.config();
 
@@ -243,6 +250,10 @@ export interface CreateServerAppOptions {
   obfTimeoutMs?: number;
   obfBaseUrl?: string;
   obfEnabled?: boolean;
+  webSearchRunner?: WebProductSearchRunner | null;
+  webSearchEnabled?: boolean;
+  webSearchCache?: WebProductSearchCache | null;
+  webSearchTimeoutMs?: number;
   isAdminUser?: (auth: AuthenticatedFirebaseUser) => Promise<boolean>;
   catalogAuditBackend?: CatalogAuditBackend;
   geminiVisionModel?: string;
@@ -304,6 +315,24 @@ export function createApp(options: CreateServerAppOptions = {}) {
     options.obfEnabled !== undefined
       ? options.obfEnabled
       : options.geminiClient === undefined || Boolean(obfFetchImpl);
+  const webSearchCache =
+    options.webSearchCache !== undefined ? options.webSearchCache : new WebProductSearchCache();
+  const webSearchCooldownState: WebSearchCooldownState = { rateLimitedUntil: 0 };
+  const activeWebSearchRunner: WebProductSearchRunner | null =
+    options.webSearchRunner !== undefined
+      ? options.webSearchRunner
+      : ai
+      ? createGeminiWebSearchRunner({
+          geminiClient: ai,
+          cooldownState: webSearchCooldownState,
+          now: () => Date.now(),
+        })
+      : null;
+  const shouldRunShelfWebSearch =
+    options.webSearchEnabled !== undefined
+      ? options.webSearchEnabled
+      : Boolean(options.webSearchRunner) ||
+        (options.geminiClient === undefined && Boolean(activeWebSearchRunner));
   const catalogAuditBackend =
     options.catalogAuditBackend ??
     createFirestoreCatalogAuditBackend(new InMemoryCatalogAuditStore());
@@ -327,8 +356,10 @@ export function createApp(options: CreateServerAppOptions = {}) {
   const makeUidLimiter = (bucket: string, windowMs: number, max: number) =>
     createRateLimitMiddleware({ bucketPrefix: `uid:${bucket}`, windowMs, max, keyGenerator: uidKey, store: rateLimitStore, now });
 
-  // Quota cooldown circuit-breaker to avoid spamming 429 requests/logs once Free Tier quota is exhausted
+  // Quota & transient-demand cooldown circuit-breakers to avoid 429/503 retry storms
   let geminiQuotaCooldownUntil = 0;
+  let geminiVisionPrimaryTransientCooldownUntil = 0;
+  const VISION_TRANSIENT_COOLDOWN_MS = 45_000;
 
   function recordGeminiFailure(context: string, err: unknown): void {
     const { isQuota, retrySeconds, safeSummary } = parseQuotaOrRateLimitError(err);
@@ -702,10 +733,16 @@ Instructions:
       const retryDelayMs =
         typeof options.scanShelfRetryDelayMs === 'number' && options.scanShelfRetryDelayMs >= 0
           ? options.scanShelfRetryDelayMs
-          : 500;
+          : 800;
+      const allowFallbackModel = options.geminiVisionModel === undefined;
+      const preferFallbackFirst =
+        allowFallbackModel &&
+        visionModel !== FALLBACK_GEMINI_VISION_MODEL &&
+        now() < geminiVisionPrimaryTransientCooldownUntil;
       const candidateModels = buildShelfVisionCandidateModels(
         visionModel,
-        options.geminiVisionModel === undefined
+        allowFallbackModel,
+        preferFallbackFirst
       );
       const controller = new AbortController();
       const onClientClose = () => {
@@ -717,22 +754,24 @@ Instructions:
       let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
       let activeModelUsed = visionModel;
       let attemptsTried = 0;
+      const triedModels: string[] = [];
 
       try {
         const catalogSummary = buildCatalogSummary(25);
         const systemInstruction = `You are the Zawq (ذوق) Shelf Vision Assistant.
-Analyze the skincare/beauty shelf image carefully.
+Analyze the skincare/beauty/pharmacy shelf image carefully.
 Rules:
-1. Only include a product in detectedItems when its name and brand are clearly readable with numeric confidenceScore between 0.6 and 1.0. Omit low-confidence (< 0.6) or unreadable bottles from detectedItems.
-2. An empty detectedItems array ([]) is completely valid when no product can be reliably identified. Never force or guess products.
-3. NEVER fabricate product names, brands, sizes, barcodes, GTINs, or catalog IDs. Never label an unfamiliar or unreadable product as counterfeit.
-4. Count physical objects once: set additionalUnidentifiedCount to the exact count of blurry/unreadable physical items NOT included in detectedItems (0 if none), and unidentifiedCount to the same total. Never put the same physical bottle in both detectedItems and additionalUnidentifiedCount. Keep unidentifiedNotes descriptive only.
-5. Consistency rules:
-   - If detectedItems has items and additionalUnidentifiedCount == 0: set analysisStatus = "MATCHES_FOUND".
-   - If detectedItems has items and additionalUnidentifiedCount > 0: set analysisStatus = "PARTIAL_MATCHES".
+1. Extract EVERY product whose packaging name or distinctive label text is legible (including regional, local, pharmacy, and unfamiliar brands not in ZAWQ's catalog). Score confidenceScore strictly on packaging text readability (0.60 to 1.00 when the product name on the bottle/box is readable), NOT on brand fame or catalog membership.
+2. Put the full visible product line name in "name" (e.g. "Melano Free Cream", "CeraVe Foaming Facial Cleanser" — never leave "name" as only a generic word like "Face Cream" while hiding the line name in "variant"). If the brand/manufacturer is printed, put it in "brand"; if the brand is genuinely not readable while the product name is readable, set brand = "Unknown Brand".
+3. Omit blurry/unreadable bottles (< 0.60 confidenceScore) from detectedItems. An empty detectedItems array ([]) is valid ONLY when no product label can be reliably read.
+4. NEVER fabricate product names, brands, sizes, barcodes, GTINs, or catalog IDs. Never label an unfamiliar or unreadable product as counterfeit.
+5. Count physical objects once: set additionalUnidentifiedCount to the exact count of blurry/unreadable physical items NOT included in detectedItems (0 if none), and unidentifiedCount to the same total. Never put the same physical bottle in both detectedItems and additionalUnidentifiedCount. Keep unidentifiedNotes descriptive only.
+6. Consistency rules:
+   - If detectedItems is non-empty and additionalUnidentifiedCount == 0: set analysisStatus = "MATCHES_FOUND" (even when products are NOT in the ZAWQ catalog!).
+   - If detectedItems is non-empty and additionalUnidentifiedCount > 0: set analysisStatus = "PARTIAL_MATCHES".
    - If detectedItems is []: set analysisStatus = "NO_MATCHES".
-6. Visually recognized products that are not in the trusted catalog should still be returned in detectedItems with matchedProductId omitted or "". Never assign a wrong catalog ID or match by brand alone. Include variant (e.g. "B5+", "SPF 50"), label size (e.g. "30ml"), activeIngredient (e.g. "Niacinamide 10%"), and exact barcode/GTIN digits ONLY when clearly printed and readable — omit if unreadable or uncertain.
-7. Set recommendedProductIds ONLY from the trusted catalog IDs below (or [] if none match):
+7. Visually recognized products that are NOT in the trusted catalog MUST still be returned in detectedItems with matchedProductId = "". Never assign a wrong catalog ID or match by brand alone. Include variant (e.g. "B5+", "SPF 50"), label size (e.g. "30ml"), activeIngredient (e.g. "Niacinamide 10%"), and exact barcode/GTIN digits ONLY when clearly printed and readable — omit if unreadable or uncertain.
+8. Set recommendedProductIds ONLY from the trusted catalog IDs below (or [] if none match):
 ${catalogSummary}
 
 Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
@@ -803,6 +842,7 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
           const candidateModel = candidateModels[i];
           activeModelUsed = candidateModel;
           attemptsTried = i + 1;
+          triedModels.push(candidateModel);
           const isGemini4Series = /^gemini-4-/i.test(candidateModel);
 
           try {
@@ -835,17 +875,24 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
             });
 
             response = await Promise.race([generatePromise, abortPromise]);
+            if (candidateModel === visionModel) {
+              geminiVisionPrimaryTransientCooldownUntil = 0;
+            }
             break;
           } catch (attemptErr) {
             if (controller.signal.aborted) {
               throw attemptErr;
             }
             if (isTransientVisionDemandError(attemptErr)) {
+              if (candidateModel === visionModel) {
+                geminiVisionPrimaryTransientCooldownUntil = now() + VISION_TRANSIENT_COOLDOWN_MS;
+              }
               if (primaryTransientErr === null) {
                 primaryTransientErr = attemptErr;
               }
               if (i < candidateModels.length - 1) {
-                const backoffMs = retryDelayMs > 0 ? retryDelayMs * (i + 1) : 0;
+                const backoffMs =
+                  retryDelayMs > 0 ? Math.min(2500, retryDelayMs * (i + 1)) : 0;
                 if (backoffMs > 0) {
                   await Promise.race([
                     sleepWithAbort(backoffMs, controller.signal),
@@ -854,7 +901,7 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
                 }
                 continue;
               }
-              activeModelUsed = visionModel;
+              activeModelUsed = candidateModel;
               throw primaryTransientErr;
             }
             if (
@@ -875,11 +922,15 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
           language
         );
 
-        if (shouldRunShelfObfDiscovery && !controller.signal.aborted) {
+        if (
+          (shouldRunShelfObfDiscovery || shouldRunShelfWebSearch) &&
+          !controller.signal.aborted
+        ) {
           const remainingMs = Math.max(500, timeoutMs - (now() - startedAt));
           const obfStepTimeoutMs = Math.min(options.obfTimeoutMs ?? 3500, remainingMs);
+          const webSearchTimeoutMs = Math.min(options.webSearchTimeoutMs ?? 3000, remainingMs);
           try {
-            sanitizedPayload = await enrichShelfItemsWithOpenBeautyFacts(sanitizedPayload, {
+            sanitizedPayload = await enrichShelfItemsWithExternalDiscovery(sanitizedPayload, {
               fetchImpl: obfFetchImpl,
               cache: obfCache,
               searchCache: obfSearchCache,
@@ -888,17 +939,35 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
               timeoutMs: obfStepTimeoutMs,
               baseUrl: options.obfBaseUrl,
               signal: controller.signal,
+              obfEnabled: shouldRunShelfObfDiscovery,
+              webSearchEnabled: shouldRunShelfWebSearch,
+              webSearchRunner: activeWebSearchRunner,
+              webSearchCache,
+              webSearchTimeoutMs,
             });
           } catch {
-            // OBF discovery errors are strictly isolated from Gemini shelf scan results
+            // External discovery errors are strictly isolated from Gemini shelf scan results
           }
         }
 
+        const catalogMatchedCount = sanitizedPayload.detectedItems.filter(
+          (it) => it.matchType === 'catalog_match'
+        ).length;
         const obfMatchedCount = sanitizedPayload.detectedItems.filter(
           (it) => it.matchType === 'external_match'
         ).length;
         const obfCandidateCount = sanitizedPayload.detectedItems.filter(
-          (it) => it.matchType === 'external_candidate'
+          (it) =>
+            it.matchType === 'external_candidate' &&
+            it.externalDiscovery?.provider === 'open_beauty_facts'
+        ).length;
+        const webCandidateCount = sanitizedPayload.detectedItems.filter(
+          (it) =>
+            it.matchType === 'external_candidate' &&
+            it.externalDiscovery?.provider === 'web_search'
+        ).length;
+        const unverifiedVisualCount = sanitizedPayload.detectedItems.filter(
+          (it) => it.verificationStatus === 'unverified_visual_detection'
         ).length;
 
         logShelfScanDiagnostic({
@@ -909,7 +978,7 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
           approxBytes,
           latencyMs: now() - startedAt,
           httpStatus: 200,
-          detail: `outcome=${sanitizedPayload.analysisStatus} detected=${sanitizedPayload.detectedItems.length} unknown=${sanitizedPayload.unidentifiedCount} obfMatched=${obfMatchedCount} obfCandidates=${obfCandidateCount} recs=${sanitizedPayload.recommendedProductIds.length} attempts=${attemptsTried}`,
+          detail: `outcome=${sanitizedPayload.analysisStatus} detected=${sanitizedPayload.detectedItems.length} unknown=${sanitizedPayload.unidentifiedCount} catalog=${catalogMatchedCount} obfMatched=${obfMatchedCount} obfCandidates=${obfCandidateCount} webCandidates=${webCandidateCount} unverifiedVisual=${unverifiedVisualCount} recs=${sanitizedPayload.recommendedProductIds.length} attempts=${attemptsTried}`,
         });
 
         return res.json(sanitizedPayload);
@@ -932,7 +1001,9 @@ Respond in ${language === 'ar' ? 'Arabic' : 'English'} concisely.`;
           latencyMs: now() - startedAt,
           httpStatus: classified.httpStatus,
           errorCode: classified.errorCode,
-          detail: `${classified.safeDetail} attempts=${attemptsTried}`,
+          detail: `${classified.safeDetail} attempts=${attemptsTried}${
+            triedModels.length > 0 ? ` chain=${triedModels.join('>')}` : ''
+          }`,
         });
         return res.status(classified.httpStatus).json({
           aiUnavailable: true,

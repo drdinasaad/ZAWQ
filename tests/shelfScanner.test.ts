@@ -675,6 +675,53 @@ describe('Bathroom Shelf Scanner — Camera Lifecycle & AI Image Analysis', () =
       const body = await res.json();
       assert.equal(body.error, 'AI_SERVICE_UNAVAILABLE');
     });
+
+    // 5. Fallback model itself gets a bounded retry if its first attempt hits transient 503,
+    // and subsequent requests within cooldown prefer fallback directly
+    const seenSequence: string[] = [];
+    let currentClockMs = 1_700_000_000_000;
+    const appFallbackRetryAndCooldown = createApp({
+      verifyIdToken: createVerifier(),
+      now: () => currentClockMs,
+      scanShelfRetryDelayMs: 0,
+      geminiClient: {
+        models: {
+          generateContent: async (req: { model: string }) => {
+            seenSequence.push(req.model);
+            // Request 1: primary fails twice (503), fallback fails once (503) then succeeds on 4th attempt
+            if (seenSequence.length <= 3) {
+              throw make503Error();
+            }
+            return { text: validJsonText };
+          },
+        },
+      } as unknown as GoogleGenAI,
+    });
+    await withServer(appFallbackRetryAndCooldown, async (baseUrl) => {
+      const res1 = await fetch(`${baseUrl}/api/ai/scan-shelf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid.r5a.jwt' },
+        body: validRequestBody,
+      });
+      assert.equal(res1.status, 200);
+      assert.deepEqual(seenSequence, [
+        DEFAULT_GEMINI_VISION_MODEL,
+        DEFAULT_GEMINI_VISION_MODEL,
+        FALLBACK_GEMINI_VISION_MODEL,
+        FALLBACK_GEMINI_VISION_MODEL,
+      ]);
+
+      // Request 2 within 45s cooldown starts directly on fallback without wasting 2 calls on overloaded primary
+      currentClockMs += 5_000;
+      const res2 = await fetch(`${baseUrl}/api/ai/scan-shelf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid.r5b.jwt' },
+        body: validRequestBody,
+      });
+      assert.equal(res2.status, 200);
+      assert.equal(seenSequence.length, 5);
+      assert.equal(seenSequence[4], FALLBACK_GEMINI_VISION_MODEL);
+    });
   });
 
   it('UP1: returns HTTP 200 MATCHES_FOUND with catalog match metadata and rejects hallucinated catalog IDs', async () => {
@@ -1069,7 +1116,8 @@ describe('Bathroom Shelf Scanner — Camera Lifecycle & AI Image Analysis', () =
     );
     assert.ok(partialHtml.includes('data-testid="shelf-scanner-partial-notice"'));
     assert.ok(partialHtml.includes('2 other visible item(s) could not be reliably recognized'));
-    assert.ok(partialHtml.includes('Recognized · Not in Catalog'));
+    assert.ok(partialHtml.includes('data-testid="shelf-item-badge-recognized-only"'));
+    assert.ok(partialHtml.includes('Detected from Image · Not Yet Verified'));
     assert.ok(partialHtml.includes('Indie Barrier Mist'));
   });
 
@@ -1558,11 +1606,17 @@ describe('Bathroom Shelf Scanner — Camera Lifecycle & AI Image Analysis', () =
   });
 
   it('REL5: verifies bounded retries, single-attempt short-circuit on non-transient errors, identical multimodal inputs on fallback, and timeout abort', async () => {
-    // 1. Candidate model list avoids duplicate fallback when primary == fallback
+    // 1. Candidate model list avoids duplicate fallback when primary == fallback and supports cooldown priority
     assert.deepEqual(buildShelfVisionCandidateModels('gemini-4-hydrogen', true), [
       'gemini-4-hydrogen',
       'gemini-4-hydrogen',
       'gemini-3.5-flash-lite',
+      'gemini-3.5-flash-lite',
+    ]);
+    assert.deepEqual(buildShelfVisionCandidateModels('gemini-4-hydrogen', true, true), [
+      'gemini-3.5-flash-lite',
+      'gemini-3.5-flash-lite',
+      'gemini-4-hydrogen',
     ]);
     assert.deepEqual(buildShelfVisionCandidateModels('gemini-3.5-flash-lite', true), [
       'gemini-3.5-flash-lite',

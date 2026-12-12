@@ -430,7 +430,7 @@ test.describe('Bathroom Shelf Scanner Browser Lifecycle & AI Integration', () =>
     await expect(partialBanner).toBeVisible();
     expect(scanRequestCount - beforeRetryCount).toBe(1);
     await expect(page.getByText('Botanical Barrier Mist')).toBeVisible();
-    await expect(page.getByText('تم التعرف بصرياً · غير مدرج بالكتالوج')).toBeVisible();
+    await expect(page.getByText('تم الرصد من الصورة · غير مؤكّد بعد')).toBeVisible();
     await expect(savedList.getByText('Rosewater Soothing Toner')).toHaveCount(1);
 
     // 4. Reset via Return/Rescan to scanner viewfinder, then verify NO_MATCHES -> Return to Scanner works
@@ -675,7 +675,7 @@ test.describe('Bathroom Shelf Scanner Browser Lifecycle & AI Integration', () =>
     const secondCandidateCard = page.locator('[data-testid="shelf-detected-card-2"]');
     await secondCandidateCard.locator('[data-testid="reject-external-candidates-btn"]').click();
     await expect(secondCandidateCard.locator('[data-testid="shelf-item-badge-recognized-only"]')).toContainText(
-      'Recognized · Not in Catalog'
+      'Detected from Image · Not Yet Verified'
     );
     await expect(secondCandidateCard.locator('[data-testid="obf-fallback-note"]')).toBeVisible();
   });
