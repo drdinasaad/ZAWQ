@@ -14,8 +14,11 @@
     "test:unit": "tsx --test tests/*.test.ts",
     "test:rules:prod": "firebase emulators:exec --only firestore \"tsx --test firestore.rules.test.ts\"",
     "test:rules:draft": "FIRESTORE_RULES_PATH=DRAFT_firestore.rules firebase emulators:exec --only firestore \"tsx --test stage2.firestore.rules.test.ts\"",
-    "test:rules": "bun run test:rules:prod && bun run test:rules:draft",
+    "test:rules:storage": "firebase emulators:exec --only storage \"tsx --test storage.rules.test.ts\"",
+    "test:rules": "bun run test:rules:prod && bun run test:rules:draft && bun run test:rules:storage",
     "test:e2e": "playwright test",
+    "test:e2e:emulator": "playwright test -c playwright.emulator.config.ts",
+    "test:integration:storage": "firebase emulators:exec --only auth,firestore,storage --project demo-zawq-ci-nonprod \"bun run test:e2e:emulator\"",
     "upload:products": "node scripts/upload-products-admin.js"
   },
   "dependencies": {

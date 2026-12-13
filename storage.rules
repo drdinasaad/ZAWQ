@@ -9,7 +9,7 @@ service firebase.storage {
 
     function isAdmin() {
       return isSignedInVerified()
-        && request.auth.token.email == 'eng.abobakr9696@gmail.com';
+        && request.auth.token.email == 'dinasaad808@gmail.com';
     }
 
     function isValidPostImageUpload() {

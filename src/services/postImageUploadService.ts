@@ -6,7 +6,10 @@ import {
   type FirebaseStorage,
 } from 'firebase/storage';
 import { storage } from './firebase';
-import { sanitizeImageUrl } from './catalogSanitizer';
+import {
+  isLocalFirebaseStorageEmulatorUrl,
+  sanitizeImageUrl,
+} from './catalogSanitizer';
 
 export const MAX_POST_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const ALLOWED_POST_IMAGE_MIME_TYPES = new Set([
@@ -59,6 +62,9 @@ export function validatePostImageFile(
 export function isFirebaseStorageDownloadUrl(url: unknown): boolean {
   if (typeof url !== 'string') return false;
   const trimmed = url.trim();
+  if (isLocalFirebaseStorageEmulatorUrl(trimmed, 1000)) {
+    return true;
+  }
   if (!trimmed.startsWith('https://')) return false;
   try {
     const parsed = new URL(trimmed);
@@ -234,6 +240,20 @@ export async function deletePostImageFromStorageByUrl(
   if (!isFirebaseStorageDownloadUrl(imageUrl)) return;
   try {
     const fileRef = ref(storageInstance, imageUrl!.trim());
+    await deleteObject(fileRef);
+  } catch {
+    // Best-effort cleanup; ignore missing object / permission errors during rollback
+  }
+}
+
+export async function deletePostImageFromStorageByPath(
+  storagePath: string | null | undefined,
+  storageInstance: FirebaseStorage = storage
+): Promise<void> {
+  const cleanPath = typeof storagePath === 'string' ? storagePath.trim() : '';
+  if (!cleanPath) return;
+  try {
+    const fileRef = ref(storageInstance, cleanPath);
     await deleteObject(fileRef);
   } catch {
     // Best-effort cleanup; ignore missing object / permission errors during rollback

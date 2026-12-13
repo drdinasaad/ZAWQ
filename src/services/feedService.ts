@@ -57,6 +57,7 @@ export interface FeedPost {
   userTag: string;
   isVerified: boolean;
   timestamp: string;
+  createdAtMs?: number;
   productId: string;
   productName: string;
   productBrand: string;
@@ -375,6 +376,7 @@ export function mapDocToFeedPost(id: string, data: DocumentData): FeedPost {
       : 0;
   const postAuthorUid = typeof data.authorUid === 'string' ? data.authorUid : undefined;
   const legacyComments = sanitizeLegacyCommentsList(data.comments, postAuthorUid);
+  const createdAtMs = toEpochMs(data.createdAt);
   const createdAtLabel =
     typeof data.timestamp === 'string' && data.timestamp.trim()
       ? data.timestamp
@@ -406,6 +408,7 @@ export function mapDocToFeedPost(id: string, data: DocumentData): FeedPost {
     userTag: typeof data.userTag === 'string' && data.userTag.trim() ? data.userTag : 'Community Tester',
     isVerified: data.isVerified === true,
     timestamp: createdAtLabel,
+    ...(createdAtMs > 0 ? { createdAtMs } : {}),
     productId: typeof data.productId === 'string' ? data.productId : '',
     productName: typeof data.productName === 'string' && data.productName.trim() ? data.productName : 'Featured Product',
     productBrand: typeof data.productBrand === 'string' && data.productBrand.trim() ? data.productBrand : 'Zawq Brand',
@@ -534,6 +537,28 @@ export async function seedInitialPostsAsAdmin(): Promise<{
   }
 }
 
+export function sortFeedPostsChronologically(posts: FeedPost[]): FeedPost[] {
+  const resolveOrderMs = (post: FeedPost): number => {
+    if (typeof post.createdAtMs === 'number' && Number.isFinite(post.createdAtMs) && post.createdAtMs > 0) {
+      return post.createdAtMs;
+    }
+    const idMatch = /^post-(\d{10,})$/.exec(post.id);
+    if (idMatch) {
+      const parsed = Number(idMatch[1]);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    return 0;
+  };
+
+  return posts
+    .map((post, index) => ({ post, index, orderMs: resolveOrderMs(post) }))
+    .sort((a, b) => {
+      if (a.orderMs !== b.orderMs) return b.orderMs - a.orderMs;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.post);
+}
+
 /**
  * Subscribes in real-time to community feed posts from Firestore (read-only).
  * Never auto-seeds missing data on client load.
@@ -557,7 +582,7 @@ export function subscribeToFeedPosts(
         }
         fetched.push(mapDocToFeedPost(docSnap.id, docSnap.data()));
       });
-      onUpdate(fetched);
+      onUpdate(sortFeedPostsChronologically(fetched));
     },
     (err) => {
       console.warn('Feed posts onSnapshot error:', err);

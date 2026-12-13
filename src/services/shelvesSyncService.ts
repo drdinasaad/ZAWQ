@@ -346,9 +346,14 @@ export async function syncAllShelvesToFirestore(
 ): Promise<{ ok: boolean; syncedCount: number }> {
   if (!canSyncForUid(uid)) return { ok: false, syncedCount: 0 };
   let syncedCount = 0;
+  let failedCount = 0;
   for (const shelf of shelves) {
     const res = await upsertUserShelfInFirestore(uid, shelf);
-    if (res.ok) syncedCount += 1;
+    if (res.ok) {
+      syncedCount += 1;
+    } else {
+      failedCount += 1;
+    }
   }
-  return { ok: true, syncedCount };
+  return { ok: failedCount === 0, syncedCount };
 }

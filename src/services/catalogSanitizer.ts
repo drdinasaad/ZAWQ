@@ -203,6 +203,40 @@ const MISSING_LOCAL_ASSET_PATHS = new Set([
   '/assets/images/moisturizer_cream_jar_1792766388410.jpg',
 ]);
 
+const LOCAL_STORAGE_EMULATOR_OBJECT_PATH_REGEX = /^\/v0\/b\/[a-zA-Z0-9._-]+\/o\/.+/;
+
+export function isEmulatorLoopbackRuntime(): boolean {
+  if (typeof window !== 'undefined') {
+    const host = window.location?.hostname?.toLowerCase() || '';
+    return host === '127.0.0.1' || host === 'localhost';
+  }
+  return Boolean(
+    typeof process !== 'undefined' && process.env?.FIREBASE_STORAGE_EMULATOR_HOST?.trim()
+  );
+}
+
+export function isLocalFirebaseStorageEmulatorUrl(
+  url: unknown,
+  maxLength: number = 1000
+): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > maxLength) return false;
+  if (!isEmulatorLoopbackRuntime()) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === 'http:' &&
+      (host === '127.0.0.1' || host === 'localhost') &&
+      parsed.port === '9199' &&
+      LOCAL_STORAGE_EMULATOR_OBJECT_PATH_REGEX.test(parsed.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function sanitizeImageUrl(url: unknown): string {
   if (typeof url !== 'string') return '';
   const trimmed = url.trim();
@@ -221,6 +255,9 @@ export function sanitizeImageUrl(url: unknown): string {
     return trimmed;
   }
   if (isVerifiedExternalUrl(trimmed, 1000)) {
+    return trimmed;
+  }
+  if (isLocalFirebaseStorageEmulatorUrl(trimmed, 1000)) {
     return trimmed;
   }
   return '';

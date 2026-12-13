@@ -26,6 +26,7 @@
   },
   "exclude": [
     "dist",
+    "functions",
     "firestore.rules.test.ts",
     "tests/phase17a.isolation.test.ts",
     "tests/phase17a2.legacyAssistant.test.ts",

@@ -1,8 +1,10 @@
 import { FieldValue, Firestore } from 'firebase-admin/firestore';
 import type { AuthenticatedFirebaseUser } from '../middleware/auth';
 import {
+  getConfiguredStorageBucket,
   getFirebaseAdminAuth,
   getFirebaseAdminFirestore,
+  getFirebaseAdminStorage,
   PRIMARY_ADMIN_EMAIL,
 } from '../firebaseAdmin';
 
@@ -28,6 +30,7 @@ export interface AdminCleanupBackend {
   queryWhereEq(collectionPath: readonly string[], field: string, value: unknown): Promise<AdminDocSnapshot[]>;
   listCollectionGroup(groupName: string, limitCount: number): Promise<AdminDocSnapshot[]>;
   queryCollectionGroupWhereEq(groupName: string, field: string, value: unknown): Promise<AdminDocSnapshot[]>;
+  deleteStoragePrefix?(prefix: string): Promise<number>;
   deleteAuthUser(uid: string): Promise<void>;
   serverTimestampValue(): unknown;
 }
@@ -59,9 +62,12 @@ export function isStarterTierIamLimitationError(err: unknown): boolean {
   if (
     code === 7 ||
     code === '7' ||
+    code === 403 ||
+    code === '403' ||
     code === 'permission-denied' ||
     code === 'PERMISSION_DENIED' ||
     code === 'auth/insufficient-permission' ||
+    code === 'storage/unauthorized' ||
     code === 'app/invalid-credential'
   ) {
     return true;
@@ -73,7 +79,9 @@ export function isStarterTierIamLimitationError(err: unknown): boolean {
     message.includes('insufficient permission') ||
     message.includes('could not load the default credentials') ||
     message.includes('caller does not have permission') ||
-    message.includes('does not have permission')
+    message.includes('does not have permission') ||
+    message.includes('storage.objects.list') ||
+    message.includes('storage.objects.delete')
   );
 }
 
@@ -158,6 +166,55 @@ export function createFirebaseAdminCleanupBackend(explicitDatabaseId?: string): 
 
     async deleteAuthUser(uid) {
       await getAuthClient().deleteUser(uid);
+    },
+
+    async deleteStoragePrefix(prefix) {
+      const cleanPrefix = typeof prefix === 'string' ? prefix.trim() : '';
+      if (!/^feed_posts\/[a-zA-Z0-9_-]{1,128}\/$/.test(cleanPrefix)) {
+        throw new Error(`Refusing unsafe Storage cleanup prefix: ${cleanPrefix}`);
+      }
+
+      const bucket = getFirebaseAdminStorage().bucket(getConfiguredStorageBucket());
+      let deletedCount = 0;
+      let pageToken: string | undefined;
+
+      do {
+        let files: Array<{ name: string; delete: (opts?: { ignoreNotFound?: boolean }) => Promise<unknown> }> = [];
+        let nextQuery: { pageToken?: string } | undefined;
+        try {
+          const [listedFiles, , apiResponse] = await bucket.getFiles({
+            prefix: cleanPrefix,
+            autoPaginate: false,
+            maxResults: 200,
+            ...(pageToken ? { pageToken } : {}),
+          });
+          files = listedFiles;
+          nextQuery =
+            apiResponse && typeof apiResponse === 'object' && 'nextPageToken' in apiResponse
+              ? { pageToken: String((apiResponse as { nextPageToken?: unknown }).nextPageToken || '') }
+              : undefined;
+        } catch (err) {
+          const record = err as { code?: unknown; message?: unknown };
+          const msg = typeof record?.message === 'string' ? record.message.toLowerCase() : '';
+          if (
+            (record?.code === 404 || record?.code === '404') &&
+            (msg.includes('specified bucket does not exist') || msg.includes('not found'))
+          ) {
+            return deletedCount;
+          }
+          throw err;
+        }
+
+        for (const file of files) {
+          if (!file.name.startsWith(cleanPrefix)) continue;
+          await file.delete({ ignoreNotFound: true });
+          deletedCount += 1;
+        }
+
+        pageToken = nextQuery?.pageToken || undefined;
+      } while (pageToken);
+
+      return deletedCount;
     },
 
     serverTimestampValue() {
@@ -463,10 +520,12 @@ export async function deleteAccountServerSide(params: {
   }
 
   let firestoreCleanupCompleted = false;
+  let storageCleanupCompleted = false;
   let deletedSharedLibraries = 0;
   let deletedFeedPosts = 0;
   let deletedComments = 0;
   let deletedLikes = 0;
+  let deletedStorageFiles = 0;
 
   try {
     const existingTombstone = await backend.getDoc(['account_deletions', uid]);
@@ -524,10 +583,17 @@ export async function deleteAccountServerSide(params: {
       deletedFeedPosts += 1;
     }
 
-    // 5. Advance durable tombstone to auth_pending BEFORE calling adminAuth.deleteUser(uid)
+    // 5. Delete all Storage media strictly under feed_posts/{uid}/ before marking auth_pending
+    if (backend.deleteStoragePrefix) {
+      deletedStorageFiles = await backend.deleteStoragePrefix(`feed_posts/${uid}/`);
+      storageCleanupCompleted = true;
+    }
+
+    // 6. Advance durable tombstone to auth_pending BEFORE calling adminAuth.deleteUser(uid)
     const tombstonePatch: Record<string, unknown> = {
       uid,
       status: 'auth_pending',
+      storageCleanupCompleted,
       updatedAt: backend.serverTimestampValue(),
     };
     if (!existingTombstone?.completedCleanupAt) {
@@ -543,6 +609,7 @@ export async function deleteAccountServerSide(params: {
         body: {
           ...starterTierLimitationBody('account deletion'),
           firestoreCleanupCompleted: false,
+          storageCleanupCompleted: false,
           authDeleted: false,
           tombstoneStatus: 'cleanup_pending',
         },
@@ -554,6 +621,7 @@ export async function deleteAccountServerSide(params: {
       body: {
         error: 'ACCOUNT_CLEANUP_FAILED',
         firestoreCleanupCompleted: false,
+        storageCleanupCompleted: false,
         authDeleted: false,
         tombstoneStatus: 'cleanup_pending',
         messageEn: 'Account data cleanup failed before removing authentication.',
@@ -571,11 +639,13 @@ export async function deleteAccountServerSide(params: {
         ok: true,
         uid,
         firestoreCleanupCompleted,
+        storageCleanupCompleted,
         authDeleted: true,
         deletedSharedLibraries,
         deletedFeedPosts,
         deletedComments,
         deletedLikes,
+        deletedStorageFiles,
       },
     };
   } catch (err) {
@@ -587,12 +657,14 @@ export async function deleteAccountServerSide(params: {
           ok: true,
           uid,
           firestoreCleanupCompleted,
+          storageCleanupCompleted,
           authDeleted: true,
           alreadyDeleted: true,
           deletedSharedLibraries,
           deletedFeedPosts,
           deletedComments,
           deletedLikes,
+          deletedStorageFiles,
         },
       };
     }
@@ -603,6 +675,7 @@ export async function deleteAccountServerSide(params: {
         body: {
           ...starterTierLimitationBody('Firebase Auth user deletion'),
           firestoreCleanupCompleted,
+          storageCleanupCompleted,
           authDeleted: false,
           tombstoneStatus: 'auth_pending',
         },
@@ -614,6 +687,7 @@ export async function deleteAccountServerSide(params: {
       body: {
         error: 'AUTH_DELETE_FAILED',
         firestoreCleanupCompleted,
+        storageCleanupCompleted,
         authDeleted: false,
         tombstoneStatus: 'auth_pending',
         messageEn:

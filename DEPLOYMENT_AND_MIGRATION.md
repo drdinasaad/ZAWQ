@@ -55,11 +55,27 @@ Check `firebase.json`:
 # 1. Static rules lint
 npm run lint:rules
 
-# 2. Local Firestore Emulator rules test suite (requires Java 21+ and firebase-tools)
+# 2. Local Firestore & Storage Emulator rules test suites (requires Java 21+ and firebase-tools)
 npm run test:rules
 
-# 3. Deploy security rules and composite indexes to Firebase project
-firebase deploy --only firestore:rules,firestore:indexes
+# 3. Real Firebase Emulator Suite Storage upload integration tests (Auth + Firestore + Storage)
+npm run test:integration:storage
+
+# 4. Deploy security rules and composite indexes to Firebase project (only with explicit approval)
+firebase deploy --only firestore:rules,firestore:indexes,storage
+```
+
+### Firebase Cloud Functions Setup (Blaze Plan — Account Deletion + Storage Cleanup)
+The standalone Cloud Functions v2 implementation resides in `functions/src/index.ts` (`deleteMyAccount`), providing self-only, `auth_time`-verified deletion of `feed_posts/{uid}/` Storage objects, Firestore user records, and Firebase Auth accounts via `firebase-admin`.
+
+To enable and deploy `functions/` on a Firebase Blaze-plan project:
+1. Ensure the Firebase project `alert-cascade-78f9p` is upgraded to the **Blaze (Pay-as-you-go)** plan in Firebase Console (required for Cloud Functions v2 / Cloud Build / Artifact Registry).
+2. Add `"functions": { "source": "functions" }` to `firebase.json`.
+3. Grant the Cloud Functions runtime service account `roles/datastore.user`, `roles/firebaseauth.admin`, and `roles/storage.objectAdmin` (if not already covered by the default editor/admin role).
+4. Build and deploy explicitly when ready:
+```bash
+cd functions && npm install && npm run build && cd ..
+firebase deploy --only functions:deleteMyAccount
 ```
 
 > **CI Note**: GitHub Actions (`.github/workflows/test.yml`) runs `node scripts/generate-ci-firebase-config.mjs` (generating a temporary non-production `demo-zawq-ci-nonprod` config because `firebase-applet-config.json` is gitignored) and deletes it afterward. Never commit production `firebase-applet-config.json` into Git, and do not deploy CI dummy configs to production.

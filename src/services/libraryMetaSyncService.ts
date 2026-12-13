@@ -96,8 +96,11 @@ export function mergeCloudAndLocalLibraryMeta(
       .sort((a, b) => b.date.localeCompare(a.date))
       .slice(0, 25);
 
+    const hasStrictNewer = cloudMs !== localMs && (cloudMs > 0 || localMs > 0);
     merged[id] = {
-      personalNote: newer.personalNote || (cloud.personalNote || local.personalNote || ''),
+      personalNote: hasStrictNewer
+        ? newer.personalNote
+        : newer.personalNote || cloud.personalNote || local.personalNote || '',
       alreadyOwned: Boolean(cloud.alreadyOwned || local.alreadyOwned),
       experienceLogs: mergedLogs,
       updatedAt: newer.updatedAt || cloud.updatedAt || local.updatedAt || new Date().toISOString(),
@@ -256,13 +259,20 @@ export async function syncAllLibraryMetaToFirestore(
 ): Promise<{ ok: boolean; syncedCount: number }> {
   if (!canSyncForUid(uid)) return { ok: false, syncedCount: 0 };
   let syncedCount = 0;
+  let failedCount = 0;
   for (const [productId, meta] of Object.entries(normalizeLibraryMetadataMap(map))) {
     const res = await syncLibraryMetaToFirestore(uid, productId, meta);
-    if (!res.ok) continue;
+    if (!res.ok) {
+      failedCount += 1;
+      continue;
+    }
     syncedCount += 1;
     for (const log of meta.experienceLogs || []) {
-      await syncExperienceLogAddToFirestore(uid, productId, log, meta);
+      const logRes = await syncExperienceLogAddToFirestore(uid, productId, log, meta);
+      if (!logRes.ok) {
+        failedCount += 1;
+      }
     }
   }
-  return { ok: true, syncedCount };
+  return { ok: failedCount === 0, syncedCount };
 }

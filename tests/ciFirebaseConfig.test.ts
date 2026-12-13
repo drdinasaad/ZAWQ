@@ -155,14 +155,36 @@ describe('CI Firebase Configuration Strategy', () => {
     const buildIdx = workflow.indexOf('bun run build');
     const testIdx = workflow.indexOf('bun run test');
     const e2eIdx = workflow.indexOf('bun run test:e2e');
+    const firestoreRulesIdx = workflow.indexOf('bun run test:rules:prod && bun run test:rules:draft');
+    const storageRulesIdx = workflow.indexOf('bun run test:rules:storage');
+    const storageIntIdx = workflow.indexOf('bun run test:integration:storage');
     assert.ok(genIdx > 0, 'CI workflow must invoke generate-ci-firebase-config.mjs');
-    assert.ok(genIdx < lintIdx && lintIdx < buildIdx && buildIdx < testIdx && testIdx < e2eIdx);
+    assert.ok(
+      genIdx < lintIdx &&
+        lintIdx < buildIdx &&
+        buildIdx < testIdx &&
+        testIdx < firestoreRulesIdx &&
+        firestoreRulesIdx < storageRulesIdx &&
+        storageRulesIdx < e2eIdx &&
+        e2eIdx < storageIntIdx
+    );
     assert.match(workflow, /rm -f firebase-applet-config\.json/);
     assert.match(
       workflow,
       /firebase emulators:exec --only firestore --project demo-zawq-ci-nonprod "bun run test:e2e"/
     );
     assert.equal(workflow.includes(PRODUCTION_PROJECT_ID), false);
+
+    const firebaseJson = JSON.parse(
+      fs.readFileSync(path.resolve(process.cwd(), 'firebase.json'), 'utf8')
+    ) as {
+      storage?: { rules?: string };
+      emulators?: { auth?: { port?: number }; firestore?: { port?: number }; storage?: { port?: number } };
+    };
+    assert.equal(firebaseJson.storage?.rules, 'storage.rules');
+    assert.equal(firebaseJson.emulators?.auth?.port, 9099);
+    assert.equal(firebaseJson.emulators?.firestore?.port, 8080);
+    assert.equal(firebaseJson.emulators?.storage?.port, 9199);
   });
 
   it('enforces non-production Firebase isolation and CI emulator requirement in playwright.config.ts', () => {

@@ -62,6 +62,7 @@ import {
   validatePostImageFile,
   uploadPostImageToStorage,
   deletePostImageFromStorageByUrl,
+  deletePostImageFromStorageByPath,
 } from '../services/postImageUploadService';
 import type { TasteDNAProfile } from '../services/tasteDnaService';
 import { useAuth } from '../contexts/AuthContext';
@@ -330,6 +331,9 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
     }
     const check = validatePostImageFile(file);
     if (!check.ok) {
+      revokePreviewBlobUrl(newPostPreviewImage);
+      setNewPostImageFile(null);
+      setNewPostPreviewImage(null);
       setNewPostImageError(isAr ? check.errorAr || check.errorEn || null : check.errorEn || null);
       return;
     }
@@ -964,11 +968,19 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       onOpenAuth?.();
       return;
     }
-    if (!ensureVerifiedSocialActor()) return;
+    if (!ensureVerifiedSocialActor()) {
+      setCreatePostError(
+        isAr
+          ? 'يرجى تأكيد بريدكِ الإلكتروني أولاً لتتمكني من النشر.'
+          : 'Please verify your email first before publishing.'
+      );
+      return;
+    }
 
     setIsPublishingPost(true);
     const postId = `post-${Date.now()}`;
     let uploadedAfterImageUrl: string | undefined;
+    let uploadedAfterImagePath: string | undefined;
 
     if (newPostImageFile) {
       setNewPostUploadProgress(5);
@@ -987,6 +999,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
         return;
       }
       uploadedAfterImageUrl = uploadRes.url;
+      uploadedAfterImagePath = uploadRes.storagePath;
     }
 
     const matchedProd =
@@ -1002,6 +1015,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       // Server rules enforce isVerified == false on client post creation (admin-only badge).
       isVerified: false,
       timestamp: isAr ? 'الآن' : 'Just now',
+      createdAtMs: Date.now(),
       productId: matchedProd.id,
       productName: matchedProd.name,
       productBrand: matchedProd.brand,
@@ -1033,7 +1047,9 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
     setIsPublishingPost(false);
     setNewPostUploadProgress(null);
     if (!res.ok) {
-      if (uploadedAfterImageUrl) {
+      if (uploadedAfterImagePath) {
+        void deletePostImageFromStorageByPath(uploadedAfterImagePath);
+      } else if (uploadedAfterImageUrl) {
         void deletePostImageFromStorageByUrl(uploadedAfterImageUrl);
       }
       setCreatePostError(
@@ -2514,6 +2530,8 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
         language={language}
         onClose={() => {
           if (!isPublishingPost) {
+            setCreatePostError(null);
+            setNewPostImageError(null);
             setIsCreatePostOpen(false);
           }
         }}

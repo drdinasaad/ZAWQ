@@ -11,15 +11,21 @@ import {
 
 class InMemoryAdminCleanupBackend implements AdminCleanupBackend {
   public docs = new Map<string, Record<string, unknown>>();
+  public storageFiles = new Set<string>();
   public authUsers = new Set<string>();
   public serverClockMs = 1_750_000_000_000;
   public failAtPathPrefix: string | null = null;
+  public failStoragePrefix: string | null = null;
   public failAuthWithCode: string | null = null;
   public failWithIamPermissionDenied = false;
   public deleteAuthCalls: string[] = [];
 
   seedDoc(docPath: string, data: Record<string, unknown>): void {
     this.docs.set(docPath, { ...data });
+  }
+
+  seedStorageFile(objectPath: string): void {
+    this.storageFiles.add(objectPath);
   }
 
   private assertIamAvailable(): void {
@@ -160,6 +166,21 @@ class InMemoryAdminCleanupBackend implements AdminCleanupBackend {
       throw err;
     }
     this.authUsers.delete(uid);
+  }
+
+  async deleteStoragePrefix(prefix: string): Promise<number> {
+    this.assertIamAvailable();
+    if (this.failStoragePrefix && prefix.startsWith(this.failStoragePrefix)) {
+      throw new Error(`Simulated storage cleanup failure at ${prefix}`);
+    }
+    let deleted = 0;
+    for (const objectPath of Array.from(this.storageFiles)) {
+      if (objectPath.startsWith(prefix)) {
+        this.storageFiles.delete(objectPath);
+        deleted += 1;
+      }
+    }
+    return deleted;
   }
 
   serverTimestampValue(): unknown {
@@ -360,6 +381,9 @@ test('Server Deletion 5-10: recursive descendant cleanup, failure isolation, tom
     authorUid: strangerUid,
   });
   backend.seedDoc(`feed_posts/post_stranger/comments/c_theirs/likes/${uid}`, { uid });
+  backend.seedStorageFile(`feed_posts/${uid}/post_owned/photo-1.jpg`);
+  backend.seedStorageFile(`feed_posts/${uid}/post_owned/photo-2.webp`);
+  backend.seedStorageFile(`feed_posts/${strangerUid}/post_stranger/photo-keep.jpg`);
 
   const app = createApp({
     now: () => fixedNowMs,
@@ -384,6 +408,7 @@ test('Server Deletion 5-10: recursive descendant cleanup, failure isolation, tom
     const partialJson = await rPartial.json();
     assert.equal(partialJson.error, 'ACCOUNT_CLEANUP_FAILED');
     assert.equal(partialJson.firestoreCleanupCompleted, false);
+    assert.equal(partialJson.storageCleanupCompleted, false);
     assert.equal(partialJson.authDeleted, false);
     assert.equal(backend.deleteAuthCalls.length, 0);
     assert.ok(backend.authUsers.has(uid));
@@ -392,8 +417,28 @@ test('Server Deletion 5-10: recursive descendant cleanup, failure isolation, tom
     const firstRequestedAt = midTombstone?.requestedAt;
     assert.ok(firstRequestedAt);
 
-    // 2. Clear Firestore failure, simulate Auth failure -> cleanup finishes, tombstone advances to auth_pending
+    // 1b. Clear Firestore failure, simulate Storage failure -> preserves Auth & keeps cleanup_pending tombstone
     backend.failAtPathPrefix = null;
+    backend.failStoragePrefix = `feed_posts/${uid}/`;
+    const rStorageFail = await fetch(`${baseUrl}/api/account/delete`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer tok.full.jwt',
+      },
+      body: '{}',
+    });
+    assert.equal(rStorageFail.status, 500);
+    const storageFailJson = await rStorageFail.json();
+    assert.equal(storageFailJson.error, 'ACCOUNT_CLEANUP_FAILED');
+    assert.equal(storageFailJson.storageCleanupCompleted, false);
+    assert.equal(storageFailJson.authDeleted, false);
+    assert.ok(backend.authUsers.has(uid));
+    assert.ok(backend.storageFiles.has(`feed_posts/${uid}/post_owned/photo-1.jpg`));
+    assert.ok(backend.storageFiles.has(`feed_posts/${strangerUid}/post_stranger/photo-keep.jpg`));
+
+    // 2. Clear Storage failure, simulate Auth failure -> Storage & Firestore cleanup finish, tombstone advances to auth_pending
+    backend.failStoragePrefix = null;
     backend.failAuthWithCode = 'auth/internal-error';
     const rAuthFail = await fetch(`${baseUrl}/api/account/delete`, {
       method: 'POST',
@@ -407,9 +452,13 @@ test('Server Deletion 5-10: recursive descendant cleanup, failure isolation, tom
     const authFailJson = await rAuthFail.json();
     assert.equal(authFailJson.error, 'AUTH_DELETE_FAILED');
     assert.equal(authFailJson.firestoreCleanupCompleted, true);
+    assert.equal(authFailJson.storageCleanupCompleted, true);
     assert.equal(authFailJson.authDeleted, false);
     assert.equal(authFailJson.tombstoneStatus, 'auth_pending');
     assert.ok(backend.authUsers.has(uid));
+    assert.equal(backend.storageFiles.has(`feed_posts/${uid}/post_owned/photo-1.jpg`), false);
+    assert.equal(backend.storageFiles.has(`feed_posts/${uid}/post_owned/photo-2.webp`), false);
+    assert.ok(backend.storageFiles.has(`feed_posts/${strangerUid}/post_stranger/photo-keep.jpg`));
 
     // All user docs & descendants removed recursively; stranger's intact
     for (const k of backend.docs.keys()) {
@@ -428,6 +477,7 @@ test('Server Deletion 5-10: recursive descendant cleanup, failure isolation, tom
 
     const authPendingTombstone = backend.docs.get(`account_deletions/${uid}`);
     assert.equal(authPendingTombstone?.status, 'auth_pending');
+    assert.equal(authPendingTombstone?.storageCleanupCompleted, true);
     assert.deepEqual(authPendingTombstone?.requestedAt, firstRequestedAt);
     const completedCleanupAt = authPendingTombstone?.completedCleanupAt;
     assert.ok(completedCleanupAt);
@@ -446,6 +496,7 @@ test('Server Deletion 5-10: recursive descendant cleanup, failure isolation, tom
     const retryJson = await rRetry.json();
     assert.equal(retryJson.ok, true);
     assert.equal(retryJson.authDeleted, true);
+    assert.equal(retryJson.storageCleanupCompleted, true);
     assert.equal(backend.authUsers.has(uid), false);
     assert.deepEqual(backend.docs.get(`account_deletions/${uid}`)?.completedCleanupAt, completedCleanupAt);
 

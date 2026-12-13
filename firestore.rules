@@ -676,7 +676,11 @@ service cloud.firestore {
     function isValidFeedImageUrl(val, maxLen) {
       return val is string
         && val.size() <= maxLen
-        && (val.size() == 0 || val.matches('^(https://|/assets/).+'));
+        && (
+          val.size() == 0
+          || val.matches('^(https://|/assets/).+')
+          || val.matches('^http://(127\\.0\\.0\\.1|localhost):9199/v0/b/[a-zA-Z0-9._-]+/o/.+')
+        );
     }
 
     function isValidFeedPostShape(data) {

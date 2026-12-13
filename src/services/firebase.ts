@@ -5,11 +5,13 @@ import {
   GoogleAuthProvider,
   browserLocalPersistence,
   setPersistence,
+  connectAuthEmulator,
 } from 'firebase/auth';
-import { getStorage, FirebaseStorage } from 'firebase/storage';
+import { getStorage, FirebaseStorage, connectStorageEmulator } from 'firebase/storage';
 import {
   getFirestore,
   initializeFirestore,
+  connectFirestoreEmulator,
   Firestore,
   collection,
   getDocs,
@@ -95,6 +97,55 @@ function createFirestoreDb(): Firestore {
 export const db: Firestore = createFirestoreDb();
 export const auth: Auth = getAuth(firebaseApp);
 export const storage: FirebaseStorage = getStorage(firebaseApp);
+
+function maybeConnectLoopbackEmulators(): void {
+  if (!isBrowserRuntime()) return;
+  const host = window.location?.hostname?.toLowerCase() || '';
+  if (host !== '127.0.0.1' && host !== 'localhost') return;
+
+  let optedIn = false;
+  try {
+    const metaEnv = (import.meta as unknown as { env?: Record<string, unknown> }).env;
+    if (metaEnv?.VITE_FIREBASE_USE_EMULATORS === 'true') {
+      optedIn = true;
+    }
+  } catch {
+    // Ignore env read issues
+  }
+  if (!optedIn) {
+    try {
+      optedIn =
+        window.localStorage?.getItem('zawq_use_firebase_emulators') === 'true' ||
+        (window as unknown as { __ZAWQ_USE_FIREBASE_EMULATORS__?: boolean })
+          .__ZAWQ_USE_FIREBASE_EMULATORS__ === true;
+    } catch {
+      optedIn = false;
+    }
+  }
+  if (!optedIn) return;
+
+  const globalFlags = window as unknown as { __ZAWQ_EMULATORS_CONNECTED__?: boolean };
+  if (globalFlags.__ZAWQ_EMULATORS_CONNECTED__) return;
+  globalFlags.__ZAWQ_EMULATORS_CONNECTED__ = true;
+
+  try {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  } catch {
+    // Ignore if already connected during HMR
+  }
+  try {
+    connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  } catch {
+    // Ignore if already connected during HMR
+  }
+  try {
+    connectStorageEmulator(storage, '127.0.0.1', 9199);
+  } catch {
+    // Ignore if already connected during HMR
+  }
+}
+
+maybeConnectLoopbackEmulators();
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

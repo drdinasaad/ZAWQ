@@ -58,10 +58,16 @@ jobs:
         run: bun run test
 
       - name: Run Firestore Security Rules tests against local emulator
-        run: bun run test:rules
+        run: bun run test:rules:prod && bun run test:rules:draft
+
+      - name: Run Firebase Storage Security Rules tests against local emulator
+        run: bun run test:rules:storage
 
       - name: Run Browser E2E tests (Playwright against local Firestore emulator)
         run: firebase emulators:exec --only firestore --project demo-zawq-ci-nonprod "bun run test:e2e"
+
+      - name: Run Real Storage Upload Integration Tests (Auth + Firestore + Storage Emulators)
+        run: bun run test:integration:storage
 
       - name: Clean up temporary CI Firebase config
         if: always() && steps.ci_firebase_config.outputs.created == 'true'

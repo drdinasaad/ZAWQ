@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { App, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { Auth, DecodedIdToken, getAuth } from 'firebase-admin/auth';
 import { Firestore, getFirestore } from 'firebase-admin/firestore';
+import { Storage, getStorage } from 'firebase-admin/storage';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,6 +16,7 @@ export const PRIMARY_ADMIN_EMAIL = 'dinasaad808@gmail.com';
 interface FirebaseAppletConfig {
   projectId?: string;
   firestoreDatabaseId?: string;
+  storageBucket?: string;
 }
 
 function readAppletConfigFile(): FirebaseAppletConfig | null {
@@ -84,8 +86,23 @@ function loadConfiguredDatabaseId(explicitDatabaseId?: string): string {
   return assertValidAdminDatabaseId(override || envDbId || fileDbId);
 }
 
+function loadConfiguredStorageBucket(explicitBucket?: string): string {
+  const override = typeof explicitBucket === 'string' ? explicitBucket.trim() : '';
+  const envBucket = (
+    process.env.FIREBASE_STORAGE_BUCKET ||
+    process.env.STORAGE_BUCKET ||
+    ''
+  ).trim();
+  const fileConfig = readAppletConfigFile();
+  const fileBucket =
+    typeof fileConfig?.storageBucket === 'string' ? fileConfig.storageBucket.trim() : '';
+  const projectId = loadConfiguredProjectId();
+  return override || envBucket || fileBucket || `${projectId}.firebasestorage.app`;
+}
+
 let cachedAdminApp: App | null = null;
 let cachedAdminAuth: Auth | null = null;
+let cachedAdminStorage: Storage | null = null;
 const cachedAdminFirestores = new Map<string, Firestore>();
 
 export function getFirebaseAdminProjectId(): string {
@@ -96,13 +113,20 @@ export function getConfiguredFirestoreDatabaseId(explicitDatabaseId?: string): s
   return loadConfiguredDatabaseId(explicitDatabaseId);
 }
 
+export function getConfiguredStorageBucket(explicitBucket?: string): string {
+  return loadConfiguredStorageBucket(explicitBucket);
+}
+
 export function getFirebaseAdminApp(): App {
   if (cachedAdminApp) {
     return cachedAdminApp;
   }
 
   const projectId = loadConfiguredProjectId();
-  cachedAdminApp = getApps().length ? getApp() : initializeApp({ projectId });
+  const storageBucket = loadConfiguredStorageBucket();
+  cachedAdminApp = getApps().length
+    ? getApp()
+    : initializeApp({ projectId, storageBucket });
   return cachedAdminApp;
 }
 
@@ -112,6 +136,14 @@ export function getFirebaseAdminAuth(): Auth {
   }
   cachedAdminAuth = getAuth(getFirebaseAdminApp());
   return cachedAdminAuth;
+}
+
+export function getFirebaseAdminStorage(): Storage {
+  if (cachedAdminStorage) {
+    return cachedAdminStorage;
+  }
+  cachedAdminStorage = getStorage(getFirebaseAdminApp());
+  return cachedAdminStorage;
 }
 
 /**

@@ -30,6 +30,7 @@ import {
   INITIAL_FEED_POSTS,
   buildModeratedPostDocPayload,
   mergeModerationStates,
+  sortFeedPostsChronologically,
 } from '../src/services/feedService';
 import { INITIAL_PRODUCTS } from '../src/data/products';
 import { resolveCanonicalProductId } from '../src/services/productIdentity';
@@ -75,6 +76,30 @@ describe('Phase 1 MVP Persistence — Media, Shelves, Library Meta, Taste DNA, M
     const longMerchantUrl = 'https://www.amazon.eg/dp/B08N5WRWNW?' + 'q=1&'.repeat(160);
     assert.ok(longMerchantUrl.length > 600);
     assert.equal(classifyMerchantUrl(longMerchantUrl), 'invalid');
+
+    const emulatorDownloadUrl =
+      'http://127.0.0.1:9199/v0/b/demo-zawq-ci-nonprod.firebasestorage.app/o/feed_posts%2Fu1%2Fp1%2Fpic.jpg?alt=media&token=emu-tok';
+    const prevStorageHost = process.env.FIREBASE_STORAGE_EMULATOR_HOST;
+    try {
+      delete process.env.FIREBASE_STORAGE_EMULATOR_HOST;
+      assert.equal(sanitizeUploadedPostImageUrl(emulatorDownloadUrl), '');
+      assert.equal(isFirebaseStorageDownloadUrl(emulatorDownloadUrl), false);
+
+      process.env.FIREBASE_STORAGE_EMULATOR_HOST = '127.0.0.1:9199';
+      assert.equal(sanitizeUploadedPostImageUrl(emulatorDownloadUrl), emulatorDownloadUrl);
+      assert.equal(isFirebaseStorageDownloadUrl(emulatorDownloadUrl), true);
+      assert.equal(
+        sanitizeUploadedPostImageUrl('http://127.0.0.1:3000/fake-local.jpg'),
+        ''
+      );
+      assert.equal(classifyMerchantUrl(emulatorDownloadUrl), 'invalid');
+    } finally {
+      if (prevStorageHost === undefined) {
+        delete process.env.FIREBASE_STORAGE_EMULATOR_HOST;
+      } else {
+        process.env.FIREBASE_STORAGE_EMULATOR_HOST = prevStorageHost;
+      }
+    }
   });
 
   it('sanitizes custom shelves and merges cloud + local shelves without leaking starter mock shelves', () => {
@@ -386,5 +411,38 @@ describe('Phase 1 MVP Persistence — Media, Shelves, Library Meta, Taste DNA, M
     const mod2Idx = deletedPaths.indexOf('users/u1/moderated_posts/post-2');
     const userIdx = deletedPaths.indexOf('users/u1');
     assert.ok(mod1Idx !== -1 && mod2Idx !== -1 && userIdx > mod1Idx && userIdx > mod2Idx);
+  });
+
+  it('sorts feed posts chronologically newest-first and honors explicit cleared personal notes on newer device', () => {
+    const sorted = sortFeedPostsChronologically([
+      { ...INITIAL_FEED_POSTS[0], id: 'post-1', createdAtMs: 1_700_000_000_000 },
+      { ...INITIAL_FEED_POSTS[1], id: 'post-2', createdAtMs: 1_700_000_100_000 },
+      { ...INITIAL_FEED_POSTS[2], id: 'post-1765600000000', createdAtMs: 1_765_600_000_000 },
+    ]);
+    assert.deepEqual(
+      sorted.map((p) => p.id),
+      ['post-1765600000000', 'post-2', 'post-1']
+    );
+
+    const clearedNoteMerge = mergeCloudAndLocalLibraryMeta(
+      {
+        'lrp-cicaplast': {
+          personalNote: '',
+          alreadyOwned: true,
+          experienceLogs: [],
+          updatedAt: '2026-06-05T10:00:00.000Z',
+        },
+      },
+      {
+        'lrp-cicaplast': {
+          personalNote: 'Stale note from older device',
+          alreadyOwned: true,
+          experienceLogs: [],
+          updatedAt: '2026-06-01T10:00:00.000Z',
+        },
+      }
+    );
+    const canonicalCicaplast = resolveCanonicalProductId('lrp-cicaplast');
+    assert.equal(clearedNoteMerge[canonicalCicaplast].personalNote, '');
   });
 });
