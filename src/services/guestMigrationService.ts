@@ -250,6 +250,9 @@ export async function migrateGuestDataToAccount(params: {
   uid: string;
   mode: 'merge' | 'keep_separate';
   pushRanksToCloud?: (ranksToPush: Record<string, ProductStatus>) => Promise<{ ok: boolean; error?: string }>;
+  pushShelvesToCloud?: (shelvesToPush: CustomShelf[]) => Promise<{ ok: boolean; error?: string }>;
+  pushLibraryMetaToCloud?: (metaToPush: LibraryMetadataMap) => Promise<{ ok: boolean; error?: string }>;
+  pushTasteDnaToCloud?: (dnaToPush: TasteDNAProfile) => Promise<{ ok: boolean; error?: string }>;
   storage?: StorageLike | null;
   nowMs?: number;
 }): Promise<GuestMigrationResult> {
@@ -299,6 +302,9 @@ export async function migrateGuestDataToAccount(params: {
 
   const targetScope = resolveUserScope(uid);
   const migratedRanksToCloud: Record<string, ProductStatus> = {};
+  const migratedShelvesToCloud: CustomShelf[] = [];
+  const migratedMetaToCloud: LibraryMetadataMap = {};
+  let migratedTasteDnaProfile: TasteDNAProfile | null = null;
   let migratedRanksCount = 0;
   let migratedShelvesCount = 0;
   let migratedMetaCount = 0;
@@ -356,6 +362,7 @@ export async function migrateGuestDataToAccount(params: {
         continue;
       }
       mergedShelves.push(shelf);
+      migratedShelvesToCloud.push(shelf);
       seenShelfIds.add(shelf.id);
       migratedShelvesCount += 1;
     }
@@ -378,6 +385,7 @@ export async function migrateGuestDataToAccount(params: {
       const tEntry = nextMeta[canonical];
       if (!tEntry) {
         nextMeta[canonical] = gEntry;
+        migratedMetaToCloud[canonical] = gEntry;
         migratedMetaCount += 1;
         continue;
       }
@@ -394,13 +402,15 @@ export async function migrateGuestDataToAccount(params: {
       const gNote = gEntry.personalNote?.trim() || '';
       const mergedNote = tNote || gNote;
       if (addedLog || mergedOwned !== tEntry.alreadyOwned || (!tNote && gNote)) {
-        nextMeta[canonical] = {
+        const mergedEntry = {
           ...tEntry,
           personalNote: mergedNote,
           alreadyOwned: mergedOwned,
           experienceLogs: Array.from(logsById.values()),
           updatedAt: nowIso,
         };
+        nextMeta[canonical] = mergedEntry;
+        migratedMetaToCloud[canonical] = mergedEntry;
         migratedMetaCount += 1;
       } else {
         skippedCount += 1;
@@ -435,16 +445,13 @@ export async function migrateGuestDataToAccount(params: {
       };
     }
     if (targetBlank || (!Number.isNaN(guestTs) && guestTs > (Number.isNaN(targetTs) ? 0 : targetTs))) {
-      writeScopedJson(
-        targetScope,
-        USER_SCOPED_KEYS.TASTE_DNA,
-        {
-          ...DEFAULT_TASTE_DNA,
-          ...guestDna,
-          budgetMaxEgp: normalizeBudgetMaxEgp(guestDna.budgetMaxEgp),
-        },
-        storage
-      );
+      const mergedDna: TasteDNAProfile = {
+        ...DEFAULT_TASTE_DNA,
+        ...guestDna,
+        budgetMaxEgp: normalizeBudgetMaxEgp(guestDna.budgetMaxEgp),
+      };
+      writeScopedJson(targetScope, USER_SCOPED_KEYS.TASTE_DNA, mergedDna, storage);
+      migratedTasteDnaProfile = mergedDna;
       migratedTasteDna = true;
     } else {
       skippedCount += 1;
@@ -478,17 +485,44 @@ export async function migrateGuestDataToAccount(params: {
     }
   }
 
-  // 6. Push migrated ranks to Firestore BEFORE deleting guest data
+  // 6. Push migrated records to Firestore BEFORE deleting guest data
   let cloudSynced = true;
   let cloudError: string | undefined;
+  const recordCloudFailure = (errMsg?: string) => {
+    cloudSynced = false;
+    if (!cloudError && errMsg) cloudError = errMsg;
+  };
+
   if (Object.keys(migratedRanksToCloud).length > 0 && params.pushRanksToCloud) {
     try {
       const pushRes = await params.pushRanksToCloud(migratedRanksToCloud);
-      cloudSynced = Boolean(pushRes.ok);
-      cloudError = pushRes.error;
+      if (!pushRes.ok) recordCloudFailure(pushRes.error || 'Ranks sync failed');
     } catch (err) {
-      cloudSynced = false;
-      cloudError = err instanceof Error ? err.message : 'Cloud sync error';
+      recordCloudFailure(err instanceof Error ? err.message : 'Cloud sync error');
+    }
+  }
+  if (migratedShelvesToCloud.length > 0 && params.pushShelvesToCloud) {
+    try {
+      const pushRes = await params.pushShelvesToCloud(migratedShelvesToCloud);
+      if (!pushRes.ok) recordCloudFailure(pushRes.error || 'Shelves sync failed');
+    } catch (err) {
+      recordCloudFailure(err instanceof Error ? err.message : 'Shelves sync error');
+    }
+  }
+  if (Object.keys(migratedMetaToCloud).length > 0 && params.pushLibraryMetaToCloud) {
+    try {
+      const pushRes = await params.pushLibraryMetaToCloud(migratedMetaToCloud);
+      if (!pushRes.ok) recordCloudFailure(pushRes.error || 'Library metadata sync failed');
+    } catch (err) {
+      recordCloudFailure(err instanceof Error ? err.message : 'Library metadata sync error');
+    }
+  }
+  if (migratedTasteDnaProfile && params.pushTasteDnaToCloud) {
+    try {
+      const pushRes = await params.pushTasteDnaToCloud(migratedTasteDnaProfile);
+      if (!pushRes.ok) recordCloudFailure(pushRes.error || 'Taste DNA sync failed');
+    } catch (err) {
+      recordCloudFailure(err instanceof Error ? err.message : 'Taste DNA sync error');
     }
   }
 

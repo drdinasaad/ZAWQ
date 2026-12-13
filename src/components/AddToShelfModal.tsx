@@ -3,6 +3,8 @@ import { X, Bookmark, Plus, Check, FolderPlus, Sparkles } from 'lucide-react';
 import { Product } from '../types';
 import { CustomShelf, zawqStore } from '../services/store';
 import { sanitizeImageUrl } from '../services/catalogSanitizer';
+import { isProductIdInListOrAlias } from '../services/productIdentity';
+import type { ShelfMutationEvent } from '../services/shelvesSyncService';
 
 interface AddToShelfModalProps {
   isOpen: boolean;
@@ -12,6 +14,7 @@ interface AddToShelfModalProps {
   language: 'en' | 'ar';
   theme: 'dark' | 'light';
   onShelfUpdated: () => void;
+  onShelfMutation?: (event: ShelfMutationEvent) => void;
 }
 
 export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
@@ -22,6 +25,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
   language,
   theme,
   onShelfUpdated,
+  onShelfMutation,
 }) => {
   const isDark = theme === 'dark';
   const [isCreatingShelf, setIsCreatingShelf] = useState(false);
@@ -31,11 +35,18 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
   if (!isOpen || !product) return null;
 
   const handleToggleProductInShelf = (shelf: CustomShelf) => {
-    const isIncluded = shelf.productIds.includes(product.id);
+    const isIncluded = isProductIdInListOrAlias(shelf.productIds, product.id);
     if (isIncluded) {
       zawqStore.removeProductFromShelf(shelf.id, product.id);
+      onShelfMutation?.({ type: 'remove_item', shelfId: shelf.id, productId: product.id });
     } else {
       zawqStore.addProductToShelf(shelf.id, product.id);
+      onShelfMutation?.({
+        type: 'add_item',
+        shelfId: shelf.id,
+        productId: product.id,
+        shelfSnapshot: shelf,
+      });
     }
     onShelfUpdated();
   };
@@ -45,6 +56,12 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
     if (!newShelfName.trim()) return;
     const shelf = zawqStore.createShelf(newShelfName.trim(), newShelfDesc.trim(), product.imageUrl);
     zawqStore.addProductToShelf(shelf.id, product.id);
+    const updatedShelf =
+      zawqStore.getShelves().find((s) => s.id === shelf.id) || {
+        ...shelf,
+        productIds: [product.id],
+      };
+    onShelfMutation?.({ type: 'create', shelf: updatedShelf });
     setNewShelfName('');
     setNewShelfDesc('');
     setIsCreatingShelf(false);
@@ -173,7 +190,7 @@ export const AddToShelfModal: React.FC<AddToShelfModalProps> = ({
             </div>
           ) : (
             shelves.map((shelf) => {
-              const isIncluded = shelf.productIds.includes(product.id);
+              const isIncluded = isProductIdInListOrAlias(shelf.productIds, product.id);
               return (
                 <div
                   key={shelf.id}

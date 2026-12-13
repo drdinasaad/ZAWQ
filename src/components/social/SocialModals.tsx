@@ -38,6 +38,8 @@ interface CreatePostModalProps {
   dislikedAspects: string;
   reviewText: string;
   previewImage: string | null;
+  uploadProgress?: number | null;
+  imageError?: string | null;
   isSponsored: boolean;
   isSubmitting: boolean;
   errorMessage: string | null;
@@ -55,6 +57,7 @@ interface CreatePostModalProps {
   onChangeDislikedAspects: (v: string) => void;
   onChangeReviewText: (v: string) => void;
   onChangePreviewImage: (dataUrl: string | null) => void;
+  onSelectImageFile?: (file: File | null) => void;
   onChangeIsSponsored: (v: boolean) => void;
   onSubmit: (e: React.FormEvent) => void;
 }
@@ -72,6 +75,8 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   dislikedAspects,
   reviewText,
   previewImage,
+  uploadProgress = null,
+  imageError = null,
   isSponsored,
   isSubmitting,
   errorMessage,
@@ -89,6 +94,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   onChangeDislikedAspects,
   onChangeReviewText,
   onChangePreviewImage,
+  onSelectImageFile,
   onChangeIsSponsored,
   onSubmit,
 }) => {
@@ -106,8 +112,13 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     : products;
 
   const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const file = e.target.files?.[0] || null;
+    e.target.value = '';
     if (!file) return;
+    if (onSelectImageFile) {
+      onSelectImageFile(file);
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
@@ -361,26 +372,60 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
           </div>
 
           {/* Optional Image Upload Preview */}
-          <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#FAF8F4] border border-[#E5DFD3]">
-            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0A1128] cursor-pointer font-arabic">
-              <Camera className="w-4 h-4 text-[#8C6D1F]" />
-              <span>{isAr ? 'إرفاق صورة للتجربة (اختياري)' : 'Attach experience photo (optional)'}</span>
-              <input type="file" accept="image/*" onChange={handleImageSelect} className="hidden" />
-            </label>
-            {previewImage && (
-              <div className="flex items-center gap-2">
-                <img
-                  src={previewImage}
-                  alt="Preview"
-                  className="w-10 h-10 rounded-lg object-cover border border-[#D4AF37]"
+          <div className="p-3 rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0A1128] cursor-pointer font-arabic">
+                <Camera className="w-4 h-4 text-[#8C6D1F]" />
+                <span>{isAr ? 'إرفاق صورة للتجربة (اختياري، حد أقصى 5 ميجابايت)' : 'Attach experience photo (optional, max 5 MB)'}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleImageSelect}
+                  disabled={isSubmitting}
+                  className="hidden"
                 />
-                <button
-                  type="button"
-                  onClick={() => onChangePreviewImage(null)}
-                  className="text-xs font-bold text-rose-600 hover:underline cursor-pointer font-arabic"
-                >
-                  {isAr ? 'إزالة' : 'Remove'}
-                </button>
+              </label>
+              {previewImage && (
+                <div className="flex items-center gap-2">
+                  <img
+                    src={previewImage}
+                    alt="Preview"
+                    className="w-12 h-12 rounded-lg object-cover border border-[#D4AF37]"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => {
+                      if (onSelectImageFile) {
+                        onSelectImageFile(null);
+                      } else {
+                        onChangePreviewImage(null);
+                      }
+                    }}
+                    className="text-xs font-bold text-rose-600 hover:underline disabled:opacity-40 cursor-pointer font-arabic"
+                  >
+                    {isAr ? 'إزالة' : 'Remove'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {imageError && (
+              <p className="text-[11px] font-semibold text-rose-600 font-arabic">{imageError}</p>
+            )}
+
+            {typeof uploadProgress === 'number' && uploadProgress >= 0 && uploadProgress < 100 && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#8C6D1F] font-arabic">
+                  <span>{isAr ? 'جاري رفع الصورة...' : 'Uploading photo...'}</span>
+                  <span className="font-mono tabular-nums">{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-[#E5DFD3] overflow-hidden">
+                  <div
+                    className="h-full bg-[#D4AF37] transition-all duration-150"
+                    style={{ width: `${Math.min(100, Math.max(0, uploadProgress))}%` }}
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -401,7 +446,8 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 min-h-[42px] py-2.5 rounded-full border border-[#E5DFD3] bg-[#FAF8F4] text-[#0A1128] font-bold text-xs cursor-pointer font-arabic"
+              disabled={isSubmitting}
+              className="flex-1 min-h-[42px] py-2.5 rounded-full border border-[#E5DFD3] bg-[#FAF8F4] text-[#0A1128] font-bold text-xs disabled:opacity-50 cursor-pointer font-arabic"
             >
               {isAr ? 'إلغاء' : 'Cancel'}
             </button>
@@ -411,7 +457,11 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               className="flex-[2] min-h-[42px] py-2.5 rounded-full bg-[#D4AF37] text-[#0A1128] font-bold text-xs sm:text-sm hover:brightness-105 disabled:opacity-50 cursor-pointer font-arabic shadow-sm"
             >
               {isSubmitting
-                ? isAr
+                ? typeof uploadProgress === 'number' && uploadProgress < 100
+                  ? isAr
+                    ? `جاري رفع الصورة (${uploadProgress}%)...`
+                    : `Uploading (${uploadProgress}%)...`
+                  : isAr
                   ? 'جاري النشر...'
                   : 'Publishing...'
                 : isAr

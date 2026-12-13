@@ -1,0 +1,40 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedInVerified() {
+      return request.auth != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedInVerified()
+        && request.auth.token.email == 'eng.abobakr9696@gmail.com';
+    }
+
+    function isValidPostImageUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType != null
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    // Community feed review photos uploaded by verified users under their own UID folder
+    match /feed_posts/{uid}/{postId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isSignedInVerified()
+        && request.auth.uid == uid
+        && postId.matches('^[a-zA-Z0-9_-]{1,128}$')
+        && fileName.matches('^[a-zA-Z0-9._-]{1,128}$')
+        && isValidPostImageUpload();
+      allow delete: if isSignedInVerified()
+        && (request.auth.uid == uid || isAdmin());
+    }
+
+    // Default deny for all other storage paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

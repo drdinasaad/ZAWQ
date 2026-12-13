@@ -118,10 +118,39 @@ import {
   StorageScope,
   USER_SCOPED_KEYS,
   readScopedJson,
+  readScopedString,
   resolveUserScope,
   setActiveStorageScope,
   writeScopedJson,
 } from './services/userStorage';
+import {
+  ShelfMutationEvent,
+  addShelfItemInFirestore,
+  deleteUserShelfInFirestore,
+  fetchUserShelvesFromFirestore,
+  mergeCloudAndLocalShelves,
+  removeShelfItemInFirestore,
+  syncAllShelvesToFirestore,
+  updateUserShelfInFirestore,
+  upsertUserShelfInFirestore,
+} from './services/shelvesSyncService';
+import {
+  fetchUserLibraryMetaFromFirestore,
+  mergeCloudAndLocalLibraryMeta,
+  syncAllLibraryMetaToFirestore,
+  syncExperienceLogAddToFirestore,
+  syncExperienceLogDeleteToFirestore,
+  syncLibraryMetaToFirestore,
+} from './services/libraryMetaSyncService';
+import {
+  fetchDailyDismissalsFromFirestore,
+  fetchTasteDnaFromFirestore,
+  hasTastePersonalizationSignals,
+  mergeCloudAndLocalTasteDna,
+  resetTasteDnaInFirestore,
+  syncDailyDismissalToFirestore,
+  syncTasteDnaToFirestore,
+} from './services/tasteDnaSyncService';
 import {
   LegacyMigrationReport,
   dismissLegacyReviewForUser,
@@ -732,6 +761,8 @@ export default function App() {
   }));
   const tasteDna =
     tasteDnaState.scope === activeScope ? tasteDnaState.data : loadTasteDNA(activeScope);
+  const tasteDnaRef = useRef<ScopedValue<TasteDNAProfile>>(tasteDnaState);
+  tasteDnaRef.current = tasteDnaState;
 
   const [isTasteOnboardingOpen, setIsTasteOnboardingOpen] = useState(false);
   const [isEducationOpen, setIsEducationOpen] = useState(false);
@@ -786,7 +817,9 @@ export default function App() {
     libraryDirtyScopeRef.current = null;
 
     setRanksState({ scope: activeScope, data: loadUserRanksForScope(activeScope) });
-    setTasteDnaState({ scope: activeScope, data: loadTasteDNA(activeScope) });
+    const resetDna = loadTasteDNA(activeScope);
+    tasteDnaRef.current = { scope: activeScope, data: resetDna };
+    setTasteDnaState({ scope: activeScope, data: resetDna });
     setDismissedDailyState({ scope: activeScope, data: loadDismissedDailyIds(activeScope) });
     setLibraryMetaState({ scope: activeScope, data: loadAllLibraryMeta(activeScope) });
     setShelvesState({ scope: activeScope, data: zawqStore.getShelves() });
@@ -907,6 +940,112 @@ export default function App() {
     return () => window.removeEventListener('online', tryFlush);
   }, [authLoading, activeUid, profileSyncedToFirestore, flushPendingLibraryForUid]);
 
+  // Hydrate personal shelves, library metadata, Taste DNA, and daily dismissals from Firestore once profile is ready
+  useEffect(() => {
+    if (authLoading || !activeUid || !profileSyncedToFirestore) {
+      return;
+    }
+
+    let cancelled = false;
+    const targetUid = activeUid;
+    const targetScope = resolveUserScope(targetUid);
+
+    async function hydratePersonalWorkspace() {
+      const [shelvesRes, metaRes, dnaRes, dailyRes] = await Promise.allSettled([
+        fetchUserShelvesFromFirestore(targetUid),
+        fetchUserLibraryMetaFromFirestore(targetUid),
+        fetchTasteDnaFromFirestore(targetUid),
+        fetchDailyDismissalsFromFirestore(targetUid),
+      ]);
+
+      if (cancelled || activeScopeRef.current !== targetScope) return;
+
+      // 1. Custom Shelves (guard against auto-pushing uncustomized starter shelves)
+      if (shelvesRes.status === 'fulfilled') {
+        const cloudShelves = shelvesRes.value;
+        const hasExplicitLocalShelves =
+          readScopedString(targetScope, USER_SCOPED_KEYS.CUSTOM_SHELVES) !== null;
+        const localShelves = hasExplicitLocalShelves ? zawqStore.getShelves() : [];
+        const mergedShelves = mergeCloudAndLocalShelves(cloudShelves, localShelves, {
+          preferLocalWhenCloudEmpty: hasExplicitLocalShelves,
+        });
+        if (cloudShelves.length > 0 || hasExplicitLocalShelves) {
+          zawqStore.replaceShelvesForScope(targetScope, mergedShelves);
+          if (activeScopeRef.current === targetScope) {
+            setShelvesState({ scope: targetScope, data: mergedShelves });
+          }
+        }
+        if (cloudShelves.length === 0 && hasExplicitLocalShelves && localShelves.length > 0) {
+          syncAllShelvesToFirestore(targetUid, localShelves).catch((err) =>
+            console.warn('Initial shelves cloud sync note:', err)
+          );
+        }
+      }
+
+      // 2. Library Metadata (notes, owned status, experience logs)
+      if (metaRes.status === 'fulfilled') {
+        const cloudMeta = metaRes.value;
+        const localMeta = loadAllLibraryMeta(targetScope);
+        const mergedMeta = mergeCloudAndLocalLibraryMeta(cloudMeta, localMeta);
+        if (Object.keys(mergedMeta).length > 0) {
+          writeScopedJson(targetScope, USER_SCOPED_KEYS.LIBRARY_META, mergedMeta);
+          if (activeScopeRef.current === targetScope) {
+            setLibraryMetaState({ scope: targetScope, data: mergedMeta });
+          }
+        }
+        if (Object.keys(cloudMeta).length === 0 && Object.keys(localMeta).length > 0) {
+          syncAllLibraryMetaToFirestore(targetUid, localMeta).catch((err) =>
+            console.warn('Initial library_meta cloud sync note:', err)
+          );
+        }
+      }
+
+      // 3. Taste DNA Preferences
+      if (dnaRes.status === 'fulfilled') {
+        const cloudDna = dnaRes.value;
+        const localDna = loadTasteDNA(targetScope);
+        const mergedDna = mergeCloudAndLocalTasteDna(cloudDna, localDna);
+        if (cloudDna || hasTastePersonalizationSignals(localDna)) {
+          writeScopedJson(targetScope, USER_SCOPED_KEYS.TASTE_DNA, mergedDna);
+          if (activeScopeRef.current === targetScope) {
+            tasteDnaRef.current = { scope: targetScope, data: mergedDna };
+            setTasteDnaState({ scope: targetScope, data: mergedDna });
+          }
+        }
+        if (!cloudDna && hasTastePersonalizationSignals(localDna)) {
+          syncTasteDnaToFirestore(targetUid, localDna).catch((err) =>
+            console.warn('Initial Taste DNA cloud sync note:', err)
+          );
+        }
+      }
+
+      // 4. Daily Discovery Dismissals (today's dateKey)
+      if (dailyRes.status === 'fulfilled') {
+        const cloudDismissals = dailyRes.value;
+        const localDismissals = loadDismissedDailyIds(targetScope);
+        const mergedDismissals = Array.from(new Set([...localDismissals, ...cloudDismissals]));
+        if (mergedDismissals.length > 0) {
+          const todayKey = new Date().toISOString().slice(0, 10);
+          writeScopedJson(targetScope, USER_SCOPED_KEYS.DAILY_DISCOVERY, {
+            dateKey: todayKey,
+            dismissedIds: mergedDismissals,
+          });
+          if (activeScopeRef.current === targetScope) {
+            setDismissedDailyState({ scope: targetScope, data: mergedDismissals });
+          }
+        }
+      }
+    }
+
+    hydratePersonalWorkspace().catch((err) => {
+      if (!cancelled) console.warn('Personal workspace hydration note:', err);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, activeUid, profileSyncedToFirestore]);
+
   // Inspect both legacy unscoped browser data and active guest-scope data for signed-in users
   useEffect(() => {
     if (authLoading || !activeUid) {
@@ -961,6 +1100,9 @@ export default function App() {
     const targetScope = resolveUserScope(targetUid);
     setIsGuestMigrationBusy(true);
     try {
+      if (mode === 'merge' && !profileSyncedRef.current) {
+        await retryProfileSync();
+      }
       const res = await migrateGuestDataToAccount({
         uid: targetUid,
         mode,
@@ -984,13 +1126,31 @@ export default function App() {
             error: flushRes.lastError,
           };
         },
+        pushShelvesToCloud: async (shelvesToPush) => {
+          const pushRes = await syncAllShelvesToFirestore(targetUid, shelvesToPush);
+          return {
+            ok: pushRes.ok && pushRes.syncedCount === shelvesToPush.length,
+            error: pushRes.ok ? undefined : 'Shelves sync failed',
+          };
+        },
+        pushLibraryMetaToCloud: async (metaToPush) => {
+          const expected = Object.keys(metaToPush).length;
+          const pushRes = await syncAllLibraryMetaToFirestore(targetUid, metaToPush);
+          return {
+            ok: pushRes.ok && pushRes.syncedCount === expected,
+            error: pushRes.ok ? undefined : 'Library metadata sync failed',
+          };
+        },
+        pushTasteDnaToCloud: async (dnaToPush) => syncTasteDnaToFirestore(targetUid, dnaToPush),
       });
 
       if (activeScopeRef.current === targetScope) {
         setActiveStorageScope(targetScope);
         zawqStore.setScope(targetScope);
         setRanksState({ scope: targetScope, data: loadUserRanksForScope(targetScope) });
-        setTasteDnaState({ scope: targetScope, data: loadTasteDNA(targetScope) });
+        const migratedDna = loadTasteDNA(targetScope);
+        tasteDnaRef.current = { scope: targetScope, data: migratedDna };
+        setTasteDnaState({ scope: targetScope, data: migratedDna });
         setLibraryMetaState({ scope: targetScope, data: loadAllLibraryMeta(targetScope) });
         setShelvesState({ scope: targetScope, data: zawqStore.getShelves() });
         setPendingSyncCount(Object.keys(loadPendingLibraryQueue(targetScope)).length);
@@ -1046,10 +1206,44 @@ export default function App() {
     targetScope: StorageScope,
     updater: (prev: TasteDNAProfile) => TasteDNAProfile
   ) => {
-    setTasteDnaState((prev) => {
-      const base = prev.scope === targetScope ? prev.data : loadTasteDNA(targetScope);
-      return { scope: targetScope, data: updater(base) };
-    });
+    const base =
+      tasteDnaRef.current.scope === targetScope
+        ? tasteDnaRef.current.data
+        : loadTasteDNA(targetScope);
+    const next = updater(base);
+    tasteDnaRef.current = { scope: targetScope, data: next };
+    setTasteDnaState({ scope: targetScope, data: next });
+    if (activeUid && profileSyncedRef.current && targetScope === resolveUserScope(activeUid)) {
+      syncTasteDnaToFirestore(activeUid, next).catch((err) =>
+        console.warn('Taste DNA cloud sync note:', err)
+      );
+    }
+  };
+
+  const handleShelfMutation = (event: ShelfMutationEvent) => {
+    const targetUid = activeUid;
+    if (!targetUid || !profileSyncedRef.current) return;
+    if (event.type === 'create') {
+      upsertUserShelfInFirestore(targetUid, event.shelf).catch((err) =>
+        console.warn('Shelf create cloud sync note:', err)
+      );
+    } else if (event.type === 'update') {
+      updateUserShelfInFirestore(targetUid, event.shelfId, event.updates).catch((err) =>
+        console.warn('Shelf update cloud sync note:', err)
+      );
+    } else if (event.type === 'delete') {
+      deleteUserShelfInFirestore(targetUid, event.shelfId).catch((err) =>
+        console.warn('Shelf delete cloud sync note:', err)
+      );
+    } else if (event.type === 'add_item') {
+      addShelfItemInFirestore(targetUid, event.shelfId, event.productId, event.shelfSnapshot).catch(
+        (err) => console.warn('Shelf item add cloud sync note:', err)
+      );
+    } else if (event.type === 'remove_item') {
+      removeShelfItemInFirestore(targetUid, event.shelfId, event.productId).catch((err) =>
+        console.warn('Shelf item remove cloud sync note:', err)
+      );
+    }
   };
 
   const requireAuthForAction = (actionLabelAr: string, actionLabelEn: string): boolean => {
@@ -1071,6 +1265,11 @@ export default function App() {
     const canonicalId = resolveCanonicalProductId(productId);
     const updated = toggleAlreadyOwned(canonicalId, undefined, targetScope);
     setLibraryMetaState({ scope: targetScope, data: updated });
+    if (activeUid && profileSyncedRef.current && updated[canonicalId]) {
+      syncLibraryMetaToFirestore(activeUid, canonicalId, updated[canonicalId]).catch((err) =>
+        console.warn('Owned status cloud sync note:', err)
+      );
+    }
     const prod = findProductByIdOrAlias(products, canonicalId);
     if (prod && updated[canonicalId]?.alreadyOwned) {
       applyTasteDnaUpdate(targetScope, (prev) => recordInteractionSignal(prev, 'owned', prod, targetScope));
@@ -1081,21 +1280,51 @@ export default function App() {
   const handleSaveNote = (productId: string, note: string) => {
     if (!requireAuthForAction('حفظ الملاحظات الشخصية', 'save personal notes')) return;
     const targetScope = activeScope;
-    setLibraryMetaState({ scope: targetScope, data: setPersonalNote(productId, note, targetScope) });
+    const canonicalId = resolveCanonicalProductId(productId);
+    const updated = setPersonalNote(productId, note, targetScope);
+    setLibraryMetaState({ scope: targetScope, data: updated });
+    if (activeUid && profileSyncedRef.current && updated[canonicalId]) {
+      syncLibraryMetaToFirestore(activeUid, canonicalId, updated[canonicalId]).catch((err) =>
+        console.warn('Personal note cloud sync note:', err)
+      );
+    }
     trackEvent('library_note_added', undefined, targetScope);
   };
 
   const handleAddLog = (productId: string, text: string) => {
     if (!requireAuthForAction('إضافة سجل تجربة', 'add experience logs')) return;
     const targetScope = activeScope;
-    setLibraryMetaState({ scope: targetScope, data: addExperienceLog(productId, text, targetScope) });
+    const canonicalId = resolveCanonicalProductId(productId);
+    const prevLogIds = new Set(
+      (libraryMeta[canonicalId]?.experienceLogs || []).map((entry) => entry.id)
+    );
+    const updated = addExperienceLog(productId, text, targetScope);
+    setLibraryMetaState({ scope: targetScope, data: updated });
+    const addedEntry = (updated[canonicalId]?.experienceLogs || []).find(
+      (entry) => !prevLogIds.has(entry.id)
+    );
+    if (addedEntry && activeUid && profileSyncedRef.current) {
+      syncExperienceLogAddToFirestore(
+        activeUid,
+        canonicalId,
+        addedEntry,
+        updated[canonicalId]
+      ).catch((err) => console.warn('Experience log add cloud sync note:', err));
+    }
     trackEvent('library_note_added', undefined, targetScope);
   };
 
   const handleDeleteLog = (productId: string, logId: string) => {
     if (!requireAuthForAction('تعديل سجل التجربة', 'edit experience logs')) return;
     const targetScope = activeScope;
-    setLibraryMetaState({ scope: targetScope, data: deleteExperienceLog(productId, logId, targetScope) });
+    const canonicalId = resolveCanonicalProductId(productId);
+    const updated = deleteExperienceLog(productId, logId, targetScope);
+    setLibraryMetaState({ scope: targetScope, data: updated });
+    if (activeUid && profileSyncedRef.current) {
+      syncExperienceLogDeleteToFirestore(activeUid, canonicalId, logId).catch((err) =>
+        console.warn('Experience log delete cloud sync note:', err)
+      );
+    }
   };
 
   const handleOpenProductDetail = (p: Product) => {
@@ -2282,6 +2511,11 @@ export default function App() {
                                 scope: targetScope,
                                 data: dismissDailyPick(product.id, targetScope),
                               });
+                              if (activeUid && profileSyncedRef.current) {
+                                syncDailyDismissalToFirestore(activeUid, product.id).catch((err) =>
+                                  console.warn('Daily dismissal cloud sync note:', err)
+                                );
+                              }
                               applyTasteDnaUpdate(targetScope, (prev) =>
                                 recordInteractionSignal(prev, 'dismiss_daily', product, targetScope)
                               );
@@ -2679,6 +2913,7 @@ export default function App() {
               libraryDirtyScopeRef.current = activeScope;
               setShelvesState({ scope: activeScope, data: zawqStore.getShelves() });
             }}
+            onShelfMutation={handleShelfMutation}
             onToggleCompare={handleToggleCompare}
             comparingProductIds={compareProductIds}
             onOpenCompare={() => setIsCompareModalOpen(true)}
@@ -2777,6 +3012,11 @@ export default function App() {
               const canonicalId = resolveCanonicalProductId(productId);
               const updated = toggleAlreadyOwned(canonicalId, true, targetScope);
               setLibraryMetaState({ scope: targetScope, data: updated });
+              if (activeUid && profileSyncedRef.current && updated[canonicalId]) {
+                syncLibraryMetaToFirestore(activeUid, canonicalId, updated[canonicalId]).catch(
+                  (err) => console.warn('Advisor owned cloud sync note:', err)
+                );
+              }
               const prod = findProductByIdOrAlias(products, canonicalId);
               if (prod) {
                 applyTasteDnaUpdate(targetScope, (prev) =>
@@ -2843,6 +3083,7 @@ export default function App() {
           libraryDirtyScopeRef.current = activeScope;
           setShelvesState({ scope: activeScope, data: zawqStore.getShelves() });
         }}
+        onShelfMutation={handleShelfMutation}
       />
 
       {/* PRODUCT DETAIL MODAL */}
@@ -2940,12 +3181,24 @@ export default function App() {
         onAutoSaveProfile={(updated) => {
           const targetScope = activeScope;
           const saved = saveTasteDNA(updated, targetScope);
+          tasteDnaRef.current = { scope: targetScope, data: saved };
           setTasteDnaState({ scope: targetScope, data: saved });
+          if (activeUid && profileSyncedRef.current && targetScope === resolveUserScope(activeUid)) {
+            syncTasteDnaToFirestore(activeUid, saved).catch((err) =>
+              console.warn('Taste DNA auto-save cloud sync note:', err)
+            );
+          }
         }}
         onSaveProfile={(updated) => {
           const targetScope = activeScope;
           const saved = saveTasteDNA(updated, targetScope);
+          tasteDnaRef.current = { scope: targetScope, data: saved };
           setTasteDnaState({ scope: targetScope, data: saved });
+          if (activeUid && profileSyncedRef.current && targetScope === resolveUserScope(activeUid)) {
+            syncTasteDnaToFirestore(activeUid, saved).catch((err) =>
+              console.warn('Taste DNA save cloud sync note:', err)
+            );
+          }
           trackEvent('taste_dna_completed', undefined, targetScope);
           setToast({
             message: language === 'ar' ? 'تم تحديث بصمة جمالكِ' : 'Beauty DNA updated',
@@ -2965,8 +3218,15 @@ export default function App() {
         }}
         onResetTasteDNA={() => {
           const targetScope = activeScope;
-          setTasteDnaState({ scope: targetScope, data: resetTasteDNA(targetScope) });
+          const fresh = resetTasteDNA(targetScope);
+          tasteDnaRef.current = { scope: targetScope, data: fresh };
+          setTasteDnaState({ scope: targetScope, data: fresh });
           setDismissedDailyState({ scope: targetScope, data: [] });
+          if (activeUid && profileSyncedRef.current && targetScope === resolveUserScope(activeUid)) {
+            resetTasteDnaInFirestore(activeUid).catch((err) =>
+              console.warn('Taste DNA reset cloud sync note:', err)
+            );
+          }
           setToast({
             message: language === 'ar' ? 'تمت إعادة ضبط بصمة الذوق' : 'Taste DNA reset',
           });
@@ -2984,17 +3244,35 @@ export default function App() {
         onAutoSaveProfile={(updated) => {
           const targetScope = activeScope;
           const saved = saveTasteDNA(updated, targetScope);
+          tasteDnaRef.current = { scope: targetScope, data: saved };
           setTasteDnaState({ scope: targetScope, data: saved });
+          if (activeUid && profileSyncedRef.current && targetScope === resolveUserScope(activeUid)) {
+            syncTasteDnaToFirestore(activeUid, saved).catch((err) =>
+              console.warn('Taste DNA onboarding auto-save cloud sync note:', err)
+            );
+          }
         }}
         onSkipProfile={(updated) => {
           const targetScope = activeScope;
           const saved = saveTasteDNA(updated, targetScope);
+          tasteDnaRef.current = { scope: targetScope, data: saved };
           setTasteDnaState({ scope: targetScope, data: saved });
+          if (activeUid && profileSyncedRef.current && targetScope === resolveUserScope(activeUid)) {
+            syncTasteDnaToFirestore(activeUid, saved).catch((err) =>
+              console.warn('Taste DNA onboarding skip cloud sync note:', err)
+            );
+          }
         }}
         onSaveProfile={(updated) => {
           const targetScope = activeScope;
           const saved = saveTasteDNA(updated, targetScope);
+          tasteDnaRef.current = { scope: targetScope, data: saved };
           setTasteDnaState({ scope: targetScope, data: saved });
+          if (activeUid && profileSyncedRef.current && targetScope === resolveUserScope(activeUid)) {
+            syncTasteDnaToFirestore(activeUid, saved).catch((err) =>
+              console.warn('Taste DNA onboarding save cloud sync note:', err)
+            );
+          }
           trackEvent('taste_dna_completed', undefined, targetScope);
           setToast({
             message: language === 'ar' ? 'تم تحديث بصمة ذوقكِ' : 'Taste DNA updated',
@@ -3005,8 +3283,15 @@ export default function App() {
         }}
         onResetTasteDNA={() => {
           const targetScope = activeScope;
-          setTasteDnaState({ scope: targetScope, data: resetTasteDNA(targetScope) });
+          const fresh = resetTasteDNA(targetScope);
+          tasteDnaRef.current = { scope: targetScope, data: fresh };
+          setTasteDnaState({ scope: targetScope, data: fresh });
           setDismissedDailyState({ scope: targetScope, data: [] });
+          if (activeUid && profileSyncedRef.current && targetScope === resolveUserScope(activeUid)) {
+            resetTasteDnaInFirestore(activeUid).catch((err) =>
+              console.warn('Taste DNA onboarding reset cloud sync note:', err)
+            );
+          }
           setToast({
             message: language === 'ar' ? 'تمت إعادة ضبط بصمة الذوق' : 'Taste DNA reset',
           });

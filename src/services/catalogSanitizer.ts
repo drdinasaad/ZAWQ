@@ -79,10 +79,10 @@ export function inferSkinTypes(category: string, name: string): SkinType[] {
   return ['All', 'Combination', 'Sensitive'];
 }
 
-export function isVerifiedExternalUrl(url: unknown): url is string {
+export function isVerifiedExternalUrl(url: unknown, maxLength: number = 600): url is string {
   if (typeof url !== 'string') return false;
   const trimmed = url.trim();
-  if (!trimmed || trimmed.length > 600) return false;
+  if (!trimmed || trimmed.length > maxLength) return false;
   const lower = trimmed.toLowerCase();
   if (
     lower.includes('/placeholder') ||
@@ -220,7 +220,7 @@ export function sanitizeImageUrl(url: unknown): string {
     if (MISSING_LOCAL_ASSET_PATHS.has(trimmed)) return '';
     return trimmed;
   }
-  if (isVerifiedExternalUrl(trimmed)) {
+  if (isVerifiedExternalUrl(trimmed, 1000)) {
     return trimmed;
   }
   return '';

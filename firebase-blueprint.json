@@ -362,9 +362,9 @@
         "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "productName": { "type": "string", "minLength": 1, "maxLength": 200 },
         "productBrand": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "productImage": { "type": "string", "maxLength": 600 },
-        "beforeImage": { "type": "string", "maxLength": 600 },
-        "afterImage": { "type": "string", "maxLength": 600 },
+        "productImage": { "type": "string", "maxLength": 1000 },
+        "beforeImage": { "type": "string", "maxLength": 1000 },
+        "afterImage": { "type": "string", "maxLength": 1000 },
         "benefitTag": { "type": "string", "maxLength": 120 },
         "rating": { "type": "number", "minimum": 0, "maximum": 5 },
         "samplePriceEgp": { "type": "number", "minimum": 0, "maximum": 100000 },
@@ -430,6 +430,34 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "postId", "commentId", "createdAt"]
+    },
+    "UserModeratedPost": {
+      "title": "UserModeratedPost",
+      "description": "Owner-only hidden or reported community post record under users/{uid}/moderated_posts/{postId}",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hidden": { "type": "boolean" },
+        "reported": { "type": "boolean" },
+        "reason": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "hidden", "reported", "reason", "updatedAt"]
+    },
+    "FeedReport": {
+      "title": "FeedReport",
+      "description": "Community post moderation report submitted by verified users under feed_reports/{reportId}",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "reporterUid", "reason", "status", "createdAt", "updatedAt"]
     },
     "LegacyUserLibraryItem": {
       "title": "LegacyUserLibraryItem",
@@ -806,6 +834,10 @@
       "schema": "object",
       "description": "Owner-only ingredient conflict notices attached to an advisor message"
     },
+    "/users/{uid}/moderated_posts/{postId}": {
+      "schema": "UserModeratedPost",
+      "description": "Owner-only hidden and reported community post moderation state"
+    },
     "/admins/{uid}": {
       "schema": "AdminUser",
       "description": "Trusted administrator directory for role verification"
@@ -841,6 +873,10 @@
     "/feed_posts/{postId}/comments/{commentId}/likes/{uid}": {
       "schema": "FeedCommentLike",
       "description": "Per-UID comment like subcollection enforcing 1 like per verified user per comment"
+    },
+    "/feed_reports/{reportId}": {
+      "schema": "FeedReport",
+      "description": "Community feed post reports created by verified users and reviewed by verified admins"
     },
     "/user_library/{docId}": {
       "schema": "LegacyUserLibraryItem",

@@ -704,9 +704,9 @@ service cloud.firestore {
         && (!('timestamp' in data) || (data.timestamp is string && data.timestamp.size() <= 64))
         && (!('productName' in data) || (data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 200))
         && (!('productBrand' in data) || (data.productBrand is string && data.productBrand.size() >= 1 && data.productBrand.size() <= 120))
-        && (!('productImage' in data) || isValidFeedImageUrl(data.productImage, 600))
-        && (!('beforeImage' in data) || data.beforeImage == null || isValidFeedImageUrl(data.beforeImage, 600))
-        && (!('afterImage' in data) || data.afterImage == null || isValidFeedImageUrl(data.afterImage, 600))
+        && (!('productImage' in data) || isValidFeedImageUrl(data.productImage, 1000))
+        && (!('beforeImage' in data) || data.beforeImage == null || isValidFeedImageUrl(data.beforeImage, 1000))
+        && (!('afterImage' in data) || data.afterImage == null || isValidFeedImageUrl(data.afterImage, 1000))
         && (!('benefitTag' in data) || (data.benefitTag is string && data.benefitTag.size() <= 120))
         && (!('rating' in data) || data.rating == null || (data.rating is number && data.rating >= 0 && data.rating <= 5))
         && (!('samplePriceEgp' in data) || data.samplePriceEgp == null || (data.samplePriceEgp is number && data.samplePriceEgp >= 0 && data.samplePriceEgp <= 100000))
@@ -783,6 +783,30 @@ service cloud.firestore {
         && isValidId(data.commentId)
         && data.commentId == commentId
         && data.createdAt is timestamp;
+    }
+
+    function isValidFeedReport(data, reportId) {
+      return data.keys().hasAll(['id', 'postId', 'reporterUid', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'postId', 'reporterUid', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == reportId
+        && isValidId(data.postId)
+        && isValidId(data.reporterUid)
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200
+        && data.status in ['open', 'reviewed', 'dismissed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserModeratedPost(data, postId) {
+      return data.keys().hasAll(['postId', 'hidden', 'reported', 'reason', 'updatedAt'])
+        && data.keys().hasOnly(['postId', 'hidden', 'reported', 'reason', 'updatedAt'])
+        && isValidId(data.postId)
+        && data.postId == postId
+        && data.hidden is bool
+        && data.reported is bool
+        && data.reason is string && data.reason.size() <= 200
+        && data.updatedAt is timestamp;
     }
 
     // 4. Collection Rules
@@ -1314,6 +1338,29 @@ service cloud.firestore {
           }
         }
       }
+
+      // Personal Community Post Moderation State (Hide / Report tracking; Strictly Owner-Only)
+      match /moderated_posts/{postId} {
+        allow get: if isValidId(uid) && isValidId(postId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid)
+          && isValidId(postId)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+          && isValidUserModeratedPost(incoming(), postId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid)
+          && isValidId(postId)
+          && isOwner(uid)
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && !('deletingAt' in get(/databases/$(database)/documents/users/$(uid)).data)
+          && isValidUserModeratedPost(incoming(), postId)
+          && incoming().postId == existing().postId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['hidden', 'reported', 'reason', 'updatedAt']);
+        allow delete: if isValidId(uid) && isValidId(postId) && isOwner(uid);
+      }
     }
 
     // Public Beauty Product Catalog (Admin-managed writes)
@@ -1512,6 +1559,28 @@ service cloud.firestore {
           );
         }
       }
+    }
+
+    // Community Post Reports (Verified user create-only; Admin triage/read/delete)
+    match /feed_reports/{reportId} {
+      allow get: if isValidId(reportId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(reportId)
+        && isValidFeedReport(incoming(), reportId)
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(reportId)
+        && isValidFeedReport(incoming(), reportId)
+        && incoming().id == existing().id
+        && incoming().postId == existing().postId
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(reportId);
     }
 
     // Cash-on-Delivery Full-Size Orders (Server/Admin SDK writes ONLY; owner or verified admin reads)

@@ -294,6 +294,21 @@ class ZawqStore {
     this.notify();
   }
 
+  public replaceShelvesForScope(targetScope: StorageScope, nextShelves: CustomShelf[]) {
+    const sanitized = normalizeCustomShelves(nextShelves).map((shelf) => ({
+      ...shelf,
+      name: typeof shelf.name === 'string' && shelf.name.trim() ? shelf.name : 'Shelf',
+      description: typeof shelf.description === 'string' ? shelf.description : '',
+      coverImage: typeof shelf.coverImage === 'string' ? shelf.coverImage : '',
+      createdAt: typeof shelf.createdAt === 'string' ? shelf.createdAt : '',
+    }));
+    writeScopedJson(targetScope, USER_SCOPED_KEYS.CUSTOM_SHELVES, sanitized);
+    if (this.scope === targetScope) {
+      this.shelves = sanitized;
+      this.notify();
+    }
+  }
+
   public reloadFromStorage() {
     this.loadState();
     this.notify();

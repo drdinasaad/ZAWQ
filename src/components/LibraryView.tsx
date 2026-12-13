@@ -27,6 +27,7 @@ import {
 import confetti from 'canvas-confetti';
 import { Product, ProductStatus, RankTier } from '../types';
 import { CustomShelf, zawqStore } from '../services/store';
+import type { ShelfMutationEvent } from '../services/shelvesSyncService';
 import { LibraryMetadataMap, getProductMeta } from '../services/libraryMetadataService';
 import { LegacyMigrationReport } from '../services/legacyMigrationService';
 import { LibrarySyncStatus } from '../services/librarySyncService';
@@ -50,6 +51,7 @@ interface LibraryViewProps {
   onShareLibrary: () => void;
   onOpenAddToShelf: (product: Product) => void;
   onShelfUpdated: () => void;
+  onShelfMutation?: (event: ShelfMutationEvent) => void;
   onToggleCompare?: (product: Product, e?: React.MouseEvent) => void;
   comparingProductIds?: string[];
   onOpenCompare?: () => void;
@@ -80,6 +82,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onShareLibrary,
   onOpenAddToShelf,
   onShelfUpdated,
+  onShelfMutation,
   onToggleCompare,
   comparingProductIds = [],
   onOpenCompare,
@@ -174,6 +177,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     if (!newShelfTitle.trim()) return;
     const firstImg = products[0]?.imageUrl || '/assets/images/hero_skincare_bottles_stone_1792766346523.jpg';
     const newShelf = zawqStore.createShelf(newShelfTitle.trim(), newShelfDescription.trim(), firstImg);
+    onShelfMutation?.({ type: 'create', shelf: newShelf });
     setNewShelfTitle('');
     setNewShelfDescription('');
     setIsCreatingShelf(false);
@@ -196,14 +200,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const handleSaveEditShelf = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingShelf || !editShelfTitle.trim()) return;
-    zawqStore.updateShelf(editingShelf.id, {
+    const updates = {
       name: editShelfTitle.trim(),
       description: editShelfDescription.trim(),
-    });
+    };
+    zawqStore.updateShelf(editingShelf.id, updates);
+    onShelfMutation?.({ type: 'update', shelfId: editingShelf.id, updates });
     const updated = {
       ...editingShelf,
-      name: editShelfTitle.trim(),
-      description: editShelfDescription.trim(),
+      ...updates,
     };
     if (selectedShelf?.id === editingShelf.id) {
       setSelectedShelf(updated);
@@ -220,8 +225,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const handleConfirmDeleteShelf = () => {
     if (!shelfToDelete) return;
     const deletedName = shelfToDelete.name;
-    zawqStore.deleteShelf(shelfToDelete.id);
-    if (selectedShelf?.id === shelfToDelete.id) {
+    const deletedId = shelfToDelete.id;
+    zawqStore.deleteShelf(deletedId);
+    onShelfMutation?.({ type: 'delete', shelfId: deletedId });
+    if (selectedShelf?.id === deletedId) {
       setSelectedShelf(null);
     }
     setShelfToDelete(null);
@@ -238,6 +245,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     if (selectedShelf) {
       // CRITICAL: Only modifies shelf.productIds, never deletes from userRanks
       zawqStore.removeProductFromShelf(selectedShelf.id, productId);
+      onShelfMutation?.({ type: 'remove_item', shelfId: selectedShelf.id, productId });
       setSelectedShelf({
         ...selectedShelf,
         productIds: selectedShelf.productIds.filter((id) => !areEquivalentProductIds(id, productId)),

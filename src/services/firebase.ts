@@ -6,6 +6,7 @@ import {
   browserLocalPersistence,
   setPersistence,
 } from 'firebase/auth';
+import { getStorage, FirebaseStorage } from 'firebase/storage';
 import {
   getFirestore,
   initializeFirestore,
@@ -93,6 +94,7 @@ function createFirestoreDb(): Firestore {
 
 export const db: Firestore = createFirestoreDb();
 export const auth: Auth = getAuth(firebaseApp);
+export const storage: FirebaseStorage = getStorage(firebaseApp);
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

@@ -1047,6 +1047,31 @@ export async function deleteUserAccountDataSafely(
         error: errSessions,
       };
     }
+
+    try {
+      await deleteCollectionPaginated(
+        backend,
+        ['users', uid, 'moderated_posts'],
+        options,
+        pagesCommitted,
+        (count) => {
+          deletedDocs += count;
+          pagesCommitted += 1;
+        }
+      );
+    } catch (err) {
+      failedStages.push('moderated_posts');
+      return {
+        ok: false,
+        deletedDocs,
+        pagesCommitted,
+        userDocDeleted: false,
+        sharedLibraryDeleted: false,
+        localKeysRemoved: 0,
+        failedStages,
+        error: extractErrorMessage(err),
+      };
+    }
   }
 
   // Stage 1 users/{uid}/library/*

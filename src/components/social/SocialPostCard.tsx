@@ -166,6 +166,17 @@ export const SocialPostCard: React.FC<SocialPostCardProps> = ({
       post.afterImage !== post.productImage
   );
 
+  const hasSingleExperienceImage = Boolean(
+    !hasDedicatedBeforeAfter &&
+      ((post.afterImage && post.afterImage !== post.productImage) ||
+        (post.beforeImage && post.beforeImage !== post.productImage))
+  );
+  const singleExperienceImage = hasSingleExperienceImage
+    ? post.afterImage && post.afterImage !== post.productImage
+      ? post.afterImage
+      : post.beforeImage
+    : undefined;
+
   const experienceMetaParts = [
     tierLabel,
     post.usageDuration ? (isAr ? `استخدام: ${post.usageDuration}` : `Used ${post.usageDuration}`) : null,
@@ -392,6 +403,20 @@ export const SocialPostCard: React.FC<SocialPostCardProps> = ({
                 {isAr ? 'بعد' : 'After'}
               </span>
             </div>
+          </div>
+        )}
+
+        {hasSingleExperienceImage && singleExperienceImage && (
+          <div
+            onClick={() => onOpenPostDetail(post)}
+            data-testid="single-experience-photo"
+            className="relative h-56 sm:h-64 rounded-xl overflow-hidden border border-[#E5DFD3] bg-[#FAF8F4] pt-0 cursor-pointer"
+          >
+            <MediaWithFallback
+              src={singleExperienceImage}
+              alt={isAr ? `صورة تجربة ${post.productName}` : `${post.productName} experience photo`}
+              className="w-full h-full"
+            />
           </div>
         )}
       </section>

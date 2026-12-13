@@ -3,6 +3,7 @@ import {
   doc,
   setDoc,
   getDoc,
+  getDocs,
   deleteDoc,
   onSnapshot,
   updateDoc,
@@ -980,11 +981,11 @@ export async function syncNewPostToFirestore(post: FeedPost): Promise<{ ok: bool
     const cleanAvatar = sanitizeImageUrl(post.userAvatar);
     if (cleanAvatar) cleanPayload.userAvatar = cleanAvatar.slice(0, 500);
     const cleanProductImage = sanitizeImageUrl(post.productImage);
-    if (cleanProductImage) cleanPayload.productImage = cleanProductImage.slice(0, 600);
+    if (cleanProductImage && cleanProductImage.length <= 1000) cleanPayload.productImage = cleanProductImage;
     const cleanBeforeImage = sanitizeImageUrl(post.beforeImage);
-    if (cleanBeforeImage) cleanPayload.beforeImage = cleanBeforeImage.slice(0, 600);
+    if (cleanBeforeImage && cleanBeforeImage.length <= 1000) cleanPayload.beforeImage = cleanBeforeImage;
     const cleanAfterImage = sanitizeImageUrl(post.afterImage);
-    if (cleanAfterImage) cleanPayload.afterImage = cleanAfterImage.slice(0, 600);
+    if (cleanAfterImage && cleanAfterImage.length <= 1000) cleanPayload.afterImage = cleanAfterImage;
 
     await setDoc(doc(db, COLLECTION_NAME, post.id), {
       ...cleanPayload,
@@ -1198,4 +1199,160 @@ export function reportPostLocally(
   };
   writeScopedJson(scope, MODERATION_STORAGE_KEY, next, storage);
   return next;
+}
+
+export function saveModerationStateLocally(
+  state: ModeratedPostsState,
+  scope: StorageScope = getActiveStorageScope(),
+  storage: StorageLike | null = getDefaultStorage()
+): ModeratedPostsState {
+  const normalized: ModeratedPostsState = {
+    hiddenIds: Array.from(new Set((state.hiddenIds || []).filter((id) => typeof id === 'string' && id.trim()))),
+    reportedIds: state.reportedIds && typeof state.reportedIds === 'object' ? { ...state.reportedIds } : {},
+  };
+  writeScopedJson(scope, MODERATION_STORAGE_KEY, normalized, storage);
+  return normalized;
+}
+
+export function mergeModerationStates(
+  local: ModeratedPostsState,
+  cloud: ModeratedPostsState
+): ModeratedPostsState {
+  return {
+    hiddenIds: Array.from(new Set([...(local.hiddenIds || []), ...(cloud.hiddenIds || [])])),
+    reportedIds: {
+      ...(local.reportedIds || {}),
+      ...(cloud.reportedIds || {}),
+    },
+  };
+}
+
+export function buildModeratedPostDocPayload(params: {
+  postId: string;
+  hidden: boolean;
+  reported: boolean;
+  reason?: string;
+}): {
+  postId: string;
+  hidden: boolean;
+  reported: boolean;
+  reason: string;
+} {
+  const cleanPostId = String(params.postId || '').trim().slice(0, 128);
+  const cleanReason = String(params.reason || '').trim().slice(0, 200);
+  return {
+    postId: cleanPostId,
+    hidden: Boolean(params.hidden),
+    reported: Boolean(params.reported),
+    reason: cleanReason,
+  };
+}
+
+export async function hidePostInFirestore(
+  postId: string,
+  uidOverride?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const currentUser = auth.currentUser;
+  const uid = (uidOverride || currentUser?.uid || '').trim();
+  if (!uid || !currentUser || currentUser.isAnonymous || currentUser.uid !== uid) {
+    return { ok: false, error: 'auth-required' };
+  }
+  if (!isValidFirestoreDocId(postId)) {
+    return { ok: false, error: 'invalid-post-id' };
+  }
+  try {
+    const payload = buildModeratedPostDocPayload({
+      postId,
+      hidden: true,
+      reported: false,
+      reason: '',
+    });
+    await setDoc(doc(db, 'users', uid, 'moderated_posts', postId), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+    return { ok: true };
+  } catch (error) {
+    console.warn('Could not persist hidden post state:', error);
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export async function reportPostInFirestore(
+  postId: string,
+  reason: string = 'inappropriate_or_untrusted',
+  uidOverride?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const currentUser = auth.currentUser;
+  const uid = (uidOverride || currentUser?.uid || '').trim();
+  if (!uid || !currentUser || currentUser.isAnonymous || currentUser.uid !== uid) {
+    return { ok: false, error: 'auth-required' };
+  }
+  if (!currentUser.emailVerified) {
+    return { ok: false, error: 'email-not-verified' };
+  }
+  const cleanPostId = postId.trim();
+  if (!isValidFirestoreDocId(cleanPostId)) {
+    return { ok: false, error: 'invalid-post-id' };
+  }
+  const cleanReason = (reason || 'inappropriate_or_untrusted').trim().slice(0, 200) || 'inappropriate_or_untrusted';
+  const reportId = `${cleanPostId}__${uid}`.slice(0, 128);
+  if (!isValidFirestoreDocId(reportId)) {
+    return { ok: false, error: 'invalid-report-id' };
+  }
+
+  try {
+    await setDoc(doc(db, 'feed_reports', reportId), {
+      id: reportId,
+      postId: cleanPostId,
+      reporterUid: uid,
+      reason: cleanReason,
+      status: 'open',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const moderatedPayload = buildModeratedPostDocPayload({
+      postId: cleanPostId,
+      hidden: true,
+      reported: true,
+      reason: cleanReason,
+    });
+    await setDoc(doc(db, 'users', uid, 'moderated_posts', cleanPostId), {
+      ...moderatedPayload,
+      updatedAt: serverTimestamp(),
+    });
+    return { ok: true };
+  } catch (error) {
+    console.warn('Could not persist post report:', error);
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export async function fetchUserModeratedPostsFromFirestore(
+  uid: string
+): Promise<ModeratedPostsState> {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid) return { hiddenIds: [], reportedIds: {} };
+  try {
+    const snap = await getDocs(collection(db, 'users', cleanUid, 'moderated_posts'));
+    const hiddenIds: string[] = [];
+    const reportedIds: Record<string, string> = {};
+    snap.forEach((docSnap) => {
+      const data = docSnap.data();
+      const postId = typeof data?.postId === 'string' && data.postId.trim() ? data.postId.trim() : docSnap.id;
+      if (data?.hidden === true) {
+        hiddenIds.push(postId);
+      }
+      if (data?.reported === true) {
+        reportedIds[postId] = typeof data?.reason === 'string' && data.reason.trim() ? data.reason.trim() : 'reported';
+        if (!hiddenIds.includes(postId)) {
+          hiddenIds.push(postId);
+        }
+      }
+    });
+    return { hiddenIds, reportedIds };
+  } catch (error) {
+    console.warn('Could not load moderated_posts from Firestore:', error);
+    return { hiddenIds: [], reportedIds: {} };
+  }
 }

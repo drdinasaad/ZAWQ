@@ -49,10 +49,20 @@ import {
   loadModerationState,
   hidePostLocally,
   reportPostLocally,
+  saveModerationStateLocally,
+  mergeModerationStates,
+  hidePostInFirestore,
+  reportPostInFirestore,
+  fetchUserModeratedPostsFromFirestore,
   FeedPost,
   FeedComment,
   INITIAL_FEED_POSTS,
 } from '../services/feedService';
+import {
+  validatePostImageFile,
+  uploadPostImageToStorage,
+  deletePostImageFromStorageByUrl,
+} from '../services/postImageUploadService';
 import type { TasteDNAProfile } from '../services/tasteDnaService';
 import { useAuth } from '../contexts/AuthContext';
 import { resolveUserScope } from '../services/userStorage';
@@ -135,9 +145,26 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   const [socialUserState, setSocialUserState] = useState(() => loadSocialUserState(activeScope));
   useEffect(() => {
     setSocialUserState(loadSocialUserState(activeScope));
-    setModerationState(loadModerationState(activeScope));
+    const localModeration = loadModerationState(activeScope);
+    setModerationState(localModeration);
     setPostMenuOpenId(null);
-  }, [activeScope]);
+
+    if (!firebaseUser?.uid || firebaseUser.isAnonymous) return;
+    let cancelled = false;
+    fetchUserModeratedPostsFromFirestore(firebaseUser.uid)
+      .then((cloudModeration) => {
+        if (cancelled) return;
+        const merged = mergeModerationStates(localModeration, cloudModeration);
+        saveModerationStateLocally(merged, activeScope);
+        setModerationState(merged);
+      })
+      .catch(() => {
+        // Non-fatal; local moderation state remains active
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeScope, firebaseUser?.uid, firebaseUser?.isAnonymous]);
 
   const updateSocialUserState = (updater: (prev: typeof socialUserState) => typeof socialUserState) => {
     setSocialUserState((prev) => {
@@ -271,7 +298,47 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   const [newPostDislikedAspects, setNewPostDislikedAspects] = useState('');
   const [newPostText, setNewPostText] = useState('');
   const [newPostPreviewImage, setNewPostPreviewImage] = useState<string | null>(null);
+  const [newPostImageFile, setNewPostImageFile] = useState<File | null>(null);
+  const [newPostUploadProgress, setNewPostUploadProgress] = useState<number | null>(null);
+  const [newPostImageError, setNewPostImageError] = useState<string | null>(null);
   const [newPostIsSponsored, setNewPostIsSponsored] = useState(false);
+
+  const revokePreviewBlobUrl = (url: string | null) => {
+    if (url && url.startsWith('blob:') && typeof URL !== 'undefined') {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      revokePreviewBlobUrl(newPostPreviewImage);
+    };
+  }, [newPostPreviewImage]);
+
+  const handleSelectPostImageFile = (file: File | null) => {
+    setNewPostImageError(null);
+    setNewPostUploadProgress(null);
+    if (!file) {
+      revokePreviewBlobUrl(newPostPreviewImage);
+      setNewPostImageFile(null);
+      setNewPostPreviewImage(null);
+      return;
+    }
+    const check = validatePostImageFile(file);
+    if (!check.ok) {
+      setNewPostImageError(isAr ? check.errorAr || check.errorEn || null : check.errorEn || null);
+      return;
+    }
+    revokePreviewBlobUrl(newPostPreviewImage);
+    setNewPostImageFile(file);
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      setNewPostPreviewImage(URL.createObjectURL(file));
+    }
+  };
 
   useEffect(() => {
     if (!newPostSelectedProductId && products[0]?.id) {
@@ -874,6 +941,8 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
         setFeedActionNotice(res.error || 'Could not delete post.');
         return;
       }
+      void deletePostImageFromStorageByUrl(post.afterImage);
+      void deletePostImageFromStorageByUrl(post.beforeImage);
     } else {
       setRawPosts((prev) => prev.filter((p) => p.id !== post.id));
     }
@@ -885,6 +954,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
   const handleCreateNewPost = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreatePostError(null);
+    setNewPostImageError(null);
     if (!newPostText.trim()) {
       setCreatePostError(isAr ? 'يرجى كتابة تجربتكِ قبل النشر.' : 'Please write your review before publishing.');
       return;
@@ -897,12 +967,34 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
     if (!ensureVerifiedSocialActor()) return;
 
     setIsPublishingPost(true);
+    const postId = `post-${Date.now()}`;
+    let uploadedAfterImageUrl: string | undefined;
+
+    if (newPostImageFile) {
+      setNewPostUploadProgress(5);
+      const uploadRes = await uploadPostImageToStorage({
+        uid: firebaseUser.uid,
+        postId,
+        file: newPostImageFile,
+        onProgress: (pct) => setNewPostUploadProgress(pct),
+      });
+      if (!uploadRes.ok || !uploadRes.url) {
+        setIsPublishingPost(false);
+        setNewPostUploadProgress(null);
+        setCreatePostError(
+          uploadRes.error || (isAr ? 'تعذر رفع الصورة. حاولي مرة أخرى.' : 'Could not upload photo. Please try again.')
+        );
+        return;
+      }
+      uploadedAfterImageUrl = uploadRes.url;
+    }
+
     const matchedProd =
       findProductByIdOrAlias(products, newPostSelectedProductId) || products[0];
 
     const newPost: FeedPost = {
-      id: `post-${Date.now()}`,
-      authorUid: firebaseUser?.uid,
+      id: postId,
+      authorUid: firebaseUser.uid,
       userName: activeAuthorName,
       userAvatar: activeAuthorAvatar,
       userCity: 'Cairo, Egypt',
@@ -914,7 +1006,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
       productName: matchedProd.name,
       productBrand: matchedProd.brand,
       productImage: matchedProd.imageUrl,
-      afterImage: newPostPreviewImage || undefined,
+      afterImage: uploadedAfterImageUrl,
       benefitTag: `✦ ${newPostBenefit}`,
       rating: newPostTier === 'favorite' ? 5.0 : newPostTier === 'recommend' ? 4.5 : newPostTier === 'maybe' ? 3.5 : 2.0,
       samplePriceEgp: 0,
@@ -939,18 +1031,25 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
 
     const res = await syncNewPostToFirestore(newPost);
     setIsPublishingPost(false);
+    setNewPostUploadProgress(null);
     if (!res.ok) {
+      if (uploadedAfterImageUrl) {
+        void deletePostImageFromStorageByUrl(uploadedAfterImageUrl);
+      }
       setCreatePostError(
         res.error || (isAr ? 'تعذر نشر التجربة الآن. حاولي مرة أخرى.' : 'Could not publish review. Please try again.')
       );
       return;
     }
 
-    setRawPosts((prev) => [newPost, ...prev]);
+    setRawPosts((prev) => [newPost, ...prev.filter((p) => p.id !== newPost.id)]);
     setNewPostText('');
     setNewPostLikedAspects('');
     setNewPostDislikedAspects('');
+    revokePreviewBlobUrl(newPostPreviewImage);
+    setNewPostImageFile(null);
     setNewPostPreviewImage(null);
+    setNewPostImageError(null);
     setNewPostIsSponsored(false);
     setIsCreatePostOpen(false);
     setSocialToggle('friends');
@@ -1711,11 +1810,22 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                         onHidePost={(id) => {
                           setModerationState(hidePostLocally(id, activeScope));
                           setPostMenuOpenId(null);
+                          if (firebaseUser?.uid && !firebaseUser.isAnonymous) {
+                            void hidePostInFirestore(id, firebaseUser.uid);
+                          }
                           showSocialToast(isAr ? 'تم إخفاء المنشور' : 'Post hidden');
                         }}
-                        onReportPost={(id) => {
+                        onReportPost={async (id) => {
                           setModerationState(reportPostLocally(id, 'inappropriate_or_untrusted', activeScope));
                           setPostMenuOpenId(null);
+                          if (firebaseUser?.uid && !firebaseUser.isAnonymous && isEmailVerified) {
+                            const repRes = await reportPostInFirestore(id, 'inappropriate_or_untrusted', firebaseUser.uid);
+                            if (!repRes.ok) {
+                              setFeedActionNotice(
+                                isAr ? 'تم إخفاء المنشور محلياً وتعذر مزامنة البلاغ.' : 'Post hidden locally; could not sync report.'
+                              );
+                            }
+                          }
                           showSocialToast(isAr ? 'شكراً لكِ — تم استلام البلاغ' : 'Report recorded — post hidden');
                         }}
                         onDeletePost={handleDeleteOwnPost}
@@ -2090,25 +2200,39 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
                   )}
               </div>
 
-              {/* Optional Transformation Images */}
+              {/* Optional Transformation / Experience Images */}
               {activePost.beforeImage &&
-                activePost.afterImage &&
-                activePost.beforeImage !== activePost.productImage && (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div className="relative h-44 rounded-xl overflow-hidden border border-[#E5DFD3]">
-                      <MediaWithFallback src={activePost.beforeImage} alt="Before" className="w-full h-full" />
-                      <span className="absolute top-2 start-2 px-2 py-0.5 rounded bg-[#0A1128]/85 text-white text-[10px] font-bold">
-                        {isAr ? 'قبل' : 'Before'}
-                      </span>
-                    </div>
-                    <div className="relative h-44 rounded-xl overflow-hidden border border-[#D4AF37]">
-                      <MediaWithFallback src={activePost.afterImage} alt="After" className="w-full h-full" />
-                      <span className="absolute top-2 start-2 px-2 py-0.5 rounded bg-[#D4AF37] text-[#0A1128] text-[10px] font-bold">
-                        {isAr ? 'بعد' : 'After'}
-                      </span>
-                    </div>
+              activePost.afterImage &&
+              activePost.beforeImage !== activePost.productImage &&
+              activePost.afterImage !== activePost.productImage ? (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="relative h-44 rounded-xl overflow-hidden border border-[#E5DFD3]">
+                    <MediaWithFallback src={activePost.beforeImage} alt="Before" className="w-full h-full" />
+                    <span className="absolute top-2 start-2 px-2 py-0.5 rounded bg-[#0A1128]/85 text-white text-[10px] font-bold">
+                      {isAr ? 'قبل' : 'Before'}
+                    </span>
                   </div>
-                )}
+                  <div className="relative h-44 rounded-xl overflow-hidden border border-[#D4AF37]">
+                    <MediaWithFallback src={activePost.afterImage} alt="After" className="w-full h-full" />
+                    <span className="absolute top-2 start-2 px-2 py-0.5 rounded bg-[#D4AF37] text-[#0A1128] text-[10px] font-bold">
+                      {isAr ? 'بعد' : 'After'}
+                    </span>
+                  </div>
+                </div>
+              ) : ((activePost.afterImage && activePost.afterImage !== activePost.productImage) ||
+                  (activePost.beforeImage && activePost.beforeImage !== activePost.productImage)) && (
+                <div className="relative h-64 sm:h-72 rounded-xl overflow-hidden border border-[#E5DFD3] bg-[#FAF8F4]">
+                  <MediaWithFallback
+                    src={
+                      activePost.afterImage && activePost.afterImage !== activePost.productImage
+                        ? activePost.afterImage
+                        : activePost.beforeImage
+                    }
+                    alt={isAr ? `صورة تجربة ${activePost.productName}` : `${activePost.productName} experience photo`}
+                    className="w-full h-full"
+                  />
+                </div>
+              )}
 
               {/* Linked Product */}
               <div
@@ -2380,13 +2504,19 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
         dislikedAspects={newPostDislikedAspects}
         reviewText={newPostText}
         previewImage={newPostPreviewImage}
+        uploadProgress={newPostUploadProgress}
+        imageError={newPostImageError}
         isSponsored={newPostIsSponsored}
         isSubmitting={isPublishingPost}
         errorMessage={createPostError}
         needsAuth={!isAuthenticated || !isEmailVerified}
         onOpenAuth={onOpenAuth}
         language={language}
-        onClose={() => setIsCreatePostOpen(false)}
+        onClose={() => {
+          if (!isPublishingPost) {
+            setIsCreatePostOpen(false);
+          }
+        }}
         onChangeProductId={setNewPostSelectedProductId}
         onChangeTier={setNewPostTier}
         onChangeBenefit={setNewPostBenefit}
@@ -2397,6 +2527,7 @@ export const CommunityFeed: React.FC<CommunityFeedProps> = ({
         onChangeDislikedAspects={setNewPostDislikedAspects}
         onChangeReviewText={setNewPostText}
         onChangePreviewImage={setNewPostPreviewImage}
+        onSelectImageFile={handleSelectPostImageFile}
         onChangeIsSponsored={setNewPostIsSponsored}
         onSubmit={handleCreateNewPost}
       />
